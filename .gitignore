@@ -1,0 +1,41 @@
+# Multi-Agent Harness 运行时工作目录
+.harness/
+
+# Python / uv / 测试与构建产物
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.pyright/
+.coverage
+htmlcov/
+build/
+dist/
+*.spec
+
+# Frontend / Node
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+.vite/
+
+# Tauri / Rust / Sidecar 二进制
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/*
+!src-tauri/binaries/.gitkeep
+
+# 环境变量与本地配置
+.env
+.env.*
+!.env.example
+
+# 操作系统与编辑器缓存
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

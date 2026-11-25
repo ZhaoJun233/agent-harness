@@ -1,0 +1,63 @@
+[project]
+name = "agent-harness-backend"
+version = "0.1.0"
+description = "Local Multi-Agent Harness Python Backend"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "aiosqlite>=0.20.0",
+    "pydantic>=2.10.0",
+    "ptyprocess>=0.7.0; sys_platform != 'win32'",
+    "pywinpty>=2.0.14; sys_platform == 'win32'",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "httpx>=0.28.0",
+    "ruff>=0.8.0",
+    "pyright>=1.1.390",
+]
+packaging = [
+    "pyinstaller>=6.11.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "C901", "ASYNC", "ERA", "PLR", "TID"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["PLR2004"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-branches = 8
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"subprocess.run" = { msg = "严禁使用同步阻塞 subprocess.run，请改用 asyncio.create_subprocess_exec" }
+"subprocess.call" = { msg = "严禁使用同步阻塞 subprocess.call，请改用 asyncio.create_subprocess_exec" }
+"subprocess.check_output" = { msg = "严禁使用同步阻塞 subprocess.check_output，请改用 asyncio.create_subprocess_exec" }
+"os.system" = { msg = "严禁使用 os.system，请改用 asyncio.create_subprocess_exec" }
+"time.sleep" = { msg = "严禁使用阻塞 time.sleep，请改用 asyncio.sleep" }
+"sqlalchemy" = { msg = "严禁引入重型 ORM SQLAlchemy，请使用 aiosqlite" }
+"langchain" = { msg = "严禁引入重型框架 LangChain" }
+"crewai" = { msg = "严禁引入重型框架 CrewAI" }
+
+[tool.pyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+reportMissingTypeStubs = false
