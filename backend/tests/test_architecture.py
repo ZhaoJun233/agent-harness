@@ -30,6 +30,29 @@ IGNORED_PARTS = frozenset(
 PROPERTY_DECORATORS = frozenset({"property", "cached_property"})
 ALLOWED_CLASS_BASES = frozenset({"BaseModel", "StrEnum", "Exception", "Protocol"})
 MUTABLE_CALL_NAMES = frozenset({"dict", "list", "set"})
+ALLOWED_TOPLEVEL_CALLS = frozenset(
+    {
+        "frozenset",
+        "tuple",
+        "MappingProxyType",
+        "compile",
+        "getattr",
+        "Path",
+        "resolve",
+        "expanduser",
+        "Field",
+        "ConfigDict",
+        "AfterValidator",
+        "BeforeValidator",
+        "StringConstraints",
+        "TypeAdapter",
+        "TypeVar",
+        "APIRouter",
+        "Depends",
+        "Header",
+        "Query",
+    }
+)
 BACKEND_FORBIDDEN_IMPORTS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
         "models": frozenset(
@@ -111,19 +134,48 @@ def _extract_base_name(expr: ast.expr) -> str:
     return ""
 
 
-def _is_mutable_expr(expr: ast.expr | None) -> bool:
-    if expr is None:
-        return False
-    if isinstance(
-        expr,
-        ast.Dict | ast.List | ast.Set | ast.DictComp | ast.ListComp | ast.SetComp,
-    ):
-        return True
-    return (
-        isinstance(expr, ast.Call)
-        and isinstance(expr.func, ast.Name)
-        and expr.func.id in MUTABLE_CALL_NAMES
+def _is_mutable_call(expr: ast.Call) -> bool:
+    callee = (
+        expr.func.id
+        if isinstance(expr.func, ast.Name)
+        else (expr.func.attr if isinstance(expr.func, ast.Attribute) else "")
     )
+    if callee in MUTABLE_CALL_NAMES or callee not in ALLOWED_TOPLEVEL_CALLS:
+        return True
+    if callee == "frozenset":
+        return False
+    if callee == "MappingProxyType":
+        target = (
+            expr.args[0].values
+            if len(expr.args) == 1 and isinstance(expr.args[0], ast.Dict)
+            else expr.args
+        )
+        return any(is_mutable_expr(item) for item in target)
+    if isinstance(expr.func, ast.Attribute) and is_mutable_expr(expr.func.value):
+        return True
+    items = (
+        [e for arg in expr.args if isinstance(arg, ast.Tuple) for e in arg.elts]
+        if callee == "tuple"
+        else expr.args
+    )
+    return any(is_mutable_expr(item) for item in items)
+
+
+def is_mutable_expr(expr: ast.expr | None) -> bool:
+    if (
+        isinstance(expr, ast.Subscript)
+        and isinstance(expr.value, ast.Name)
+        and expr.value.id == "Annotated"
+    ):
+        return False
+    checks = (
+        isinstance(expr, ast.Dict | ast.List | ast.Set | ast.DictComp | ast.ListComp | ast.SetComp),
+        isinstance(expr, ast.Tuple) and any(is_mutable_expr(item) for item in expr.elts),
+        isinstance(expr, ast.BinOp) and (is_mutable_expr(expr.left) or is_mutable_expr(expr.right)),
+        isinstance(expr, ast.Subscript | ast.Attribute) and is_mutable_expr(expr.value),
+        isinstance(expr, ast.Call) and _is_mutable_call(expr),
+    )
+    return any(checks)
 
 
 def _extract_imports(tree: ast.AST) -> tuple[set[str], bool]:
@@ -162,23 +214,15 @@ def test_python_budgets_inheritance_and_immutability() -> None:
         tree = ast.parse(source, filename=rel)
         for stmt in tree.body:
             val = stmt.value if isinstance(stmt, ast.Assign | ast.AnnAssign) else None
-            assert not _is_mutable_expr(val), f"{rel}:{stmt.lineno} defines mutable global state"
+            assert not is_mutable_expr(val), f"{rel}:{stmt.lineno} defines mutable global state"
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef):
-                method_count = _count_public_methods(node)
-                assert method_count <= MAX_PUBLIC_METHODS, (
-                    f"{rel}:{node.lineno} {node.name} has {method_count} public methods"
-                )
+                assert _count_public_methods(node) <= MAX_PUBLIC_METHODS, f"{rel}:{node.name}"
                 for base in node.bases:
                     base_name = _extract_base_name(base)
-                    assert base_name in ALLOWED_CLASS_BASES, (
-                        f"{rel}:{node.lineno} {node.name} inherits disallowed base '{base_name}'"
-                    )
+                    assert base_name in ALLOWED_CLASS_BASES, f"{rel}:{node.name} -> {base_name}"
             elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                count = _count_total_params(node)
-                assert count <= MAX_FUNC_ARGS, (
-                    f"{rel}:{node.lineno} {node.name} has {count} params (> {MAX_FUNC_ARGS})"
-                )
+                assert _count_total_params(node) <= MAX_FUNC_ARGS, f"{rel}:{node.name} params"
 
 
 def test_backend_layer_boundaries() -> None:

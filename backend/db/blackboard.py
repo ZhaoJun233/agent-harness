@@ -109,7 +109,7 @@ class BlackboardDB:
             await conn.execute("PRAGMA synchronous=NORMAL;")
             await conn.execute(SCHEMA_SQL)
         except BaseException:
-            await conn.close()
+            await asyncio.shield(conn.close())
             raise
         self._conn = conn
         return self
@@ -117,8 +117,9 @@ class BlackboardDB:
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
         async with self._lock:
             if self._conn is not None:
-                await self._conn.close()
+                conn = self._conn
                 self._conn = None
+                await asyncio.shield(conn.close())
 
     def _require_conn(self) -> aiosqlite.Connection:
         if self._conn is None:

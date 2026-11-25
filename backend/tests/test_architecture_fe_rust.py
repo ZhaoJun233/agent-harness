@@ -21,6 +21,7 @@ class _CompilerOpts(BaseModel):
 class _TsConfigDoc(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    extends: str | None = None
     compilerOptions: _CompilerOpts | None = None
 
 
@@ -41,7 +42,7 @@ TS_IMPORT_RE = re.compile(
 )
 DIRECT_IO_RE = re.compile(r"\bfetch\s*\(|\bnew\s+(?:(?:window|globalThis)\.)?WebSocket\s*\(")
 TS_SUPPRESS_RE = re.compile(r"@ts-" + "(?:ignore|expect-error|nocheck)")
-JSONC_COMMENT_RE = re.compile(r"//.*?$|/\*.*?\*/", re.MULTILINE | re.DOTALL)
+JSONC_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|(//[^\n]*|/\*.*?\*/)', re.DOTALL)
 TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 ALLOWED_RUST_REL_PATHS = frozenset({"lib.rs", "main.rs"})
 RUST_FORBIDDEN_TOKENS = (
@@ -71,10 +72,47 @@ BANNED_CARGO_DEPS = (
 BANNED_FE_DEPS = ("redux", "@reduxjs/toolkit")
 
 
-def _parse_tsconfig_doc(path: Path) -> _TsConfigDoc:
-    stripped = JSONC_COMMENT_RE.sub("", path.read_text(encoding="utf-8"))
-    cleaned = TRAILING_COMMA_RE.sub(r"\1", stripped)
-    return _TsConfigDoc.model_validate_json(cleaned)
+def _strip_jsonc(raw: str) -> str:
+    no_comments = JSONC_TOKEN_RE.sub(lambda m: "" if m.group(1) else m.group(0), raw)
+    return TRAILING_COMMA_RE.sub(r"\1", no_comments)
+
+
+def parse_tsconfig_doc(path: Path) -> _TsConfigDoc:
+    return _TsConfigDoc.model_validate_json(_strip_jsonc(path.read_text(encoding="utf-8")))
+
+
+def _resolve_extends_path(cfg_path: Path, extends_ref: str) -> Path | None:
+    if not extends_ref.startswith("."):
+        return None
+    target = (cfg_path.parent / extends_ref).resolve()
+    if target.is_file():
+        return target
+    if target.suffix != ".json":
+        json_target = target.with_suffix(".json")
+        if json_target.is_file():
+            return json_target
+    return None
+
+
+def resolve_effective_opts(cfg_path: Path, seen: frozenset[Path] = frozenset()) -> _CompilerOpts:
+    resolved = cfg_path.resolve()
+    if resolved in seen:
+        return _CompilerOpts()
+    doc = parse_tsconfig_doc(resolved)
+    base_opts = _CompilerOpts()
+    if doc.extends:
+        parent = _resolve_extends_path(resolved, doc.extends)
+        if parent is not None:
+            base_opts = resolve_effective_opts(parent, seen | {resolved})
+    child_opts = doc.compilerOptions or _CompilerOpts()
+    return _CompilerOpts(
+        strict=base_opts.strict if child_opts.strict is None else child_opts.strict,
+        noUncheckedIndexedAccess=(
+            base_opts.noUncheckedIndexedAccess
+            if child_opts.noUncheckedIndexedAccess is None
+            else child_opts.noUncheckedIndexedAccess
+        ),
+    )
 
 
 def _assert_frontend_entries_valid(src_dir: Path) -> None:
@@ -118,19 +156,18 @@ def test_tsconfig_strictness() -> None:
         return
     tsconfigs = [p for p in (fe_dir / "tsconfig.json", fe_dir / "tsconfig.app.json") if p.is_file()]
     assert tsconfigs, "frontend/tsconfig.json is required when frontend/src exists"
-    strict_seen = False
-    no_unchecked_seen = False
     for cfg_path in tsconfigs:
-        opts = _parse_tsconfig_doc(cfg_path).compilerOptions
+        opts = parse_tsconfig_doc(cfg_path).compilerOptions
         if opts is not None:
             assert opts.strict is not False, f"{cfg_path.name} disables strict mode"
             assert opts.noUncheckedIndexedAccess is not False, (
                 f"{cfg_path.name} disables noUncheckedIndexedAccess"
             )
-            strict_seen = strict_seen or opts.strict is True
-            no_unchecked_seen = no_unchecked_seen or opts.noUncheckedIndexedAccess is True
-    assert strict_seen and no_unchecked_seen, (
-        "TSConfig must enable both strict and noUncheckedIndexedAccess"
+    app_cfg = fe_dir / "tsconfig.app.json"
+    active_cfg = app_cfg if app_cfg.is_file() else fe_dir / "tsconfig.json"
+    effective = resolve_effective_opts(active_cfg)
+    assert effective.strict is True and effective.noUncheckedIndexedAccess is True, (
+        f"{active_cfg.name} must resolve strict and noUncheckedIndexedAccess to true"
     )
 
 

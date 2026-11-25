@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from models.schemas import AgentSlotState, ApprovalRequest, TaskSpec, WorkspaceInfo
 
+MAX_TERMINAL_DIM = 1000
+
 
 class AgentStatusEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -77,8 +79,8 @@ class TerminalResizeFrame(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["resize"] = "resize"
-    cols: int = Field(gt=0)
-    rows: int = Field(gt=0)
+    cols: int = Field(gt=0, le=MAX_TERMINAL_DIM)
+    rows: int = Field(gt=0, le=MAX_TERMINAL_DIM)
 
 
 TerminalClientFrame = Annotated[

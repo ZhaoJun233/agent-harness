@@ -7,6 +7,7 @@ import os
 import shutil
 import stat
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 
 from core.worktree_env import is_private_env_name, unlink_pointer_sync
@@ -25,10 +26,21 @@ def _git_env() -> dict[str, str]:
 
 async def run_git(cwd: Path, args: Sequence[str], check: bool = True) -> tuple[int, str, str]:
     cmd = ("git", "-c", "core.quotepath=false", *args)
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, cwd=str(cwd), stdout=PIPE, stderr=PIPE, env=_git_env()
-    )
-    out_bytes, err_bytes = await proc.communicate()
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, cwd=str(cwd), stdout=PIPE, stderr=PIPE, env=_git_env()
+        )
+    except OSError as exc:
+        if check:
+            raise HarnessError(ErrorCode.GIT_ERROR, str(exc), HTTP_INTERNAL_ERROR) from exc
+        return 1, "", str(exc)
+    try:
+        out_bytes, err_bytes = await proc.communicate()
+    except BaseException:
+        with suppress(ProcessLookupError):
+            proc.kill()
+        await asyncio.shield(proc.wait())
+        raise
     code = proc.returncode if proc.returncode is not None else 1
     stdout = out_bytes.decode("utf-8", errors="replace")
     stderr = err_bytes.decode("utf-8", errors="replace")
@@ -40,6 +52,8 @@ async def run_git(cwd: Path, args: Sequence[str], check: bool = True) -> tuple[i
 
 def _resolve_main_root_sync(cwd: Path, top_raw: str, common_raw: str) -> Path:
     top_path = Path(top_raw).resolve()
+    if top_path.parent.name == "worktrees" and top_path.parent.parent.name == ".harness":
+        return top_path.parent.parent.parent
     common_dir = Path(common_raw)
     common_resolved = (
         common_dir.resolve() if common_dir.is_absolute() else (cwd / common_dir).resolve()
@@ -71,13 +85,14 @@ async def git_commit_args(cwd: Path) -> tuple[str, ...]:
 
 def _append_exclude_lines_sync(exclude_file: Path, patterns: Sequence[str]) -> None:
     exclude_file.parent.mkdir(parents=True, exist_ok=True)
-    existing = exclude_file.read_text(encoding="utf-8") if exclude_file.is_file() else ""
-    existing_lines = {line.strip() for line in existing.splitlines()}
+    raw = exclude_file.read_bytes() if exclude_file.is_file() else b""
+    existing_lines = {line.strip() for line in raw.decode("utf-8", errors="replace").splitlines()}
     missing = [pat for pat in patterns if pat not in existing_lines]
     if not missing:
         return
-    prefix = "" if not existing or existing.endswith("\n") else "\n"
-    exclude_file.write_text(existing + prefix + "\n".join(missing) + "\n", encoding="utf-8")
+    prefix = b"" if not raw or raw.endswith(b"\n") else b"\n"
+    suffix = ("\n".join(missing) + "\n").encode("utf-8")
+    exclude_file.write_bytes(raw + prefix + suffix)
 
 
 async def ensure_harness_excluded(repo_root: Path, extra_patterns: Sequence[str] = ()) -> None:
@@ -98,6 +113,13 @@ def _scan_private_root_envs_sync(worktree_path: Path) -> list[str]:
         return sorted(entry.name for entry in it if is_private_env_name(entry.name))
 
 
+def _inferred_worktree_branch_sync(worktree_path: Path) -> str | None:
+    resolved = worktree_path.resolve()
+    if resolved.parent.name == "worktrees" and resolved.parent.parent.name == ".harness":
+        return f"harness/{resolved.name}"
+    return None
+
+
 async def create_snapshot_commit(
     worktree_path: Path, message: str, excluded_paths: Sequence[str] = ()
 ) -> str:
@@ -111,7 +133,15 @@ async def create_snapshot_commit(
         identity = await git_commit_args(worktree_path)
         await run_git(worktree_path, (*identity, "commit", "-m", message))
     _, head_out, _ = await run_git(worktree_path, ("rev-parse", "HEAD"))
-    return head_out.strip()
+    head_sha = head_out.strip()
+    branch = await asyncio.to_thread(_inferred_worktree_branch_sync, worktree_path)
+    if branch:
+        sym_code, sym_out, _ = await run_git(
+            worktree_path, ("symbolic-ref", "-q", "HEAD"), check=False
+        )
+        if sym_code != 0 or sym_out.strip() != f"refs/heads/{branch}":
+            await run_git(worktree_path, ("update-ref", f"refs/heads/{branch}", head_sha))
+    return head_sha
 
 
 async def _is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:

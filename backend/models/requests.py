@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from models.schemas import (
     AgentIdStr,
@@ -10,22 +10,33 @@ from models.schemas import (
     CliPresetId,
     DiffFileStat,
     DirectoryEntry,
+    NonBlankStr,
     OrchestratorConfig,
     RiskLevel,
+    SafeIdStr,
     TaskStatus,
     WorkspaceInfo,
 )
 
 
+def _empty_to_none(value: object) -> object:
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
+OptionalSafeId = Annotated[SafeIdStr | None, BeforeValidator(_empty_to_none)]
+
+
 class TaskPatch(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    title: str | None = Field(default=None, min_length=1)
-    prompt: str | None = Field(default=None, min_length=1)
+    title: NonBlankStr | None = None
+    prompt: NonBlankStr | None = None
     verify_cmd: str | None = None
     status: TaskStatus | None = None
-    assigned_agent_id: str | None = None
-    worktree_id: str | None = None
+    assigned_agent_id: SafeIdStr | None = None
+    worktree_id: SafeIdStr | None = None
     worktree_path: str | None = None
     base_commit: str | None = None
     attempt_count: int | None = Field(default=None, ge=0)
@@ -53,22 +64,22 @@ class DirectoryBrowseResponse(BaseModel):
 class SwitchWorkspaceRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    repo_root: str = Field(min_length=1)
+    repo_root: NonBlankStr
 
 
 class CreateTaskRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    title: str = Field(min_length=1)
-    prompt: str = Field(min_length=1)
+    title: NonBlankStr
+    prompt: NonBlankStr
     verify_cmd: str | None = None
-    depends_on: tuple[str, ...] = ()
+    depends_on: tuple[SafeIdStr, ...] = ()
 
 
 class RetryTaskRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    prompt: str | None = Field(default=None, min_length=1)
+    prompt: NonBlankStr | None = None
     verify_cmd: str | None = None
 
 
@@ -156,9 +167,9 @@ class PolicyCheckRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     agent_id: AgentIdStr
-    task_id: str | None = None
-    command: str = Field(min_length=1)
-    cwd: str = Field(min_length=1)
+    task_id: OptionalSafeId = None
+    command: NonBlankStr
+    cwd: NonBlankStr
 
 
 class PolicyCheckResponse(BaseModel):

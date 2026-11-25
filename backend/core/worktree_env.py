@@ -135,7 +135,13 @@ async def _link_node_modules(repo_root: Path, worktree_path: Path) -> bool:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        _, stderr = await proc.communicate()
+        try:
+            _, stderr = await proc.communicate()
+        except BaseException:
+            with suppress(ProcessLookupError):
+                proc.kill()
+            await asyncio.shield(proc.wait())
+            raise
         if proc.returncode != 0:
             detail = stderr.decode("utf-8", errors="replace").strip()
             raise HarnessError(ErrorCode.PROCESS_ERROR, f"Failed to create Junction: {detail}")
@@ -201,9 +207,7 @@ def _ungraft_sync(
     has_manifest = os.path.lexists(manifest_file)
     manifest, valid = _read_manifest_sync(manifest_file)
     links, copied = (
-        (manifest.links, manifest.copied_files)
-        if valid
-        else (_fallback_grafted_sync(repo_root) if remove_manifest else ((), ()))
+        (manifest.links, manifest.copied_files) if valid else _fallback_grafted_sync(repo_root)
     )
     _clear_worktree_links_sync(worktree_path, links, copied)
     if not has_manifest:
@@ -211,7 +215,7 @@ def _ungraft_sync(
     if remove_manifest:
         with suppress(OSError):
             os.unlink(manifest_file)
-    else:
+    elif valid:
         _write_manifest_sync(manifest_file, manifest_file.stem, manifest.base_commit, [], [])
 
 

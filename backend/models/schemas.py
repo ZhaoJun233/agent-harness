@@ -3,10 +3,21 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 SAFE_ID_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"
-AgentIdStr = Annotated[str, Field(pattern=SAFE_ID_PATTERN)]
+MAX_TIMEOUT_SEC = 86_400.0
+
+
+def _require_non_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Value must not be empty or whitespace-only")
+    return value
+
+
+SafeIdStr = Annotated[str, Field(pattern=SAFE_ID_PATTERN)]
+AgentIdStr = SafeIdStr
+NonBlankStr = Annotated[str, Field(min_length=1), AfterValidator(_require_non_blank)]
 
 
 class TaskStatus(StrEnum):
@@ -154,8 +165,8 @@ class OrchestratorConfig(BaseModel):
     preset_id: CliPresetId = CliPresetId.SHELL
     custom_cmd: str | None = None
     auto_fix: bool = True
-    task_timeout_sec: float = Field(default=900.0, gt=0)
-    verify_timeout_sec: float = Field(default=300.0, gt=0)
+    task_timeout_sec: float = Field(default=900.0, gt=0, le=MAX_TIMEOUT_SEC, allow_inf_nan=False)
+    verify_timeout_sec: float = Field(default=300.0, gt=0, le=MAX_TIMEOUT_SEC, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _validate_config(self) -> OrchestratorConfig:
