@@ -101,9 +101,9 @@ class PolicyProxy:
                 ErrorCode.NOT_FOUND, f"Approval request not found: {request_id}", HTTP_NOT_FOUND
             )
         agent_id, task_id = entry.request.agent_id, entry.request.task_id
-        if self._on_wait_change is not None:
-            await self._on_wait_change(agent_id, task_id, True)
         try:
+            if self._on_wait_change is not None:
+                await self._on_wait_change(agent_id, task_id, True)
             async with asyncio.timeout(timeout_sec):
                 return await asyncio.shield(entry.future)
         except BaseException:

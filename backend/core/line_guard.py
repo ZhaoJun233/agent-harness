@@ -10,6 +10,12 @@ BACKSPACE_CHARS = frozenset({"\x7f", "\b"})
 ENTER_CHARS = frozenset({"\r", "\n"})
 ESCAPE_START = "\x1b"
 MAX_ECHO_TAIL = 512
+MAX_ESC_BUF = 64
+PROMPT_MARKERS = ("> ", "$ ", "# ")
+CSI_PARAM_MAX = 0x3F
+CSI_FINAL_MIN = 0x40
+CSI_FINAL_MAX = 0x7E
+CTRL_CHAR_LIMIT = 0x20
 
 
 class InputSegment(BaseModel):
@@ -47,6 +53,18 @@ class _SlotBuffer:
         self.esc_mode = ""
 
 
+def _strip_prompt_prefix(last_line: str, raw_cmd: str) -> str:
+    if raw_cmd and last_line.startswith(raw_cmd):
+        return last_line
+    positions = [
+        (last_line.find(marker), marker) for marker in PROMPT_MARKERS if marker in last_line
+    ]
+    if not positions:
+        return last_line
+    idx, marker = min(positions, key=lambda item: item[0])
+    return last_line[idx + len(marker) :].strip()
+
+
 class LineInputGuard:
     def __init__(self) -> None:
         self._slots: dict[str, _SlotBuffer] = {}
@@ -69,6 +87,15 @@ class LineInputGuard:
         state.cursor = 0
         state.tainted = False
 
+    def _abort_escape(self, state: _SlotBuffer) -> None:
+        if state.esc_mode == "osc":
+            for ch in state.esc_buf[2:]:
+                if ch.isprintable():
+                    state.line_chars.insert(state.cursor, ch)
+                    state.cursor += 1
+        state.esc_mode = ""
+        state.esc_buf = ""
+
     def _handle_csi_sequence(self, state: _SlotBuffer, seq: str) -> None:
         if seq == "\x1b[D":
             state.cursor = max(0, state.cursor - 1)
@@ -86,18 +113,17 @@ class LineInputGuard:
     def _advance_escape(self, state: _SlotBuffer, ch: str) -> bool:
         state.esc_buf += ch
         if state.esc_mode == "start":
-            if ch == "[":
-                state.esc_mode = "csi"
-            elif ch == "]":
-                state.esc_mode = "osc"
-            elif ch == "O":
-                state.esc_mode = "ss3"
-            else:
-                state.esc_mode = ""
+            mode_map = {"[": "csi", "]": "osc", "O": "ss3"}
+            state.esc_mode = mode_map.get(ch, "")
+            if not state.esc_mode:
                 state.esc_buf = ""
             return True
-        if state.esc_mode == "csi" and (ch.isalpha() or ch == "~"):
-            self._handle_csi_sequence(state, state.esc_buf)
+        if state.esc_mode == "csi":
+            code = ord(ch)
+            if CTRL_CHAR_LIMIT <= code <= CSI_PARAM_MAX:
+                return True
+            if CSI_FINAL_MIN <= code <= CSI_FINAL_MAX:
+                self._handle_csi_sequence(state, state.esc_buf)
             state.esc_mode = ""
             state.esc_buf = ""
         elif (
@@ -136,11 +162,11 @@ class LineInputGuard:
         raw_cmd = "".join(state.line_chars).strip()
         if state.tainted and state.echo_tail:
             last_line = state.echo_tail.splitlines()[-1].strip()
-            for marker in ("> ", "$ ", "# "):
-                if marker in last_line:
-                    last_line = last_line.rsplit(marker, 1)[-1].strip()
-            if last_line:
-                raw_cmd = last_line
+            echo_cmd = _strip_prompt_prefix(last_line, raw_cmd)
+            if raw_cmd and echo_cmd and raw_cmd not in echo_cmd:
+                raw_cmd = f"{raw_cmd} ; {echo_cmd}"
+            elif echo_cmd:
+                raw_cmd = echo_cmd
         self._reset_line(state)
         return raw_cmd or None
 
@@ -148,9 +174,13 @@ class LineInputGuard:
         self, state: _SlotBuffer, ch: str, pass_chars: list[str], segments: list[InputSegment]
     ) -> None:
         if state.esc_mode:
-            self._advance_escape(state, ch)
-            pass_chars.append(ch)
-            return
+            is_osc_term = state.esc_mode == "osc" and ch in {"\x07", ESCAPE_START}
+            if (ord(ch) < CTRL_CHAR_LIMIT and not is_osc_term) or len(state.esc_buf) >= MAX_ESC_BUF:
+                self._abort_escape(state)
+            else:
+                self._advance_escape(state, ch)
+                pass_chars.append(ch)
+                return
         if ch == ESCAPE_START:
             state.esc_mode = "start"
             state.esc_buf = ch

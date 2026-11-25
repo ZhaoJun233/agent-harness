@@ -61,6 +61,7 @@ class Orchestrator:
         self._runners: dict[str, PtyRunner] = {}
         self._running = False
         self._config = OrchestratorConfig()
+        self._lock = asyncio.Lock()
 
     @property
     def has_active_work(self) -> bool:
@@ -148,77 +149,75 @@ class Orchestrator:
             await asyncio.shield(self._reset_idle_if_not_failed(agent_id, config.preset_id))
 
     async def start_orchestrator(self, config: OrchestratorConfig) -> OrchestratorStateResponse:
-        if self.has_active_work:
-            raise HarnessError(
-                ErrorCode.CONFLICT, "Orchestrator or active agent session is running", HTTP_CONFLICT
+        async with self._lock:
+            if self.has_active_work:
+                msg = "Orchestrator or active agent session is running"
+                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+            if config.preset_id == CliPresetId.CUSTOM and config.custom_cmd:
+                decision = evaluate_command(
+                    config.custom_cmd, self._worktrees.repo_root, self._worktrees.repo_root
+                )
+                if decision.risk_level == RiskLevel.BLOCKED:
+                    raise HarnessError(ErrorCode.FORBIDDEN, decision.reason, HTTP_FORBIDDEN)
+            self._config, self._running = config, True
+            for sid in config.agent_ids:
+                if self._slots.get_slot(sid) is None:
+                    await self._slots.update_slot(AgentSlotState(agent_id=sid))
+                self._worker_tasks[sid] = asyncio.create_task(self._worker_loop(sid, config))
+            return OrchestratorStateResponse(
+                orchestrator_running=True,
+                auto_fix_enabled=config.auto_fix,
+                active_agent_ids=config.agent_ids,
             )
-        if config.preset_id == CliPresetId.CUSTOM and config.custom_cmd:
-            decision = evaluate_command(
-                config.custom_cmd, self._worktrees.repo_root, self._worktrees.repo_root
-            )
-            if decision.risk_level == RiskLevel.BLOCKED:
-                raise HarnessError(ErrorCode.FORBIDDEN, decision.reason, HTTP_FORBIDDEN)
-        self._config = config
-        self._running = True
-        for sid in config.agent_ids:
-            if self._slots.get_slot(sid) is None:
-                await self._slots.update_slot(AgentSlotState(agent_id=sid))
-            self._worker_tasks[sid] = asyncio.create_task(self._worker_loop(sid, config))
-        return OrchestratorStateResponse(
-            orchestrator_running=True,
-            auto_fix_enabled=config.auto_fix,
-            active_agent_ids=config.agent_ids,
-        )
 
     async def stop_orchestrator(self) -> OrchestratorStateResponse:
-        self._running = False
-        tasks = [t for t in self._worker_tasks.values() if not t.done()]
-        for task in tasks:
-            task.cancel()
-        for runner in list(self._runners.values()):
-            await runner.kill()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        self._worker_tasks.clear()
-        await self._policy.clear_scope()
-        for slot in self._slots.snapshot_slots():
-            await self._slots.update_slot(AgentSlotState(agent_id=slot.agent_id))
-        return OrchestratorStateResponse(
-            orchestrator_running=False, auto_fix_enabled=self._config.auto_fix, active_agent_ids=()
-        )
+        async with self._lock:
+            self._running = False
+            tasks = [t for t in self._worker_tasks.values() if not t.done()]
+            for task in tasks:
+                task.cancel()
+            for runner in list(self._runners.values()):
+                await runner.kill()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            self._worker_tasks.clear()
+            await self._policy.clear_scope()
+            for slot in self._slots.snapshot_slots():
+                await self._slots.update_slot(AgentSlotState(agent_id=slot.agent_id))
+            return OrchestratorStateResponse(
+                orchestrator_running=False,
+                auto_fix_enabled=self._config.auto_fix,
+                active_agent_ids=(),
+            )
 
     async def start_manual_agent(self, agent_id: str, req: StartAgentRequest) -> AgentSlotState:
-        if self._running:
-            raise HarnessError(
-                ErrorCode.CONFLICT, "Stop orchestrator before starting manual agents", HTTP_CONFLICT
+        async with self._lock:
+            if self._running:
+                msg = "Stop orchestrator before starting manual agents"
+                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+            current = self._worker_tasks.get(agent_id)
+            if current is not None and not current.done():
+                msg = f"Agent {agent_id} already has an active session"
+                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+            if any(task.task_id == agent_id for task in await self._db.list_tasks()):
+                msg = f"Agent ID collides with existing task: {agent_id}"
+                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+            approval_id, init_status = await prepare_manual_start(
+                self._policy, self._worktrees.repo_root, agent_id, req
             )
-        current = self._worker_tasks.get(agent_id)
-        if current is not None and not current.done():
-            raise HarnessError(
-                ErrorCode.CONFLICT, f"Agent {agent_id} already has an active session", HTTP_CONFLICT
+            slot = AgentSlotState(agent_id=agent_id, status=init_status, preset_id=req.preset_id)
+            await self._slots.update_slot(slot)
+            ctx = ManualSlotContext(
+                worktrees=self._worktrees,
+                hub=self._hub,
+                policy=self._policy,
+                register_runner=self._register_runner,
+                emit_slot=self._slots.update_slot,
             )
-        if any(task.task_id == agent_id for task in await self._db.list_tasks()):
-            raise HarnessError(
-                ErrorCode.CONFLICT,
-                f"Agent ID collides with existing task: {agent_id}",
-                HTTP_CONFLICT,
+            self._worker_tasks[agent_id] = asyncio.create_task(
+                run_manual_slot(ctx, agent_id, req, approval_id)
             )
-        approval_id, init_status = await prepare_manual_start(
-            self._policy, self._worktrees.repo_root, agent_id, req
-        )
-        slot = AgentSlotState(agent_id=agent_id, status=init_status, preset_id=req.preset_id)
-        await self._slots.update_slot(slot)
-        manual_ctx = ManualSlotContext(
-            worktrees=self._worktrees,
-            hub=self._hub,
-            policy=self._policy,
-            register_runner=self._register_runner,
-            emit_slot=self._slots.update_slot,
-        )
-        self._worker_tasks[agent_id] = asyncio.create_task(
-            run_manual_slot(manual_ctx, agent_id, req, approval_id)
-        )
-        return slot
+            return slot
 
     async def kill_agent(self, agent_id: str) -> KillAgentResponse:
         runner = self._runners.get(agent_id)

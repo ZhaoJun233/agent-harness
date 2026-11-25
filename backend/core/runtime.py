@@ -53,6 +53,7 @@ class WorkspaceRuntime:
         self._orchestrator: Orchestrator | None = None
         self._workspace_info: WorkspaceInfo | None = None
         self._recent: list[str] = []
+        self._switch_lock = asyncio.Lock()
 
     @property
     def events(self) -> EventBus:
@@ -193,16 +194,22 @@ class WorkspaceRuntime:
         self._slots = None
         self._orchestrator = None
 
-    async def switch_workspace(self, repo_root: Path) -> WorkspaceInfo:
+    def _ensure_idle_for_switch(self) -> None:
         if self._orchestrator is not None and self._orchestrator.has_active_work:
-            raise HarnessError(
-                ErrorCode.CONFLICT,
-                "Cannot switch workspace while orchestrator or agents are active",
-                HTTP_CONFLICT,
-            )
-        bundle = await self._build_workspace_bundle(repo_root)
-        await self.shutdown()
-        self._activate_bundle(bundle)
+            msg = "Cannot switch workspace while orchestrator or agents are active"
+            raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+
+    async def switch_workspace(self, repo_root: Path) -> WorkspaceInfo:
+        async with self._switch_lock:
+            self._ensure_idle_for_switch()
+            bundle = await self._build_workspace_bundle(repo_root)
+            try:
+                self._ensure_idle_for_switch()
+                await self.shutdown()
+            except BaseException:
+                await asyncio.shield(bundle.stack.aclose())
+                raise
+            self._activate_bundle(bundle)
         await self._events.publish(WorkspaceChangedEvent(payload=bundle.info))
         return bundle.info
 

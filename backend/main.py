@@ -40,6 +40,7 @@ WATCHDOG_POLL_SEC = 1.0
 GRACEFUL_SHUTDOWN_SEC = 2
 WIN_SYNCHRONIZE = 0x00100000
 WIN_WAIT_TIMEOUT = 0x00000102
+WIN_ERROR_ACCESS_DENIED = 5
 
 
 @functools.cache
@@ -65,7 +66,7 @@ def is_parent_alive_sync(parent_pid: int) -> bool:
     if kernel32 is not None:
         handle = kernel32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid)
         if not handle:
-            return False
+            return ctypes.get_last_error() == WIN_ERROR_ACCESS_DENIED
         try:
             wait_res = kernel32.WaitForSingleObject(handle, 0)
             return int(wait_res) == WIN_WAIT_TIMEOUT

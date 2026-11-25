@@ -21,7 +21,14 @@ from models.requests import (
     StartAgentRequest,
     StartOrchestratorRequest,
 )
-from models.schemas import AgentIdStr, AgentSlotState, ApprovalRequest, RiskLevel, SafeIdStr
+from models.schemas import (
+    AgentIdStr,
+    AgentSlotState,
+    AgentStatus,
+    ApprovalRequest,
+    RiskLevel,
+    SafeIdStr,
+)
 
 DISCONNECT_POLL_SEC = 0.25
 router = APIRouter(prefix="/api", dependencies=(Depends(verify_client_header),))
@@ -100,7 +107,7 @@ def _resolve_active_wt_root(
     for slot in orchestrator.snapshot().agents:
         if slot.agent_id != body.agent_id:
             continue
-        if resolved_task_id is None:
+        if slot.status != AgentStatus.IDLE or resolved_task_id is None:
             resolved_task_id = slot.current_task_id
         if slot.worktree_path:
             wt_root = Path(slot.worktree_path)

@@ -152,10 +152,15 @@ class TerminalHub:
             await self.publish_output(agent_id, f"\r\n[Policy BLOCKED] {decision.reason}\r\n")
             await runner.write("\x03")
             return False
-        await self.publish_output(
-            agent_id, f"\r\n[Policy PAUSED] Awaiting approval ({req.request_id}): {req.reason}\r\n"
-        )
-        resolved = await self._policy.wait_for_approval(req.request_id)
+        try:
+            await self.publish_output(
+                agent_id,
+                f"\r\n[Policy PAUSED] Awaiting approval ({req.request_id}): {req.reason}\r\n",
+            )
+            resolved = await self._policy.wait_for_approval(req.request_id)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._policy.clear_scope(agent_id=agent_id))
+            raise
         if resolved.approved:
             await self.publish_output(agent_id, "\r\n[Policy APPROVED] Executing command.\r\n")
             await runner.write("\r")

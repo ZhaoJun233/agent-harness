@@ -174,7 +174,7 @@ class PtyAdapter:
         loop = asyncio.get_running_loop()
         spawn_fut = loop.run_in_executor(None, _spawn_raw_sync, argv, cwd, dict(env), dims)
         try:
-            self._raw = await spawn_fut
+            self._raw = await asyncio.shield(spawn_fut)
         except asyncio.CancelledError:
             await asyncio.shield(_cleanup_aborted_spawn(spawn_fut))
             raise

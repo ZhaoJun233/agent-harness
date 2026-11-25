@@ -19,7 +19,10 @@ from core.policy_helpers import (
     extract_candidate_path,
     is_strict_loopback_upload,
     match_git_danger,
+)
+from core.policy_parsers import (
     split_command_segments,
+    strip_leading_env_assignments,
     strip_token_quotes,
 )
 from models.schemas import RiskLevel
@@ -76,15 +79,18 @@ def _is_rm_root_danger(tokens: Sequence[str], segment: str) -> bool:
 
 
 def _is_catastrophic(segment: str, tokens: Sequence[str]) -> bool:
+    cmd_tokens = strip_leading_env_assignments(tokens)
+    cmd_text = " ".join(strip_token_quotes(t) for t in cmd_tokens)
     if (
         FORK_BOMB_RE.search(segment)
         or FORMAT_DRIVE_RE.search(segment)
+        or FORMAT_DRIVE_RE.search(cmd_text)
         or DD_DEVICE_RE.search(segment)
     ):
         return True
-    if tokens and BLOCKED_CMD_RE.match(Path(strip_token_quotes(tokens[0])).name):
+    if cmd_tokens and BLOCKED_CMD_RE.match(Path(strip_token_quotes(cmd_tokens[0])).name):
         return True
-    return _is_rm_root_danger(tokens, segment)
+    return _is_rm_root_danger(cmd_tokens, segment)
 
 
 def _is_within(path: Path, root: Path) -> bool:
@@ -134,16 +140,17 @@ def _escapes_sandbox(
 
 
 def _match_approval_rule(segment: str, tokens: Sequence[str]) -> tuple[str, str] | None:
-    head = Path(strip_token_quotes(tokens[0])).name if tokens else ""
+    cmd_tokens = strip_leading_env_assignments(tokens)
+    head = Path(strip_token_quotes(cmd_tokens[0])).name if cmd_tokens else ""
     if PRIVILEGE_RE.match(head):
         return "privilege_escalation", "Privilege escalation command requires approval"
-    git_hit = match_git_danger(tokens)
+    git_hit = match_git_danger(cmd_tokens)
     if git_hit is not None:
         return git_hit
     if REMOTE_SHELL_RE.match(head) or (
         HTTP_UPLOAD_RE.match(head)
         and UPLOAD_FLAG_RE.search(segment)
-        and not is_strict_loopback_upload(segment)
+        and not is_strict_loopback_upload(cmd_tokens)
     ):
         return "network_transfer", "External network transfer requires approval"
     return None

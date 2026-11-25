@@ -79,7 +79,7 @@ async def prepare_manual_start(
     policy: PolicyProxy, repo_root: Path, agent_id: str, req: StartAgentRequest
 ) -> tuple[str | None, AgentStatus]:
     wt_root = repo_root / ".harness" / "worktrees" / agent_id if req.use_worktree else None
-    eval_cwd = wt_root if wt_root is not None and wt_root.is_dir() else repo_root
+    eval_cwd = wt_root if wt_root is not None else repo_root
     ensure_verify_cmd_not_blocked(req.verify_cmd, eval_cwd, repo_root, wt_root)
     if req.preset_id != CliPresetId.CUSTOM or not req.custom_cmd:
         return None, AgentStatus.RUNNING

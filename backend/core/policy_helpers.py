@@ -1,4 +1,4 @@
-"""命令分段拆分、Git 全局参数解析、严格回环 URL 校验与路径提取纯函数。"""
+"""Git 全局参数解析、严格回环 URL 校验与路径提取纯函数。"""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
-SUBSHELL_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
-URL_RE = re.compile(r"https?://[^\s\"'<>|;&)]+", re.IGNORECASE)
+from core.policy_parsers import strip_token_quotes
+
 UPLOAD_FLAG_RE = re.compile(
     r"(?:^|\s)(?:-[a-zA-Z]*[dFT]|-X(?:POST|PUT|PATCH|DELETE)?\b|"
     r"--(?:data|data-\w+|form|upload-file|request|json|post-file|post-data)(?:=|\s|$)|"
@@ -33,67 +33,45 @@ ENV_ESCAPE_MARKERS = (
 GIT_VALUE_FLAGS = frozenset(
     {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix"}
 )
+UPLOAD_VALUE_FLAGS = frozenset(
+    {
+        "-d",
+        "--data",
+        "--data-raw",
+        "--data-binary",
+        "--data-urlencode",
+        "--data-ascii",
+        "-h",
+        "--header",
+        "-x",
+        "--request",
+        "-f",
+        "--form",
+        "--form-string",
+        "-t",
+        "--upload-file",
+        "-o",
+        "--output",
+        "-u",
+        "--user",
+        "-a",
+        "--user-agent",
+        "--json",
+        "--post-data",
+        "--post-file",
+        "-method",
+        "-body",
+        "-infile",
+        "-headers",
+        "-contenttype",
+        "-outfile",
+    }
+)
+URL_VALUE_FLAGS = frozenset({"--url", "-uri"})
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 LOOPBACK_API_PORT = 18420
 MIN_ATTACHED_FLAG_LEN = 2
 CLEAN_FORCE_RE = re.compile(r"^-[a-zA-Z]*f")
-
-
-def strip_token_quotes(token: str) -> str:
-    return token.strip("\"'")
-
-
-def _extract_subshells(command: str) -> list[str]:
-    found: list[str] = []
-    in_single = False
-    for idx, ch in enumerate(command):
-        if ch == "'" and (idx == 0 or command[idx - 1] != "\\"):
-            in_single = not in_single
-        elif not in_single and command[idx : idx + 2] == "$(":
-            match = SUBSHELL_RE.match(command, idx)
-            if match and match.group(1):
-                found.append(match.group(1))
-        elif not in_single and ch == "`":
-            match = SUBSHELL_RE.match(command, idx)
-            if match and match.group(2):
-                found.append(match.group(2))
-    return found
-
-
-def split_command_segments(command: str) -> tuple[str, ...]:
-    raw_parts = [command, *_extract_subshells(command)]
-    segments: list[str] = []
-    for part in raw_parts:
-        buf: list[str] = []
-        quote = ""
-        idx = 0
-        while idx < len(part):
-            ch = part[idx]
-            if quote:
-                if ch == quote:
-                    quote = ""
-                buf.append(ch)
-                idx += 1
-                continue
-            if ch in {'"', "'"}:
-                quote = ch
-                buf.append(ch)
-                idx += 1
-                continue
-            if ch in {";", "|", "&", "\r", "\n"}:
-                piece = "".join(buf).strip()
-                if piece:
-                    segments.append(piece)
-                buf.clear()
-                step = 2 if part[idx : idx + 2] in {"&&", "||"} else 1
-                idx += step
-                continue
-            buf.append(ch)
-            idx += 1
-        tail = "".join(buf).strip()
-        if tail:
-            segments.append(tail)
-    return tuple(segments)
 
 
 def _locate_git_subcommand(tokens: Sequence[str]) -> tuple[str, list[str]] | None:
@@ -135,19 +113,41 @@ def match_git_danger(tokens: Sequence[str]) -> tuple[str, str] | None:
     return None
 
 
-def is_strict_loopback_upload(segment: str) -> bool:
-    matches = list(URL_RE.finditer(segment))
-    if not matches:
+def _collect_upload_targets(tokens: Sequence[str]) -> list[str]:
+    targets: list[str] = []
+    idx = 1
+    while idx < len(tokens):
+        tok = strip_token_quotes(tokens[idx])
+        low = tok.lower()
+        if low.startswith(("--url=", "-uri=")):
+            targets.append(strip_token_quotes(tok.split("=", 1)[1]))
+        elif low in URL_VALUE_FLAGS:
+            if idx + 1 < len(tokens):
+                targets.append(strip_token_quotes(tokens[idx + 1]))
+            idx += 2
+            continue
+        elif low in UPLOAD_VALUE_FLAGS:
+            idx += 2
+            continue
+        elif not tok.startswith("-"):
+            targets.append(tok)
+        idx += 1
+    return targets
+
+
+def is_strict_loopback_upload(tokens: Sequence[str]) -> bool:
+    targets = _collect_upload_targets(tokens)
+    if not targets:
         return False
-    for match in matches:
-        raw_url = str(match.group(0))
+    for raw_url in targets:
         parsed = urlsplit(raw_url)
+        if parsed.scheme.lower() not in {"http", "https"}:
+            return False
         if parsed.username is not None or parsed.password is not None:
             return False
-        host = (parsed.hostname or "").lower()
-        if host not in LOOPBACK_HOSTS:
+        if (parsed.hostname or "").lower() not in LOOPBACK_HOSTS:
             return False
-        if parsed.port is not None and parsed.port != LOOPBACK_API_PORT:
+        if parsed.port != LOOPBACK_API_PORT:
             return False
     return True
 

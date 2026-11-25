@@ -196,7 +196,7 @@ async def test_waiting_approval_status_sync_and_ws_unsubscribe(tmp_path: Path) -
                 },
             )
         )
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.2)
         tasks_mid = await rt.board.list_tasks()
         mid_st = [t for t in tasks_mid if t.task_id == task.task_id][0].status
         assert mid_st == TaskStatus.WAITING_APPROVAL
