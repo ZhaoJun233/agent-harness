@@ -8,9 +8,10 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from core.policy import PolicyProxy
+from core.exec_gate import gate_verify_command
+from core.policy import PolicyProxy, PolicySubject
 from core.presets import PromptOptions, build_launch_spec
-from core.pty_runner import PtyRunner, PtyRunSpec
+from core.pty_runner import PtyRunner, PtyRunResult, PtyRunSpec
 from core.terminal_hub import SessionBinding, TerminalHub
 from core.worktree import WorktreeManager
 from models.requests import StartAgentRequest
@@ -25,6 +26,39 @@ class ManualSlotContext(BaseModel):
     policy: PolicyProxy
     register_runner: Callable[[str, PtyRunner | None], None]
     emit_slot: Callable[[AgentSlotState], Awaitable[None]]
+
+
+def _manual_succeeded(res: PtyRunResult, has_verify: bool) -> bool:
+    if res.timed_out or res.killed or res.main_exit_code != 0:
+        return False
+    return res.verify_exit_code == 0 if has_verify else True
+
+
+async def _prepare_manual_cwd(
+    ctx: ManualSlotContext, agent_id: str, req: StartAgentRequest
+) -> tuple[Path, str | None, str | None]:
+    if not req.use_worktree:
+        return ctx.worktrees.repo_root, None, None
+    existing_wt = ctx.worktrees.repo_root / ".harness" / "worktrees" / agent_id
+    if await asyncio.to_thread(existing_wt.is_dir):
+        cwd, wt_id, wt_path = existing_wt, agent_id, str(existing_wt)
+    else:
+        wt_info = await ctx.worktrees.create_worktree(agent_id)
+        cwd, wt_id, wt_path = (
+            Path(wt_info.worktree_path),
+            wt_info.worktree_id,
+            wt_info.worktree_path,
+        )
+    await ctx.emit_slot(
+        AgentSlotState(
+            agent_id=agent_id,
+            status=AgentStatus.RUNNING,
+            preset_id=req.preset_id,
+            worktree_id=wt_id,
+            worktree_path=wt_path,
+        )
+    )
+    return cwd, wt_id, wt_path
 
 
 async def run_manual_slot(
@@ -47,20 +81,7 @@ async def run_manual_slot(
                     )
                 )
                 return
-        cwd = ctx.worktrees.repo_root
-        wt_id: str | None = None
-        wt_path: str | None = None
-        if req.use_worktree:
-            existing_wt = ctx.worktrees.repo_root / ".harness" / "worktrees" / agent_id
-            if await asyncio.to_thread(existing_wt.is_dir):
-                cwd = existing_wt
-                wt_id = agent_id
-                wt_path = str(existing_wt)
-            else:
-                wt_info = await ctx.worktrees.create_worktree(agent_id)
-                cwd = Path(wt_info.worktree_path)
-                wt_id = wt_info.worktree_id
-                wt_path = wt_info.worktree_path
+        cwd, wt_id, wt_path = await _prepare_manual_cwd(ctx, agent_id, req)
         launch = build_launch_spec(
             req.preset_id, agent_id, PromptOptions(custom_cmd=req.custom_cmd)
         )
@@ -79,6 +100,27 @@ async def run_manual_slot(
         async def _on_out(chunk: str) -> None:
             await ctx.hub.publish_output(agent_id, chunk)
 
+        async def _on_verifying() -> bool:
+            subject = PolicySubject(
+                agent_id=agent_id,
+                task_id=None,
+                workspace_root=ctx.worktrees.repo_root,
+                worktree_root=cwd if req.use_worktree else None,
+            )
+            if not await gate_verify_command(ctx.policy, subject, req.verify_cmd, cwd, _on_out):
+                return False
+            await ctx.emit_slot(
+                AgentSlotState(
+                    agent_id=agent_id,
+                    status=AgentStatus.VERIFYING,
+                    pid=runner.pid,
+                    preset_id=req.preset_id,
+                    worktree_id=wt_id,
+                    worktree_path=wt_path,
+                )
+            )
+            return True
+
         async def _on_spawn(pid: int | None) -> None:
             await ctx.emit_slot(
                 AgentSlotState(
@@ -94,9 +136,11 @@ async def run_manual_slot(
         res = await runner.run(
             PtyRunSpec(argv=launch.argv, cwd=cwd, env=launch.env, verify_cmd=req.verify_cmd),
             _on_out,
+            on_verifying=_on_verifying,
             on_spawned=_on_spawn,
         )
-        end_status = AgentStatus.IDLE if res.main_exit_code == 0 else AgentStatus.FAILED
+        has_verify = bool(req.verify_cmd and req.verify_cmd.strip())
+        end_status = AgentStatus.IDLE if _manual_succeeded(res, has_verify) else AgentStatus.FAILED
         await ctx.emit_slot(
             AgentSlotState(
                 agent_id=agent_id,
@@ -120,6 +164,7 @@ async def run_manual_slot(
             )
         )
     finally:
+        await asyncio.shield(ctx.policy.clear_scope(agent_id=agent_id))
         ctx.register_runner(agent_id, None)
         ctx.hub.bind_session(
             SessionBinding(agent_id=agent_id, workspace_root=ctx.worktrees.repo_root), None

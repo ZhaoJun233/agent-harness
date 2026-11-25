@@ -11,8 +11,16 @@ from pydantic import BaseModel, ConfigDict
 
 from core.compressor import summarize_output
 from core.events import EventBus
-from core.git_ops import create_snapshot_commit, resolve_dependency_base
-from core.policy import PolicyProxy
+from core.exec_gate import (
+    defer_claimed_task,
+    gate_custom_command,
+    gate_verify_command,
+    needs_autofix,
+    resolve_task_base_ref,
+    round_succeeded,
+)
+from core.git_ops import create_snapshot_commit
+from core.policy import PolicyProxy, PolicySubject
 from core.presets import PromptOptions, build_launch_spec, write_task_prompt
 from core.pty_runner import PtyRunner, PtyRunResult, PtyRunSpec
 from core.task_logger import append_round_banner, append_task_log
@@ -47,27 +55,6 @@ class TaskExecContext(BaseModel):
     update_slot: Callable[[AgentSlotState], Awaitable[None]]
 
 
-async def _resolve_base_ref(ctx: TaskExecContext, task: TaskSpec) -> str | None:
-    if not task.depends_on:
-        return None
-    by_id = {item.task_id: item for item in await ctx.db.list_tasks()}
-    parent_wt_ids = [by_id[d].worktree_id if d in by_id else None for d in task.depends_on]
-    return await resolve_dependency_base(ctx.worktrees.repo_root, parent_wt_ids)
-
-
-async def _defer_task(ctx: TaskExecContext, task: TaskSpec) -> TaskExecOutcome:
-    reverted = await ctx.db.update_task(
-        task.task_id,
-        TaskPatch(
-            status=TaskStatus.PENDING,
-            assigned_agent_id=None,
-            attempt_count=max(0, task.attempt_count - 1),
-        ),
-    )
-    await ctx.events.publish(TaskUpdatedEvent(payload=reverted))
-    return "deferred"
-
-
 async def _emit_slot(
     ctx: TaskExecContext,
     agent_id: str,
@@ -75,28 +62,17 @@ async def _emit_slot(
     meta: tuple[CliPresetId, str | None, str | None, int | None],
 ) -> None:
     preset_id, task_id, wt_path, pid = meta
-    slot = AgentSlotState(
-        agent_id=agent_id,
-        status=status,
-        pid=pid,
-        current_task_id=task_id,
-        preset_id=preset_id,
-        worktree_id=task_id if wt_path else None,
-        worktree_path=wt_path,
+    await ctx.update_slot(
+        AgentSlotState(
+            agent_id=agent_id,
+            status=status,
+            pid=pid,
+            current_task_id=task_id,
+            preset_id=preset_id,
+            worktree_id=task_id if wt_path else None,
+            worktree_path=wt_path,
+        )
     )
-    await ctx.update_slot(slot)
-
-
-def _round_succeeded(result: PtyRunResult, has_verify: bool) -> bool:
-    if result.timed_out or result.killed or result.main_exit_code != 0:
-        return False
-    return result.verify_exit_code == 0 if has_verify else True
-
-
-def _needs_autofix(result: PtyRunResult, round_num: int, auto_fix: bool) -> bool:
-    if round_num != 1 or not auto_fix or result.timed_out or result.killed:
-        return False
-    return result.main_exit_code == 0 and result.verify_exit_code not in (None, 0)
 
 
 async def _run_round(
@@ -135,7 +111,16 @@ async def _run_round(
         await ctx.hub.publish_output(agent_id, chunk)
         await append_task_log(ctx.worktrees.repo_root, task.task_id, chunk)
 
-    async def _on_verifying() -> None:
+    subject = PolicySubject(
+        agent_id=agent_id,
+        task_id=task.task_id,
+        workspace_root=ctx.worktrees.repo_root,
+        worktree_root=wt_path,
+    )
+
+    async def _on_verifying() -> bool:
+        if not await gate_verify_command(ctx.policy, subject, task.verify_cmd, wt_path, _on_output):
+            return False
         verifying = await ctx.db.update_task(task.task_id, TaskPatch(status=TaskStatus.VERIFYING))
         await ctx.events.publish(TaskUpdatedEvent(payload=verifying))
         await _emit_slot(
@@ -144,14 +129,25 @@ async def _run_round(
             AgentStatus.VERIFYING,
             (config.preset_id, task.task_id, wt.worktree_path, runner.pid),
         )
+        return True
 
     async def _on_spawned(pid: int | None) -> None:
+        if round_num > 1:
+            resumed = await ctx.db.update_task(task.task_id, TaskPatch(status=TaskStatus.RUNNING))
+            await ctx.events.publish(TaskUpdatedEvent(payload=resumed))
         await _emit_slot(
             ctx,
             agent_id,
             AgentStatus.RUNNING,
             (config.preset_id, task.task_id, wt.worktree_path, pid),
         )
+
+    if config.preset_id == CliPresetId.CUSTOM:
+        allowed, reason = await gate_custom_command(
+            ctx.policy, subject, config.custom_cmd, wt_path, _on_output
+        )
+        if not allowed:
+            return PtyRunResult(main_exit_code=126, main_output=reason)
 
     spec = PtyRunSpec(
         argv=launch.argv,
@@ -196,10 +192,10 @@ async def _execute_rounds(
     has_verify = bool(active.verify_cmd and active.verify_cmd.strip())
     for round_num in range(1, (2 if config.auto_fix else 1) + 1):
         last_result = await _run_round(ctx, (agent_id, active, wt), config, (round_num, feedback))
-        if _round_succeeded(last_result, has_verify):
+        if round_succeeded(last_result, has_verify):
             ok_msg = summarize_output(last_result.verify_output or last_result.main_output)
             return await _finalize_task(ctx, active, wt, ok_msg or "Completed", True)
-        if _needs_autofix(last_result, round_num, config.auto_fix):
+        if needs_autofix(last_result, round_num, config.auto_fix):
             feedback = summarize_output(last_result.verify_output or last_result.main_output)
             continue
         break
@@ -215,21 +211,23 @@ async def execute_claimed_task(
     settled = False
     try:
         try:
-            base_ref = await _resolve_base_ref(ctx, task)
+            base_ref = await resolve_task_base_ref(ctx.db, ctx.worktrees.repo_root, task.depends_on)
         except HarnessError as exc:
             settled = True
             if exc.code == ErrorCode.CONFLICT:
-                return await _defer_task(ctx, task)
+                return await defer_claimed_task(ctx.db, ctx.events, task)
             return await _finalize_task(ctx, task, None, exc.message, False)
         wt = await ctx.worktrees.create_worktree(task.task_id, base_ref=base_ref)
-        active = await ctx.db.update_task(
-            task.task_id,
-            TaskPatch(
-                worktree_id=wt.worktree_id,
-                worktree_path=wt.worktree_path,
-                base_commit=wt.base_commit,
-            ),
+        await _emit_slot(
+            ctx,
+            agent_id,
+            AgentStatus.RUNNING,
+            (config.preset_id, task.task_id, wt.worktree_path, None),
         )
+        patch = TaskPatch(
+            worktree_id=wt.worktree_id, worktree_path=wt.worktree_path, base_commit=wt.base_commit
+        )
+        active = await ctx.db.update_task(task.task_id, patch)
         await ctx.events.publish(TaskUpdatedEvent(payload=active))
         outcome = await _execute_rounds(ctx, agent_id, active, wt, config)
         settled = True

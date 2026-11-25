@@ -19,6 +19,14 @@ else:
     import ptyprocess  # type: ignore[import-not-found]
 
 SIGTERM_GRACE_SEC = 0.25
+WINPTY_KEEPALIVE_TOKEN = "0011Ignore"
+
+
+def _pty_io_errors() -> tuple[type[BaseException], ...]:
+    if sys.platform == "win32":
+        win_err = getattr(winpty, "WinptyError", OSError)
+        return (EOFError, OSError, win_err)
+    return (EOFError, OSError)
 
 
 class _RawPtyProtocol(Protocol):
@@ -98,23 +106,52 @@ def _spawn_raw_sync(
     return raw  # type: ignore[return-value]
 
 
-def _read_raw_sync(raw: _RawPtyProtocol, size: int) -> str:
-    try:
-        chunk = raw.read(size)
-    except (EOFError, OSError):
-        return ""
-    if isinstance(chunk, bytes):
-        return chunk.decode("utf-8", errors="replace")
-    # Windows ConPTY 子进程退出时直接返回 ""，不抛 EOFError
-    return chunk or ""
+def read_pty_chunk_sync(raw: _RawPtyProtocol, size: int) -> str:
+    io_errors = _pty_io_errors()
+    while True:
+        try:
+            chunk = raw.read(size)
+        except io_errors:
+            return ""
+        text = (
+            chunk.decode("utf-8", errors="replace") if isinstance(chunk, bytes) else (chunk or "")
+        )
+        # winpty 30 秒空闲心跳帧 0011Ignore 可能与真实输出粘包，需剥离且避免误判 EOF
+        if sys.platform == "win32" and WINPTY_KEEPALIVE_TOKEN in text:
+            text = text.replace(WINPTY_KEEPALIVE_TOKEN, "")
+        if text:
+            return text
+        alive_fn = getattr(raw, "isalive", None)
+        if not callable(alive_fn):
+            return ""
+        try:
+            if not alive_fn():
+                return ""
+        except io_errors:
+            return ""
 
 
 def _close_wait_sync(raw: _RawPtyProtocol) -> int:
-    with suppress(OSError, EOFError):
+    io_errors = _pty_io_errors()
+    inner_pty = getattr(raw, "pty", None)
+    cancel_io = getattr(inner_pty, "cancel_io", None)
+    if callable(cancel_io):
+        with suppress(*io_errors):
+            cancel_io()
+    with suppress(*io_errors):
         raw.close(force=True)
-    with suppress(OSError, EOFError):
+    with suppress(*io_errors):
         return raw.wait()
     return raw.exitstatus if raw.exitstatus is not None else 0
+
+
+async def _cleanup_aborted_spawn(spawn_fut: asyncio.Future[_RawPtyProtocol]) -> None:
+    try:
+        raw = await spawn_fut
+    except BaseException:
+        return
+    await terminate_process_tree(raw.pid)
+    await asyncio.to_thread(_close_wait_sync, raw)
 
 
 class PtyAdapter:
@@ -134,23 +171,29 @@ class PtyAdapter:
     ) -> None:
         if self._raw is not None:
             raise HarnessError(ErrorCode.PROCESS_ERROR, "PtyAdapter already has an active process")
+        loop = asyncio.get_running_loop()
+        spawn_fut = loop.run_in_executor(None, _spawn_raw_sync, argv, cwd, dict(env), dims)
         try:
-            self._raw = await asyncio.to_thread(_spawn_raw_sync, argv, cwd, dict(env), dims)
-        except OSError as exc:
+            self._raw = await spawn_fut
+        except asyncio.CancelledError:
+            await asyncio.shield(_cleanup_aborted_spawn(spawn_fut))
+            raise
+        except _pty_io_errors() as exc:
             raise HarnessError(ErrorCode.PROCESS_ERROR, f"Failed to spawn PTY: {exc}") from exc
 
     async def read(self, size: int = 4096) -> str:
         if self._raw is None:
             return ""
-        return await asyncio.to_thread(_read_raw_sync, self._raw, size)
+        return await asyncio.to_thread(read_pty_chunk_sync, self._raw, size)
 
     async def write(self, data: str) -> None:
         if self._raw is None or not data:
             return
         raw = self._raw
+        io_errors = _pty_io_errors()
 
         def _write_sync() -> None:
-            with suppress(OSError, EOFError):
+            with suppress(*io_errors):
                 raw.write(data)
 
         await asyncio.to_thread(_write_sync)
@@ -159,9 +202,10 @@ class PtyAdapter:
         if self._raw is None or cols <= 0 or rows <= 0:
             return
         raw = self._raw
+        io_errors = _pty_io_errors()
 
         def _resize_sync() -> None:
-            with suppress(OSError, EOFError):
+            with suppress(*io_errors):
                 raw.setwinsize(rows, cols)
 
         await asyncio.to_thread(_resize_sync)

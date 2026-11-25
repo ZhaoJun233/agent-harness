@@ -1,14 +1,15 @@
-"""多终端输出环形缓冲分发中心、自适应行级输入拦截与审批等待冻结协调器。"""
+"""多终端输出环形缓冲分发中心、分段行级输入拦截与非阻塞审批协调器。"""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from core.line_guard import LineInputGuard
+from core.line_guard import InputSegment, LineInputGuard
 from core.policy import PolicyProxy, PolicySubject
 from core.pty_runner import PtyRunner
 from models.schemas import RiskLevel
@@ -26,6 +27,7 @@ class SessionBinding(BaseModel):
     worktree_root: Path | None = None
     task_id: str | None = None
     interactive_guard: bool = False
+    clear_history: bool = False
 
 
 class TerminalHub:
@@ -40,12 +42,22 @@ class TerminalHub:
         self._next_id = 0
         self._pending_gates: dict[str, asyncio.Task[None]] = {}
 
+    def _clear_slot_history(self, agent_id: str) -> None:
+        if agent_id == "*":
+            self._history.clear()
+            self._history_len.clear()
+            return
+        self._history.pop(agent_id, None)
+        self._history_len.pop(agent_id, None)
+
     def bind_session(self, binding: SessionBinding, runner: PtyRunner | None) -> None:
         agent_id = binding.agent_id
         pending_task = self._pending_gates.pop(agent_id, None)
         if pending_task is not None and not pending_task.done():
             pending_task.cancel()
         self._guard.reset(agent_id)
+        if binding.clear_history:
+            self._clear_slot_history(agent_id)
         if runner is None:
             self._bindings.pop(agent_id, None)
             self._runners.pop(agent_id, None)
@@ -115,10 +127,16 @@ class TerminalHub:
             if sub_id is not None:
                 bucket.pop(sub_id, None)
 
-    async def _run_guarded_command(
-        self, binding: SessionBinding, runner: PtyRunner, command: str
-    ) -> None:
+    async def _evaluate_and_forward_segment(
+        self, binding: SessionBinding, runner: PtyRunner, seg: InputSegment
+    ) -> bool:
         agent_id = binding.agent_id
+        if seg.passthrough:
+            await runner.write(seg.passthrough)
+        if seg.submitted_command is None:
+            if seg.send_enter:
+                await runner.write("\r")
+            return True
         cwd = binding.worktree_root or binding.workspace_root
         subject = PolicySubject(
             agent_id=agent_id,
@@ -126,28 +144,60 @@ class TerminalHub:
             workspace_root=binding.workspace_root,
             worktree_root=binding.worktree_root,
         )
-        decision, req = await self._policy.evaluate(subject, command, cwd)
+        decision, req = await self._policy.evaluate(subject, seg.submitted_command, cwd)
         if decision.risk_level == RiskLevel.SAFE:
             await runner.write("\r")
-            return
+            return True
         if decision.risk_level == RiskLevel.BLOCKED or req is None:
             await self.publish_output(agent_id, f"\r\n[Policy BLOCKED] {decision.reason}\r\n")
             await runner.write("\x03")
-            return
-        self._guard.set_frozen(agent_id, True)
+            return False
         await self.publish_output(
             agent_id, f"\r\n[Policy PAUSED] Awaiting approval ({req.request_id}): {req.reason}\r\n"
         )
-        try:
-            resolved = await self._policy.wait_for_approval(req.request_id)
-        finally:
-            self._guard.set_frozen(agent_id, False)
+        resolved = await self._policy.wait_for_approval(req.request_id)
         if resolved.approved:
             await self.publish_output(agent_id, "\r\n[Policy APPROVED] Executing command.\r\n")
             await runner.write("\r")
-        else:
-            await self.publish_output(agent_id, "\r\n[Policy DENIED] Command cancelled.\r\n")
-            await runner.write("\x03")
+            return True
+        await self.publish_output(agent_id, "\r\n[Policy DENIED] Command cancelled.\r\n")
+        await runner.write("\x03")
+        return False
+
+    async def _run_segments_task(
+        self,
+        binding: SessionBinding,
+        runner: PtyRunner,
+        segments: Sequence[InputSegment],
+        previous: asyncio.Task[None] | None,
+    ) -> None:
+        agent_id = binding.agent_id
+        try:
+            if previous is not None and not previous.done():
+                with suppress(asyncio.CancelledError):
+                    await previous
+            for seg in segments:
+                if not await self._evaluate_and_forward_segment(binding, runner, seg):
+                    break
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if self._pending_gates.get(agent_id) is asyncio.current_task():
+                self._pending_gates.pop(agent_id, None)
+                self._guard.set_frozen(agent_id, False)
+
+    async def _forward_plain_segments(
+        self, agent_id: str, runner: PtyRunner, segments: Sequence[InputSegment], cancel: bool
+    ) -> None:
+        if cancel:
+            pending = self._pending_gates.get(agent_id)
+            if pending is not None and not pending.done():
+                pending.cancel()
+        for seg in segments:
+            if seg.passthrough:
+                await runner.write(seg.passthrough)
+            if not cancel and seg.send_enter:
+                await runner.write("\r")
 
     async def send_input(self, agent_id: str, data: str) -> None:
         runner = self._runners.get(agent_id)
@@ -160,16 +210,16 @@ class TerminalHub:
         intercepted = self._guard.intercept_input(agent_id, data)
         if intercepted.blocked_while_frozen:
             return
-        if intercepted.passthrough:
-            await runner.write(intercepted.passthrough)
-        if "\x03" in intercepted.passthrough:
-            pending = self._pending_gates.get(agent_id)
-            if pending is not None and not pending.done():
-                pending.cancel()
-        for cmd in intercepted.submitted_commands:
-            task = asyncio.create_task(self._run_guarded_command(binding, runner, cmd))
-            self._pending_gates[agent_id] = task
-            await task
+        has_cancel = any(seg.cancel_gate for seg in intercepted.segments)
+        if has_cancel or all(seg.submitted_command is None for seg in intercepted.segments):
+            await self._forward_plain_segments(agent_id, runner, intercepted.segments, has_cancel)
+            return
+        self._guard.set_frozen(agent_id, True)
+        prev = self._pending_gates.get(agent_id)
+        task = asyncio.create_task(
+            self._run_segments_task(binding, runner, intercepted.segments, prev)
+        )
+        self._pending_gates[agent_id] = task
 
     async def resize(self, agent_id: str, cols: int, rows: int) -> None:
         runner = self._runners.get(agent_id)

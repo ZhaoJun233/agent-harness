@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Request
 
 from api.deps import OrchestratorDep, PolicyDep, WorktreeDep
-from api.security import verify_client_header
+from api.security import verify_client_header, verify_hook_client_header
 from core.policy import PolicySubject
 from models.requests import (
     AgentsSnapshotResponse,
@@ -25,6 +25,7 @@ from models.schemas import AgentIdStr, AgentSlotState, ApprovalRequest, RiskLeve
 
 DISCONNECT_POLL_SEC = 0.25
 router = APIRouter(prefix="/api", dependencies=(Depends(verify_client_header),))
+hook_router = APIRouter(prefix="/api", dependencies=(Depends(verify_hook_client_header),))
 
 
 @router.get("/agents", response_model=AgentsSnapshotResponse)
@@ -93,16 +94,31 @@ async def _wait_with_disconnect(
 
 def _resolve_active_wt_root(
     body: PolicyCheckRequest, repo_root: Path, orchestrator: OrchestratorDep
-) -> Path | None:
-    if body.task_id:
-        return repo_root / ".harness" / "worktrees" / body.task_id
+) -> tuple[Path | None, str | None]:
+    resolved_task_id = body.task_id
+    wt_root: Path | None = None
     for slot in orchestrator.snapshot().agents:
-        if slot.agent_id == body.agent_id and slot.worktree_path:
-            return Path(slot.worktree_path)
-    return None
+        if slot.agent_id != body.agent_id:
+            continue
+        if resolved_task_id is None:
+            resolved_task_id = slot.current_task_id
+        if slot.worktree_path:
+            wt_root = Path(slot.worktree_path)
+        break
+    if wt_root is None and resolved_task_id:
+        wt_root = repo_root / ".harness" / "worktrees" / resolved_task_id
+    if wt_root is None:
+        wt_base = (repo_root / ".harness" / "worktrees").resolve()
+        try:
+            cwd_resolved = Path(body.cwd).resolve()
+            if cwd_resolved.is_relative_to(wt_base) and cwd_resolved != wt_base:
+                wt_root = wt_base / cwd_resolved.relative_to(wt_base).parts[0]
+        except OSError:
+            pass
+    return wt_root, resolved_task_id
 
 
-@router.post("/policy/check", response_model=PolicyCheckResponse)
+@hook_router.post("/policy/check", response_model=PolicyCheckResponse)
 async def post_policy_check(
     body: PolicyCheckRequest,
     request: Request,
@@ -110,10 +126,10 @@ async def post_policy_check(
     worktrees: WorktreeDep,
     orchestrator: OrchestratorDep,
 ) -> PolicyCheckResponse:
-    wt_root = _resolve_active_wt_root(body, worktrees.repo_root, orchestrator)
+    wt_root, resolved_task_id = _resolve_active_wt_root(body, worktrees.repo_root, orchestrator)
     subject = PolicySubject(
         agent_id=body.agent_id,
-        task_id=body.task_id,
+        task_id=resolved_task_id,
         workspace_root=worktrees.repo_root,
         worktree_root=wt_root,
     )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -42,9 +43,15 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+ApprovalWaitCallback = Callable[[str, str | None, bool], Awaitable[None]]
+
+
 class PolicyProxy:
-    def __init__(self, events: EventBus) -> None:
+    def __init__(
+        self, events: EventBus, on_wait_change: ApprovalWaitCallback | None = None
+    ) -> None:
         self._events = events
+        self._on_wait_change = on_wait_change
         self._entries: dict[str, _PendingEntry] = {}
         self._task_allow_cache: set[tuple[str, str]] = set()
         self._seq = 0
@@ -93,6 +100,9 @@ class PolicyProxy:
             raise HarnessError(
                 ErrorCode.NOT_FOUND, f"Approval request not found: {request_id}", HTTP_NOT_FOUND
             )
+        agent_id, task_id = entry.request.agent_id, entry.request.task_id
+        if self._on_wait_change is not None:
+            await self._on_wait_change(agent_id, task_id, True)
         try:
             async with asyncio.timeout(timeout_sec):
                 return await asyncio.shield(entry.future)
@@ -104,6 +114,12 @@ class PolicyProxy:
             raise
         finally:
             self._entries.pop(request_id, None)
+            still_waiting = any(
+                not item.future.done() and item.request.agent_id == agent_id
+                for item in self._entries.values()
+            )
+            if self._on_wait_change is not None and not still_waiting:
+                await asyncio.shield(self._on_wait_change(agent_id, task_id, False))
 
     async def resolve_approval(
         self, request_id: str, decision: ResolveApprovalRequest
@@ -133,14 +149,18 @@ class PolicyProxy:
         return [entry.request for entry in active]
 
     async def clear_scope(self, task_id: str | None = None, agent_id: str | None = None) -> None:
-        if task_id is not None:
+        clear_all = task_id is None and agent_id is None
+        if clear_all:
+            self._task_allow_cache.clear()
+        elif task_id is not None:
             self._task_allow_cache = {pair for pair in self._task_allow_cache if pair[0] != task_id}
         to_cancel = [
             entry
             for entry in self._entries.values()
             if not entry.future.done()
             and (
-                (task_id is not None and entry.request.task_id == task_id)
+                clear_all
+                or (task_id is not None and entry.request.task_id == task_id)
                 or (agent_id is not None and entry.request.agent_id == agent_id)
             )
         ]

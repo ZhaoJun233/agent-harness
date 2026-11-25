@@ -115,10 +115,11 @@ class StartAgentRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_custom_cmd(self) -> StartAgentRequest:
-        if self.preset_id == CliPresetId.CUSTOM and not (
-            self.custom_cmd and self.custom_cmd.strip()
-        ):
+        has_custom = bool(self.custom_cmd and self.custom_cmd.strip())
+        if self.preset_id == CliPresetId.CUSTOM and not has_custom:
             raise ValueError("custom_cmd is required when preset_id is 'custom'")
+        if self.preset_id != CliPresetId.CUSTOM and has_custom:
+            raise ValueError("custom_cmd is only allowed when preset_id is 'custom'")
         return self
 
 

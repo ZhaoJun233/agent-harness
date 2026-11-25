@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import ctypes
+import functools
 import os
+import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -16,6 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from api.routes_agents import hook_router as agents_hook_router
 from api.routes_agents import router as agents_router
 from api.routes_tasks import router as tasks_router
 from api.routes_workspace import public_router as workspace_public_router
@@ -34,21 +37,38 @@ from models.errors import (
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18420
 WATCHDOG_POLL_SEC = 1.0
+GRACEFUL_SHUTDOWN_SEC = 2
 WIN_SYNCHRONIZE = 0x00100000
-WIN_WAIT_OBJECT_0 = 0x00000000
+WIN_WAIT_TIMEOUT = 0x00000102
 
 
-def _is_parent_alive_sync(parent_pid: int) -> bool:
+@functools.cache
+def _get_win32_kernel32() -> ctypes.WinDLL | None:
+    if sys.platform != "win32":
+        return None
+    from ctypes import wintypes
+
+    dll = ctypes.WinDLL("kernel32", use_last_error=True)
+    dll.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    dll.OpenProcess.restype = wintypes.HANDLE
+    dll.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    dll.WaitForSingleObject.restype = wintypes.DWORD
+    dll.CloseHandle.argtypes = [wintypes.HANDLE]
+    dll.CloseHandle.restype = wintypes.BOOL
+    return dll
+
+
+def is_parent_alive_sync(parent_pid: int) -> bool:
     if parent_pid <= 0:
         return False
-    if os.name == "nt":
-        kernel32 = ctypes.windll.kernel32
+    kernel32 = _get_win32_kernel32()
+    if kernel32 is not None:
         handle = kernel32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid)
         if not handle:
             return False
         try:
             wait_res = kernel32.WaitForSingleObject(handle, 0)
-            return wait_res != WIN_WAIT_OBJECT_0
+            return int(wait_res) == WIN_WAIT_TIMEOUT
         finally:
             kernel32.CloseHandle(handle)
     try:
@@ -105,18 +125,25 @@ def create_app(initial_workspace: Path | None = None) -> FastAPI:
     app.include_router(workspace_router)
     app.include_router(tasks_router)
     app.include_router(agents_router)
+    app.include_router(agents_hook_router)
     app.include_router(ws_router)
     return app
 
 
 async def _serve_with_watchdog(config: uvicorn.Config, parent_pid: int | None) -> None:
+    if parent_pid is not None and not await asyncio.to_thread(is_parent_alive_sync, parent_pid):
+        return
     server = uvicorn.Server(config)
 
     async def _watchdog() -> None:
         if parent_pid is None:
             return
         while not server.should_exit:
-            if not await asyncio.to_thread(_is_parent_alive_sync, parent_pid):
+            if not await asyncio.to_thread(is_parent_alive_sync, parent_pid):
+                runtime = getattr(getattr(config.app, "state", None), "runtime", None)
+                if runtime is not None:
+                    with suppress(Exception):
+                        await asyncio.shield(runtime.policy.clear_scope())
                 server.should_exit = True
                 return
             await asyncio.sleep(WATCHDOG_POLL_SEC)
@@ -143,7 +170,13 @@ def main() -> None:
     args = _parse_args()
     workspace = Path(args.workspace) if args.workspace else Path.cwd()
     app = create_app(workspace)
-    uv_config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
+    uv_config = uvicorn.Config(
+        app,
+        host=args.host,
+        port=args.port,
+        log_level="info",
+        timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SEC,
+    )
     asyncio.run(_serve_with_watchdog(uv_config, args.parent_pid))
 
 

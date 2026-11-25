@@ -148,8 +148,6 @@ def _resolve_custom_argv(custom_cmd: str) -> tuple[str, ...]:
 
 
 def _resolve_shell_argv(opts: PromptOptions) -> tuple[str, ...]:
-    if opts.custom_cmd and opts.custom_cmd.strip():
-        return _resolve_custom_argv(opts.custom_cmd)
     if opts.prompt_file is not None:
         if os.name == "nt":
             return (os.environ.get("COMSPEC", "cmd.exe"), "/c", "type", str(opts.prompt_file))

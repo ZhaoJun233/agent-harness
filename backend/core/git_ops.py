@@ -144,6 +144,15 @@ async def create_snapshot_commit(
     return head_sha
 
 
+async def is_branch_merged_into_head(repo_root: Path, branch: str) -> bool:
+    ref_code, _, _ = await run_git(
+        repo_root, ("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"), check=False
+    )
+    if ref_code != 0:
+        return True
+    return await _is_ancestor(repo_root, branch, "HEAD")
+
+
 async def _is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
     code, _, _ = await run_git(
         repo_root, ("merge-base", "--is-ancestor", ancestor, descendant), check=False

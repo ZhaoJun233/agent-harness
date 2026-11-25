@@ -1,4 +1,4 @@
-"""HTTP 请求伪造防护（X-Harness-Client）与 WebSocket 来源白名单校验。"""
+"""HTTP 请求伪造防护（X-Harness-Client 权限拆分）与 WebSocket 来源白名单校验。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ from fastapi import Header, WebSocket, status
 
 from models.errors import HTTP_FORBIDDEN, ErrorCode, HarnessError
 
-ALLOWED_CLIENT_HEADERS = frozenset({"desktop-ui", "cli-hook"})
+DESKTOP_CLIENT_HEADER = "desktop-ui"
+ALLOWED_HOOK_CLIENT_HEADERS = frozenset({"desktop-ui", "cli-hook"})
 FIXED_ALLOWED_ORIGINS = frozenset(
     {"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"}
 )
@@ -31,7 +32,19 @@ def is_allowed_origin(origin: str | None) -> bool:
 async def verify_client_header(
     x_harness_client: Annotated[str | None, Header()] = None,
 ) -> str:
-    if x_harness_client not in ALLOWED_CLIENT_HEADERS:
+    if x_harness_client != DESKTOP_CLIENT_HEADER:
+        raise HarnessError(
+            ErrorCode.FORBIDDEN,
+            "Missing or invalid X-Harness-Client header",
+            HTTP_FORBIDDEN,
+        )
+    return x_harness_client
+
+
+async def verify_hook_client_header(
+    x_harness_client: Annotated[str | None, Header()] = None,
+) -> str:
+    if x_harness_client not in ALLOWED_HOOK_CLIENT_HEADERS:
         raise HarnessError(
             ErrorCode.FORBIDDEN,
             "Missing or invalid X-Harness-Client header",

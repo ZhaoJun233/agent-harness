@@ -45,7 +45,7 @@ def _create_two_round_script(repo: Path) -> str:
     )
     runner_py = repo / ".harness_helper.py"
     runner_py.write_text(script_body, encoding="utf-8")
-    return f'"{py}" "{runner_py.as_posix()}"'
+    return f'"{py}" .harness_helper.py'
 
 
 def _verify_fail_first_cmd() -> str:
@@ -73,6 +73,9 @@ async def test_orchestrator_autofix_one_round_and_no_autofix(tmp_path: Path) -> 
     repo = tmp_path / "repo"
     await _init_repo(repo)
     cmd = await asyncio.to_thread(_create_two_round_script, repo)
+    await run_git(repo, ("add", ".harness_helper.py"))
+    identity = await git_commit_args(repo)
+    await run_git(repo, (*identity, "commit", "-m", "add helper"))
     verify_cmd = _verify_fail_first_cmd()
 
     rt = WorkspaceRuntime(repo)

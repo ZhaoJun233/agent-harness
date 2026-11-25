@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends
 
-from api.deps import OrchestratorDep, RuntimeDep, WorktreeDep
+from api.deps import BoardDep, EventBusDep, OrchestratorDep, RuntimeDep, WorktreeDep
 from api.security import verify_client_header
 from core.fs_browser import browse_directory
 from core.presets import list_cli_presets
@@ -18,7 +18,15 @@ from models.requests import (
     SwitchWorkspaceRequest,
     WorktreeDiffResponse,
 )
-from models.schemas import AgentIdStr, CliPresetStatus, MergeResult, SafeIdStr, WorkspaceInfo
+from models.schemas import (
+    AgentIdStr,
+    CliPresetStatus,
+    MergeResult,
+    SafeIdStr,
+    TaskStatus,
+    WorkspaceInfo,
+)
+from models.ws import WorkspaceChangedEvent
 
 public_router = APIRouter(prefix="/api")
 router = APIRouter(prefix="/api", dependencies=(Depends(verify_client_header),))
@@ -63,15 +71,30 @@ async def get_agent_diff(
 
 @router.post("/worktrees/{worktree_id}/merge", response_model=MergeResult)
 async def post_worktree_merge(
-    worktree_id: SafeIdStr, worktrees: WorktreeDep, orchestrator: OrchestratorDep
+    worktree_id: SafeIdStr,
+    runtime: RuntimeDep,
+    worktrees: WorktreeDep,
+    orchestrator: OrchestratorDep,
 ) -> MergeResult:
-    if worktree_id in orchestrator.active_worktree_ids:
+    board: BoardDep = runtime.board
+    events: EventBusDep = runtime.events
+    busy_tasks = {
+        t.worktree_id
+        for t in await board.list_tasks()
+        if t.status in {TaskStatus.RUNNING, TaskStatus.WAITING_APPROVAL, TaskStatus.VERIFYING}
+        and t.worktree_id
+    }
+    if worktree_id in (orchestrator.active_worktree_ids | busy_tasks):
         raise HarnessError(
             ErrorCode.CONFLICT,
             f"Cannot merge active worktree: {worktree_id}",
             HTTP_CONFLICT,
         )
-    return await worktrees.merge_worktree(worktree_id)
+    result = await worktrees.merge_worktree(worktree_id)
+    if result.merged:
+        health = await runtime.health()
+        await events.publish(WorkspaceChangedEvent(payload=health.workspace))
+    return result
 
 
 @router.delete("/worktrees/{worktree_id}", response_model=RemoveWorktreeResponse)

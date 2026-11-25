@@ -218,8 +218,10 @@ class WorktreeManager:
             await self._sync_toplevel()
             wt_path, saved_base, grafted_set = await self._require_existing_wt(worktree_id)
             target_branch = await self._verify_clean_merge_target()
-            await ungraft_worktree_env(self._repo_root, worktree_id, wt_path, remove_manifest=False)
             try:
+                await ungraft_worktree_env(
+                    self._repo_root, worktree_id, wt_path, remove_manifest=False
+                )
                 msg = commit_message or f"chore(harness): snapshot {worktree_id}"
                 await create_snapshot_commit(wt_path, msg, tuple(grafted_set))
                 return await self._merge_branch_into_head(worktree_id, target_branch)

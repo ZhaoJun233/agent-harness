@@ -164,10 +164,22 @@ async def graft_worktree_env(
     return tuple([*links, *copied_files])
 
 
+def _is_safe_rel_entry(rel: str) -> bool:
+    return (
+        bool(rel)
+        and rel not in {".", ".."}
+        and "/" not in rel
+        and "\\" not in rel
+        and Path(rel).name == rel
+    )
+
+
 def _load_manifest_sync(repo_root: Path, worktree_id: str) -> tuple[str | None, frozenset[str]]:
     manifest, valid = _read_manifest_sync(_manifest_path(repo_root, worktree_id))
     if valid:
-        return manifest.base_commit or None, frozenset([*manifest.links, *manifest.copied_files])
+        safe_links = [item for item in manifest.links if _is_safe_rel_entry(item)]
+        safe_copied = [item for item in manifest.copied_files if _is_safe_rel_entry(item)]
+        return manifest.base_commit or None, frozenset([*safe_links, *safe_copied])
     fb_links, fb_copied = _fallback_grafted_sync(repo_root)
     return None, frozenset([*fb_links, *fb_copied])
 
@@ -189,9 +201,11 @@ def _clear_worktree_links_sync(
     worktree_path: Path, links: tuple[str, ...], copied: tuple[str, ...]
 ) -> None:
     for rel in links:
-        unlink_pointer_sync(worktree_path / rel)
+        if _is_safe_rel_entry(rel):
+            unlink_pointer_sync(worktree_path / rel)
     for rel in copied:
-        _remove_copied_file_sync(worktree_path / rel)
+        if _is_safe_rel_entry(rel):
+            _remove_copied_file_sync(worktree_path / rel)
     if not worktree_path.is_dir():
         return
     with os.scandir(worktree_path) as it:

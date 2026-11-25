@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
+
 from core.events import EventBus
+from core.policy_rules import evaluate_command
 from core.task_logger import delete_task_log, read_clean_task_log
 from core.worktree import WorktreeManager
 from db.blackboard import BlackboardDB
-from models.errors import HTTP_CONFLICT, HTTP_NOT_FOUND, ErrorCode, HarnessError
+from models.errors import HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.requests import (
     CreateTaskRequest,
     DeleteTaskResponse,
@@ -14,8 +18,16 @@ from models.requests import (
     TaskLogResponse,
     TaskPatch,
 )
-from models.schemas import TaskSpec, TaskStatus
+from models.schemas import RiskLevel, TaskSpec, TaskStatus
 from models.ws import TaskDeletedEvent, TaskDeletedPayload, TaskUpdatedEvent
+
+
+def _validate_verify_cmd(verify_cmd: str | None, repo_root: Path) -> None:
+    if not verify_cmd or not verify_cmd.strip():
+        return
+    decision = evaluate_command(verify_cmd, repo_root, repo_root)
+    if decision.risk_level == RiskLevel.BLOCKED:
+        raise HarnessError(ErrorCode.FORBIDDEN, decision.reason, HTTP_FORBIDDEN)
 
 
 class TaskBoardService:
@@ -23,6 +35,7 @@ class TaskBoardService:
         self._db = db
         self._worktrees = worktrees
         self._events = events
+        self._op_lock = asyncio.Lock()
 
     async def _get_task_or_404(self, task_id: str) -> TaskSpec:
         for task in await self._db.list_tasks():
@@ -31,6 +44,7 @@ class TaskBoardService:
         raise HarnessError(ErrorCode.NOT_FOUND, f"Task not found: {task_id}", HTTP_NOT_FOUND)
 
     async def create_task(self, req: CreateTaskRequest) -> TaskSpec:
+        _validate_verify_cmd(req.verify_cmd, self._worktrees.repo_root)
         created = await self._db.create_task(req)
         await self._events.publish(TaskUpdatedEvent(payload=created))
         return created
@@ -41,47 +55,52 @@ class TaskBoardService:
     async def retry_task(
         self, task_id: str, req: RetryTaskRequest, active_worktree_ids: frozenset[str] = frozenset()
     ) -> TaskSpec:
-        existing = await self._get_task_or_404(task_id)
-        if existing.status != TaskStatus.FAILED:
-            raise HarnessError(
-                ErrorCode.CONFLICT,
-                f"Only FAILED tasks can be retried (current: {existing.status})",
-                HTTP_CONFLICT,
+        _validate_verify_cmd(req.verify_cmd, self._worktrees.repo_root)
+        async with self._op_lock:
+            existing = await self._get_task_or_404(task_id)
+            if existing.status != TaskStatus.FAILED:
+                raise HarnessError(
+                    ErrorCode.CONFLICT,
+                    f"Only FAILED tasks can be retried (current: {existing.status})",
+                    HTTP_CONFLICT,
+                )
+            if existing.worktree_id and existing.worktree_id in active_worktree_ids:
+                raise HarnessError(
+                    ErrorCode.CONFLICT,
+                    f"Worktree {existing.worktree_id} is still busy",
+                    HTTP_CONFLICT,
+                )
+            if existing.worktree_id:
+                await self._worktrees.remove_worktree(existing.worktree_id)
+            patch = TaskPatch(
+                status=TaskStatus.PENDING,
+                prompt=req.prompt if req.prompt is not None else existing.prompt,
+                verify_cmd=req.verify_cmd if req.verify_cmd is not None else existing.verify_cmd,
+                assigned_agent_id=None,
+                worktree_id=None,
+                worktree_path=None,
+                base_commit=None,
+                summary_result=None,
             )
-        if existing.worktree_id and existing.worktree_id in active_worktree_ids:
-            raise HarnessError(
-                ErrorCode.CONFLICT,
-                f"Worktree {existing.worktree_id} is still busy",
-                HTTP_CONFLICT,
-            )
-        if existing.worktree_id:
-            await self._worktrees.remove_worktree(existing.worktree_id)
-        patch = TaskPatch(
-            status=TaskStatus.PENDING,
-            prompt=req.prompt if req.prompt is not None else existing.prompt,
-            verify_cmd=req.verify_cmd if req.verify_cmd is not None else existing.verify_cmd,
-            assigned_agent_id=None,
-            worktree_id=None,
-            worktree_path=None,
-            base_commit=None,
-            summary_result=None,
-        )
-        updated = await self._db.update_task(task_id, patch)
+            updated = await self._db.update_task(task_id, patch)
         await self._events.publish(TaskUpdatedEvent(payload=updated))
         return updated
 
     async def delete_task(
         self, task_id: str, active_worktree_ids: frozenset[str] = frozenset()
     ) -> DeleteTaskResponse:
-        existing = await self._get_task_or_404(task_id)
-        if existing.worktree_id and existing.worktree_id in active_worktree_ids:
-            raise HarnessError(
-                ErrorCode.CONFLICT, f"Task {task_id} worktree is currently active", HTTP_CONFLICT
-            )
-        await self._db.delete_task(task_id)
-        await delete_task_log(self._worktrees.repo_root, task_id)
-        if existing.worktree_id:
-            await self._worktrees.remove_worktree(existing.worktree_id)
+        async with self._op_lock:
+            existing = await self._get_task_or_404(task_id)
+            if existing.worktree_id and existing.worktree_id in active_worktree_ids:
+                raise HarnessError(
+                    ErrorCode.CONFLICT,
+                    f"Task {task_id} worktree is currently active",
+                    HTTP_CONFLICT,
+                )
+            await self._db.delete_task(task_id)
+            await delete_task_log(self._worktrees.repo_root, task_id)
+            if existing.worktree_id:
+                await self._worktrees.remove_worktree(existing.worktree_id)
         await self._events.publish(TaskDeletedEvent(payload=TaskDeletedPayload(task_id=task_id)))
         return DeleteTaskResponse(task_id=task_id, deleted=True)
 

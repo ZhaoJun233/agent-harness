@@ -38,7 +38,7 @@ ALLOWED_FRONTEND_ROOT_FILES = frozenset(
     {"App.tsx", "main.tsx", "vite-env.d.ts", "index.css", "App.css"}
 )
 TS_IMPORT_RE = re.compile(
-    r"""(?:from|import)\s*\(?\s*["'`](?:(?:\.\.?/)+|@/|src/)([a-zA-Z0-9_-]+)(?:/|["'`])"""
+    r"""(?:from|import)\s*\(?\s*["'`](?:(?:\.\.?/)+|@/|src/)?(types|services|hooks|components|[a-zA-Z0-9_-]+)(?:/|["'`])"""
 )
 DIRECT_IO_RE = re.compile(r"\bfetch\s*\(|\bnew\s+(?:(?:window|globalThis)\.)?WebSocket\s*\(")
 TS_SUPPRESS_RE = re.compile(r"@ts-" + "(?:ignore|expect-error|nocheck)")

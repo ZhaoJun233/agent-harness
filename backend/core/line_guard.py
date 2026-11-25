@@ -1,28 +1,50 @@
-"""交互式终端行缓冲跟踪、退格/中断重置与审批冻结期输入守卫。"""
+"""交互式终端行缓冲跟踪、CSI/OSC/光标同步、回显对齐与审批冻结期守卫。"""
 
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+from core.compressor import strip_ansi
+
 BACKSPACE_CHARS = frozenset({"\x7f", "\b"})
-CANCEL_LINE_CHARS = frozenset({"\x03", "\x15"})
 ENTER_CHARS = frozenset({"\r", "\n"})
 ESCAPE_START = "\x1b"
+MAX_ECHO_TAIL = 512
+
+
+class InputSegment(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    passthrough: str = ""
+    submitted_command: str | None = None
+    send_enter: bool = False
+    cancel_gate: bool = False
 
 
 class InterceptResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    passthrough: str = ""
-    submitted_commands: tuple[str, ...] = ()
+    segments: tuple[InputSegment, ...] = ()
     blocked_while_frozen: bool = False
+
+    @property
+    def passthrough(self) -> str:
+        return "".join(seg.passthrough for seg in self.segments)
+
+    @property
+    def submitted_commands(self) -> tuple[str, ...]:
+        return tuple(seg.submitted_command for seg in self.segments if seg.submitted_command)
 
 
 class _SlotBuffer:
     def __init__(self) -> None:
         self.line_chars: list[str] = []
-        self.in_escape = False
+        self.cursor = 0
+        self.tainted = False
         self.frozen = False
+        self.echo_tail = ""
+        self.esc_buf = ""
+        self.esc_mode = ""
 
 
 class LineInputGuard:
@@ -37,57 +59,146 @@ class LineInputGuard:
         return state
 
     def observe_output(self, agent_id: str, chunk: str) -> None:
-        _ = (agent_id, chunk)
+        state = self._slot(agent_id)
+        cleaned = strip_ansi(chunk)
+        if cleaned:
+            state.echo_tail = (state.echo_tail + cleaned)[-MAX_ECHO_TAIL:]
 
-    def _process_special_char(self, state: _SlotBuffer, ch: str, submitted: list[str]) -> bool:
-        if ch in CANCEL_LINE_CHARS:
-            state.line_chars.clear()
-        elif ch in BACKSPACE_CHARS:
-            if state.line_chars:
-                state.line_chars.pop()
-        elif ch in ENTER_CHARS:
-            cmd = "".join(state.line_chars).strip()
-            state.line_chars.clear()
-            if cmd:
-                submitted.append(cmd)
-            return False
-        elif ch.isprintable():
-            state.line_chars.append(ch)
+    def _reset_line(self, state: _SlotBuffer) -> None:
+        state.line_chars.clear()
+        state.cursor = 0
+        state.tainted = False
+
+    def _handle_csi_sequence(self, state: _SlotBuffer, seq: str) -> None:
+        if seq == "\x1b[D":
+            state.cursor = max(0, state.cursor - 1)
+        elif seq == "\x1b[C":
+            state.cursor = min(len(state.line_chars), state.cursor + 1)
+        elif seq in {"\x1b[H", "\x1b[1~"}:
+            state.cursor = 0
+        elif seq in {"\x1b[F", "\x1b[4~"}:
+            state.cursor = len(state.line_chars)
+        elif seq == "\x1b[3~" and state.cursor < len(state.line_chars):
+            state.line_chars.pop(state.cursor)
+        elif seq in {"\x1b[A", "\x1b[B"}:
+            state.tainted = True
+
+    def _advance_escape(self, state: _SlotBuffer, ch: str) -> bool:
+        state.esc_buf += ch
+        if state.esc_mode == "start":
+            if ch == "[":
+                state.esc_mode = "csi"
+            elif ch == "]":
+                state.esc_mode = "osc"
+            elif ch == "O":
+                state.esc_mode = "ss3"
+            else:
+                state.esc_mode = ""
+                state.esc_buf = ""
+            return True
+        if state.esc_mode == "csi" and (ch.isalpha() or ch == "~"):
+            self._handle_csi_sequence(state, state.esc_buf)
+            state.esc_mode = ""
+            state.esc_buf = ""
+        elif (
+            state.esc_mode == "osc" and (ch == "\x07" or state.esc_buf.endswith("\x1b\\"))
+        ) or state.esc_mode == "ss3":
+            state.esc_mode = ""
+            state.esc_buf = ""
         return True
 
-    def _process_char(self, state: _SlotBuffer, ch: str, submitted: list[str]) -> bool:
-        if state.in_escape:
-            state.in_escape = not (ch.isalpha() or ch == "~")
-            return True
+    def _delete_prev_word(self, state: _SlotBuffer) -> None:
+        while state.cursor > 0 and state.line_chars[state.cursor - 1].isspace():
+            state.cursor -= 1
+            state.line_chars.pop(state.cursor)
+        while state.cursor > 0 and not state.line_chars[state.cursor - 1].isspace():
+            state.cursor -= 1
+            state.line_chars.pop(state.cursor)
+
+    def _apply_control_char(self, state: _SlotBuffer, ch: str) -> None:
+        if ch in {"\x03", "\x15"}:
+            self._reset_line(state)
+        elif ch == "\x01":
+            state.cursor = 0
+        elif ch == "\x05":
+            state.cursor = len(state.line_chars)
+        elif ch == "\x0b":
+            del state.line_chars[state.cursor :]
+        elif ch in {"\t", "\x12"}:
+            state.tainted = True
+        elif ch == "\x17":
+            self._delete_prev_word(state)
+        elif ch in BACKSPACE_CHARS and state.cursor > 0:
+            state.cursor -= 1
+            state.line_chars.pop(state.cursor)
+
+    def _extract_command_on_enter(self, state: _SlotBuffer) -> str | None:
+        raw_cmd = "".join(state.line_chars).strip()
+        if state.tainted and state.echo_tail:
+            last_line = state.echo_tail.splitlines()[-1].strip()
+            for marker in ("> ", "$ ", "# "):
+                if marker in last_line:
+                    last_line = last_line.rsplit(marker, 1)[-1].strip()
+            if last_line:
+                raw_cmd = last_line
+        self._reset_line(state)
+        return raw_cmd or None
+
+    def _consume_char(
+        self, state: _SlotBuffer, ch: str, pass_chars: list[str], segments: list[InputSegment]
+    ) -> None:
+        if state.esc_mode:
+            self._advance_escape(state, ch)
+            pass_chars.append(ch)
+            return
         if ch == ESCAPE_START:
-            state.in_escape = True
-            return True
-        return self._process_special_char(state, ch, submitted)
+            state.esc_mode = "start"
+            state.esc_buf = ch
+            pass_chars.append(ch)
+            return
+        if ch in ENTER_CHARS:
+            cmd = self._extract_command_on_enter(state)
+            segments.append(
+                InputSegment(
+                    passthrough="".join(pass_chars),
+                    submitted_command=cmd,
+                    send_enter=True,
+                )
+            )
+            pass_chars.clear()
+            return
+        if ch.isprintable():
+            state.line_chars.insert(state.cursor, ch)
+            state.cursor += 1
+        else:
+            self._apply_control_char(state, ch)
+        pass_chars.append(ch)
 
     def intercept_input(self, agent_id: str, data: str) -> InterceptResult:
         state = self._slot(agent_id)
         if state.frozen:
             if "\x03" in data:
-                state.line_chars.clear()
-                return InterceptResult(passthrough="\x03", blocked_while_frozen=False)
-            return InterceptResult(passthrough="", blocked_while_frozen=True)
+                self._reset_line(state)
+                return InterceptResult(
+                    segments=(InputSegment(passthrough="\x03", cancel_gate=True),),
+                    blocked_while_frozen=False,
+                )
+            return InterceptResult(blocked_while_frozen=True)
         pass_chars: list[str] = []
-        submitted: list[str] = []
+        segments: list[InputSegment] = []
         idx = 0
         while idx < len(data):
             ch = data[idx]
             if ch == "\r" and idx + 1 < len(data) and data[idx + 1] == "\n":
-                self._process_char(state, "\r", submitted)
+                self._consume_char(state, "\r", pass_chars, segments)
                 idx += 2
                 continue
-            if self._process_char(state, ch, submitted):
-                pass_chars.append(ch)
+            self._consume_char(state, ch, pass_chars, segments)
             idx += 1
-        return InterceptResult(
-            passthrough="".join(pass_chars),
-            submitted_commands=tuple(submitted),
-            blocked_while_frozen=False,
-        )
+        if pass_chars:
+            has_cancel = "\x03" in pass_chars
+            segments.append(InputSegment(passthrough="".join(pass_chars), cancel_gate=has_cancel))
+        return InterceptResult(segments=tuple(segments), blocked_while_frozen=False)
 
     def set_frozen(self, agent_id: str, frozen: bool) -> None:
         self._slot(agent_id).frozen = frozen

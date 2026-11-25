@@ -74,21 +74,31 @@ class PtyRunner:
         on_output: Callable[[str], Awaitable[None]],
         on_spawned: Callable[[int | None], Awaitable[None]] | None,
     ) -> tuple[int, bool, str]:
+        if self._killed:
+            return 1, False, ""
         chunks: list[str] = []
         timed_out = False
         await self._adapter.spawn(spec.argv, spec.cwd, spec.env, spec.dims)
-        if on_spawned is not None:
-            await on_spawned(self._adapter.pid)
         try:
-            async with asyncio.timeout(spec.task_timeout_sec):
-                await self._pump_pty_output(chunks, on_output)
-        except TimeoutError:
-            timed_out = True
-            banner = (
-                f"\r\n[Harness] Task timeout reached ({spec.task_timeout_sec}s), terminating.\r\n"
-            )
-            chunks.append(banner)
-            await on_output(banner)
+            if self._killed:
+                exit_code = await asyncio.shield(self._adapter.close_and_wait(force_kill=True))
+                return exit_code, False, ""
+            if on_spawned is not None:
+                await on_spawned(self._adapter.pid)
+            if self._killed:
+                exit_code = await asyncio.shield(self._adapter.close_and_wait(force_kill=True))
+                return exit_code, False, ""
+            try:
+                async with asyncio.timeout(spec.task_timeout_sec):
+                    await self._pump_pty_output(chunks, on_output)
+            except TimeoutError:
+                timed_out = True
+                banner = (
+                    f"\r\n[Harness] Task timeout reached "
+                    f"({spec.task_timeout_sec}s), terminating.\r\n"
+                )
+                chunks.append(banner)
+                await on_output(banner)
         except BaseException:
             await asyncio.shield(self._adapter.close_and_wait(force_kill=True))
             raise
@@ -135,14 +145,23 @@ class PtyRunner:
     async def _run_verify_cmd(
         self, spec: PtyRunSpec, on_output: Callable[[str], Awaitable[None]]
     ) -> tuple[int, bool, str]:
+        if self._killed:
+            return 1, False, ""
         chunks: list[str] = []
         timed_out = False
         header = f"\r\n[Harness] Running verify_cmd: {spec.verify_cmd}\r\n"
         chunks.append(header)
         await on_output(header)
+        if self._killed:
+            return 1, False, "".join(chunks)
         proc = await self._spawn_verify_proc(spec)
         self._verify_proc = proc
         try:
+            if self._killed:
+                await asyncio.shield(terminate_process_tree(proc.pid))
+                with suppress(OSError):
+                    await asyncio.shield(proc.wait())
+                return 1, False, "".join(chunks)
             async with asyncio.timeout(spec.verify_timeout_sec):
                 await self._drain_verify_stream(proc.stdout, chunks, on_output)
                 code = await proc.wait()
@@ -168,7 +187,7 @@ class PtyRunner:
         self,
         spec: PtyRunSpec,
         on_output: Callable[[str], Awaitable[None]],
-        on_verifying: Callable[[], Awaitable[None]] | None = None,
+        on_verifying: Callable[[], Awaitable[bool | None]] | None = None,
         on_spawned: Callable[[int | None], Awaitable[None]] | None = None,
     ) -> PtyRunResult:
         self._killed = False
@@ -185,8 +204,15 @@ class PtyRunner:
                     main_output=main_out,
                     verify_output="",
                 )
-            if on_verifying is not None:
-                await on_verifying()
+            if on_verifying is not None and await on_verifying() is False:
+                return PtyRunResult(
+                    main_exit_code=main_code,
+                    verify_exit_code=126,
+                    timed_out=False,
+                    killed=self._killed,
+                    main_output=main_out,
+                    verify_output="[Policy DENIED] verify_cmd rejected.\r\n",
+                )
             v_code, v_to, v_out = await self._run_verify_cmd(spec, on_output)
             return PtyRunResult(
                 main_exit_code=main_code,

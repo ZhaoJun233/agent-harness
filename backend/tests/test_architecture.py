@@ -239,3 +239,11 @@ def test_backend_layer_boundaries() -> None:
                     f"{rel} must not invoke direct process termination in api/"
                 )
                 assert not RAW_SQL_RE.search(source), f"{rel} must not embed raw SQL in api/"
+    main_py = REPO_ROOT / "backend" / "main.py"
+    main_src = main_py.read_text(encoding="utf-8")
+    main_imports, main_rel = _extract_imports(ast.parse(main_src, filename="backend/main.py"))
+    assert not main_rel, "backend/main.py must use absolute imports"
+    assert not (main_imports & BACKEND_FORBIDDEN_IMPORTS["api"]), (
+        "backend/main.py imports forbidden modules"
+    )
+    assert not RAW_SQL_RE.search(main_src), "backend/main.py must not embed raw SQL"

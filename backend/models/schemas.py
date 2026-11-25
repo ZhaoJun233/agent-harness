@@ -172,8 +172,9 @@ class OrchestratorConfig(BaseModel):
     def _validate_config(self) -> OrchestratorConfig:
         if len(set(self.agent_ids)) != len(self.agent_ids):
             raise ValueError("agent_ids must contain unique slot identifiers")
-        if self.preset_id == CliPresetId.CUSTOM and not (
-            self.custom_cmd and self.custom_cmd.strip()
-        ):
+        has_custom = bool(self.custom_cmd and self.custom_cmd.strip())
+        if self.preset_id == CliPresetId.CUSTOM and not has_custom:
             raise ValueError("custom_cmd is required when preset_id is 'custom'")
+        if self.preset_id != CliPresetId.CUSTOM and has_custom:
+            raise ValueError("custom_cmd is only allowed when preset_id is 'custom'")
         return self
