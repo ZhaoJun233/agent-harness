@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import os
-import string
+import re
+import stat
+import sys
 from pathlib import Path
 
 from models.errors import HTTP_NOT_FOUND, ErrorCode, HarnessError
@@ -12,20 +14,16 @@ from models.requests import DirectoryBrowseResponse
 from models.schemas import DirectoryEntry
 
 SKIPPED_DIR_NAMES = frozenset({"$recycle.bin", "system volume information", "recovery", "perflogs"})
+BARE_DRIVE_RE = re.compile(r"^[a-zA-Z]:$")
+HIDDEN_SYS_ATTRS = getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 2) | getattr(
+    stat, "FILE_ATTRIBUTE_SYSTEM", 4
+)
 
 
 def _list_drives_sync() -> tuple[str, ...]:
-    if os.name != "nt":
+    if sys.platform != "win32":
         return ("/",)
-    drives: list[str] = []
-    for letter in string.ascii_uppercase:
-        candidate = f"{letter}:\\"
-        try:
-            if os.path.exists(candidate):
-                drives.append(candidate)
-        except OSError:
-            continue
-    return tuple(drives)
+    return tuple(os.listdrives())
 
 
 def _has_git_marker(dir_path: str) -> bool:
@@ -35,22 +33,34 @@ def _has_git_marker(dir_path: str) -> bool:
         return False
 
 
+def _is_skipped_entry(entry: os.DirEntry[str]) -> bool:
+    name = entry.name
+    if name.startswith((".", "$")) or name.lower() in SKIPPED_DIR_NAMES:
+        return True
+    if os.name != "nt":
+        return False
+    try:
+        attrs = int(getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0))
+    except OSError:
+        return True
+    return bool(attrs & HIDDEN_SYS_ATTRS)
+
+
 def _scan_entries_sync(target: Path) -> tuple[DirectoryEntry, ...]:
     items: list[DirectoryEntry] = []
     try:
         with os.scandir(target) as it:
             for entry in it:
-                name = entry.name
-                if name.startswith(".") or name.lower() in SKIPPED_DIR_NAMES:
+                if _is_skipped_entry(entry):
                     continue
                 try:
-                    if not entry.is_dir(follow_symlinks=False):
+                    if not entry.is_dir(follow_symlinks=True):
                         continue
                 except OSError:
                     continue
                 items.append(
                     DirectoryEntry(
-                        name=name,
+                        name=entry.name,
                         path=entry.path,
                         is_git_repo=_has_git_marker(entry.path),
                     )
@@ -63,8 +73,17 @@ def _scan_entries_sync(target: Path) -> tuple[DirectoryEntry, ...]:
     return tuple(items)
 
 
+def _normalize_target(raw_path: str | None) -> Path:
+    if not raw_path or not raw_path.strip():
+        return Path.home()
+    cleaned = raw_path.strip()
+    if os.name == "nt" and BARE_DRIVE_RE.match(cleaned):
+        cleaned = f"{cleaned}\\"
+    return Path(cleaned).expanduser()
+
+
 def _browse_sync(raw_path: str | None) -> DirectoryBrowseResponse:
-    target = Path(raw_path).expanduser() if raw_path and raw_path.strip() else Path.home()
+    target = _normalize_target(raw_path)
     try:
         resolved = target.resolve()
         is_dir = resolved.is_dir()

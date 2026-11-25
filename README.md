@@ -69,6 +69,6 @@ cd frontend && pnpm tauri build
     }'
   ```
 - **判定行为**：
-  - 隔离舱内常规读写删改直接返回 `{"risk_level": "SAFE", "allowed": true}`，零打扰放行；
+  - 隔离舱内常规读写删改直接返回 `{"risk_level": "SAFE", "allowed": true, "reason": "..."}`，零打扰放行；
   - 越界路径、`git push` 或敏感外网传输会自动挂起 HTTP 请求并在工作台弹出审批框（若 CLI 进程中断或断开连接，挂起审批将自动撤销）；
-  - 系统级破坏命令直接返回 `{"risk_level": "BLOCKED", "allowed": false}` 拒绝执行。
+  - 系统级破坏命令直接返回 `{"risk_level": "BLOCKED", "allowed": false, "reason": "..."}` 拒绝执行。

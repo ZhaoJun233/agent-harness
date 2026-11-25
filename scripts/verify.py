@@ -46,7 +46,7 @@ def _is_property(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     for dec in node.decorator_list:
         if isinstance(dec, ast.Name) and dec.id in PROPERTY_NAMES:
             return True
-        if isinstance(dec, ast.Attribute) and dec.attr in {"setter", "deleter"}:
+        if isinstance(dec, ast.Attribute) and dec.attr in PROPERTY_NAMES:
             return True
     return False
 
@@ -153,7 +153,9 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
     fe_dir = REPO_ROOT / "frontend"
     if (fe_dir / "package.json").is_file() and (fe_dir / "src").is_dir():
         steps.append(("tsc", _resolve_cmd("pnpm", ["tsc", "--noEmit"], env), fe_dir))
-        steps.append(("biome", _resolve_cmd("npx", ["biome", "check", "src"], env), fe_dir))
+        steps.append(
+            ("biome", _resolve_cmd("pnpm", ["exec", "biome", "check", "src"], env), fe_dir)
+        )
     tauri_dir = REPO_ROOT / "src-tauri"
     if (tauri_dir / "Cargo.toml").is_file():
         steps.append(("cargo-check", _resolve_cmd("cargo", ["check"], env), tauri_dir))

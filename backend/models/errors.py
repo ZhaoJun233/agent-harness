@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from enum import StrEnum
 
+from pydantic import BaseModel, ConfigDict
+
 HTTP_BAD_REQUEST = 400
 HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
@@ -16,6 +18,13 @@ class ErrorCode(StrEnum):
     CONFLICT = "CONFLICT"
     GIT_ERROR = "GIT_ERROR"
     PROCESS_ERROR = "PROCESS_ERROR"
+
+
+class ErrorResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    code: ErrorCode
+    message: str
 
 
 class HarnessError(Exception):

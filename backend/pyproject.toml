@@ -51,12 +51,16 @@ max-complexity = 10
 max-args = 5
 max-branches = 8
 
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "subprocess.run" = { msg = "严禁使用同步阻塞 subprocess.run，请改用 asyncio.create_subprocess_exec" }
 "subprocess.call" = { msg = "严禁使用同步阻塞 subprocess.call，请改用 asyncio.create_subprocess_exec" }
 "subprocess.check_output" = { msg = "严禁使用同步阻塞 subprocess.check_output，请改用 asyncio.create_subprocess_exec" }
 "os.system" = { msg = "严禁使用 os.system，请改用 asyncio.create_subprocess_exec" }
 "time.sleep" = { msg = "严禁使用阻塞 time.sleep，请改用 asyncio.sleep" }
+"sqlite3" = { msg = "严禁直接使用同步 sqlite3，请使用 db/blackboard.py (aiosqlite)" }
 "sqlalchemy" = { msg = "严禁引入重型 ORM SQLAlchemy，请使用 aiosqlite" }
 "langchain" = { msg = "严禁引入重型框架 LangChain" }
 "crewai" = { msg = "严禁引入重型框架 CrewAI" }

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncGenerator, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -46,6 +46,7 @@ DEPENDENT_CHECK_SQL = (
     "AND EXISTS (SELECT 1 FROM json_each(c.depends_on) AS dep WHERE dep.value = ?) LIMIT 1;"
 )
 PATCHABLE_COLUMNS = frozenset(TaskPatch.model_fields)
+NON_NULLABLE_COLUMNS = frozenset({"title", "prompt", "status", "attempt_count"})
 ACTIVE_STATUSES = frozenset({TaskStatus.RUNNING, TaskStatus.WAITING_APPROVAL, TaskStatus.VERIFYING})
 
 
@@ -77,6 +78,20 @@ def _row_to_task(row: aiosqlite.Row) -> TaskSpec:
     )
 
 
+def _build_patch_sql(patch: TaskPatch) -> tuple[list[str], list[str | int | None]]:
+    assignments: list[str] = []
+    values: list[str | int | None] = []
+    for field_name in patch.model_fields_set:
+        if field_name not in PATCHABLE_COLUMNS:
+            continue
+        raw_val = getattr(patch, field_name)
+        if field_name in NON_NULLABLE_COLUMNS and raw_val is None:
+            raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Field '{field_name}' cannot be null")
+        assignments.append(f"{field_name} = ?")
+        values.append(raw_val.value if isinstance(raw_val, TaskStatus) else raw_val)
+    return assignments, values
+
+
 class BlackboardDB:
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
@@ -87,11 +102,15 @@ class BlackboardDB:
         await asyncio.to_thread(self._db_path.parent.mkdir, parents=True, exist_ok=True)
         # isolation_level=None 关闭隐式事务，以便显式使用 BEGIN IMMEDIATE 控制并发写锁
         conn = await aiosqlite.connect(str(self._db_path), isolation_level=None)
-        conn.row_factory = aiosqlite.Row
-        await conn.execute("PRAGMA journal_mode=WAL;")
-        await conn.execute("PRAGMA busy_timeout=5000;")
-        await conn.execute("PRAGMA synchronous=NORMAL;")
-        await conn.execute(SCHEMA_SQL)
+        try:
+            conn.row_factory = aiosqlite.Row
+            await conn.execute("PRAGMA journal_mode=WAL;")
+            await conn.execute("PRAGMA busy_timeout=5000;")
+            await conn.execute("PRAGMA synchronous=NORMAL;")
+            await conn.execute(SCHEMA_SQL)
+        except BaseException:
+            await conn.close()
+            raise
         self._conn = conn
         return self
 
@@ -112,16 +131,16 @@ class BlackboardDB:
             await conn.execute("BEGIN IMMEDIATE;")
             try:
                 yield conn
-            except Exception:
-                await conn.execute("ROLLBACK;")
-                raise
-            else:
                 await conn.execute("COMMIT;")
+            except BaseException:
+                if conn.in_transaction:
+                    with suppress(BaseException):
+                        await asyncio.shield(conn.execute("ROLLBACK;"))
+                raise
 
     async def _fetch_task(self, conn: aiosqlite.Connection, task_id: str) -> TaskSpec | None:
-        cursor = await conn.execute("SELECT * FROM tasks WHERE task_id = ?;", (task_id,))
-        row = await cursor.fetchone()
-        await cursor.close()
+        async with conn.execute("SELECT * FROM tasks WHERE task_id = ?;", (task_id,)) as cursor:
+            row = await cursor.fetchone()
         return _row_to_task(row) if row is not None else None
 
     async def _require_task(self, conn: aiosqlite.Connection, task_id: str) -> TaskSpec:
@@ -155,9 +174,10 @@ class BlackboardDB:
 
     async def list_tasks(self) -> list[TaskSpec]:
         conn = self._require_conn()
-        cursor = await conn.execute("SELECT * FROM tasks ORDER BY created_at ASC, rowid ASC;")
-        rows = await cursor.fetchall()
-        await cursor.close()
+        async with conn.execute(
+            "SELECT * FROM tasks ORDER BY created_at ASC, rowid ASC;"
+        ) as cursor:
+            rows = await cursor.fetchall()
         return [_row_to_task(row) for row in rows]
 
     async def claim_next_task(
@@ -173,9 +193,8 @@ class BlackboardDB:
             "ORDER BY t.created_at ASC, t.rowid ASC LIMIT 1;"
         )
         async with self._immediate_tx() as conn:
-            cursor = await conn.execute(query, list(skip_task_ids))
-            row = await cursor.fetchone()
-            await cursor.close()
+            async with conn.execute(query, list(skip_task_ids)) as cursor:
+                row = await cursor.fetchone()
             if row is None:
                 return None
             target_id = str(row["task_id"])
@@ -187,13 +206,7 @@ class BlackboardDB:
             return await self._require_task(conn, target_id)
 
     async def update_task(self, task_id: str, patch: TaskPatch) -> TaskSpec:
-        assignments: list[str] = []
-        values: list[str | int | None] = []
-        for field_name in patch.model_fields_set:
-            if field_name in PATCHABLE_COLUMNS:
-                raw_val = getattr(patch, field_name)
-                assignments.append(f"{field_name} = ?")
-                values.append(raw_val.value if isinstance(raw_val, TaskStatus) else raw_val)
+        assignments, values = _build_patch_sql(patch)
         assignments.append("updated_at = ?")
         values.extend([_utc_now(), task_id])
         async with self._immediate_tx() as conn:
@@ -210,9 +223,8 @@ class BlackboardDB:
                 raise HarnessError(
                     ErrorCode.CONFLICT, f"Cannot delete active task {task_id}", HTTP_CONFLICT
                 )
-            cursor = await conn.execute(DEPENDENT_CHECK_SQL, (task_id,))
-            dep_row = await cursor.fetchone()
-            await cursor.close()
+            async with conn.execute(DEPENDENT_CHECK_SQL, (task_id,)) as cursor:
+                dep_row = await cursor.fetchone()
             if dep_row is not None:
                 raise HarnessError(
                     ErrorCode.CONFLICT,

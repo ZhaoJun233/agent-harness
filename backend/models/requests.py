@@ -1,17 +1,16 @@
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from models.schemas import (
     AgentSlotState,
-    ApprovalRequest,
     CliPresetId,
     DiffFileStat,
     DirectoryEntry,
+    OrchestratorConfig,
     RiskLevel,
-    TaskSpec,
     TaskStatus,
     WorkspaceInfo,
 )
@@ -20,15 +19,15 @@ from models.schemas import (
 class TaskPatch(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    title: str | None = None
-    prompt: str | None = None
+    title: str | None = Field(default=None, min_length=1)
+    prompt: str | None = Field(default=None, min_length=1)
     verify_cmd: str | None = None
     status: TaskStatus | None = None
     assigned_agent_id: str | None = None
     worktree_id: str | None = None
     worktree_path: str | None = None
     base_commit: str | None = None
-    attempt_count: int | None = None
+    attempt_count: int | None = Field(default=None, ge=0)
     summary_result: str | None = None
 
 
@@ -68,7 +67,7 @@ class CreateTaskRequest(BaseModel):
 class RetryTaskRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    prompt: str | None = None
+    prompt: str | None = Field(default=None, min_length=1)
     verify_cmd: str | None = None
 
 
@@ -98,7 +97,7 @@ class StartAgentRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     preset_id: CliPresetId = CliPresetId.SHELL
-    cmd: str | None = None
+    custom_cmd: str | None = None
     use_worktree: bool = True
     verify_cmd: str | None = None
 
@@ -110,15 +109,7 @@ class KillAgentResponse(BaseModel):
     killed: bool
 
 
-class StartOrchestratorRequest(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    agent_ids: tuple[str, ...] = ("agent-1", "agent-2")
-    preset_id: CliPresetId = CliPresetId.SHELL
-    custom_cmd: str | None = None
-    auto_fix: bool = True
-    task_timeout_sec: float = Field(default=900.0, gt=0)
-    verify_timeout_sec: float = Field(default=300.0, gt=0)
+StartOrchestratorRequest = OrchestratorConfig
 
 
 class OrchestratorStateResponse(BaseModel):
@@ -166,84 +157,4 @@ class PolicyCheckResponse(BaseModel):
 
     risk_level: RiskLevel
     allowed: bool
-    reason: str
-
-
-class AgentStatusEvent(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    type: Literal["agent_status"] = "agent_status"
-    payload: AgentSlotState
-
-
-class TaskUpdatedEvent(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    type: Literal["task_updated"] = "task_updated"
-    payload: TaskSpec
-
-
-class TaskDeletedPayload(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    task_id: str
-
-
-class TaskDeletedEvent(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    type: Literal["task_deleted"] = "task_deleted"
-    payload: TaskDeletedPayload
-
-
-class ApprovalRequiredEvent(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    type: Literal["approval_required"] = "approval_required"
-    payload: ApprovalRequest
-
-
-class ApprovalResolvedEvent(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    type: Literal["approval_resolved"] = "approval_resolved"
-    payload: ApprovalRequest
-
-
-class WorkspaceChangedEvent(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    type: Literal["workspace_changed"] = "workspace_changed"
-    payload: WorkspaceInfo
-
-
-WsEvent = Annotated[
-    AgentStatusEvent
-    | TaskUpdatedEvent
-    | TaskDeletedEvent
-    | ApprovalRequiredEvent
-    | ApprovalResolvedEvent
-    | WorkspaceChangedEvent,
-    Field(discriminator="type"),
-]
-
-
-class TerminalInputFrame(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    type: Literal["input"] = "input"
-    data: str
-
-
-class TerminalResizeFrame(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    type: Literal["resize"] = "resize"
-    cols: int = Field(gt=0)
-    rows: int = Field(gt=0)
-
-
-TerminalClientFrame = Annotated[
-    TerminalInputFrame | TerminalResizeFrame,
-    Field(discriminator="type"),
-]
+    reason: str = ""

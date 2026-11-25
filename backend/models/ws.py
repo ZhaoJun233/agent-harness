@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from models.schemas import AgentSlotState, ApprovalRequest, TaskSpec, WorkspaceInfo
+
+
+class AgentStatusEvent(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["agent_status"] = "agent_status"
+    payload: AgentSlotState
+
+
+class TaskUpdatedEvent(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["task_updated"] = "task_updated"
+    payload: TaskSpec
+
+
+class TaskDeletedPayload(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    task_id: str
+
+
+class TaskDeletedEvent(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["task_deleted"] = "task_deleted"
+    payload: TaskDeletedPayload
+
+
+class ApprovalRequiredEvent(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["approval_required"] = "approval_required"
+    payload: ApprovalRequest
+
+
+class ApprovalResolvedEvent(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["approval_resolved"] = "approval_resolved"
+    payload: ApprovalRequest
+
+
+class WorkspaceChangedEvent(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["workspace_changed"] = "workspace_changed"
+    payload: WorkspaceInfo
+
+
+WsEvent = Annotated[
+    AgentStatusEvent
+    | TaskUpdatedEvent
+    | TaskDeletedEvent
+    | ApprovalRequiredEvent
+    | ApprovalResolvedEvent
+    | WorkspaceChangedEvent,
+    Field(discriminator="type"),
+]
+
+
+class TerminalInputFrame(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["input"] = "input"
+    data: str
+
+
+class TerminalResizeFrame(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["resize"] = "resize"
+    cols: int = Field(gt=0)
+    rows: int = Field(gt=0)
+
+
+TerminalClientFrame = Annotated[
+    TerminalInputFrame | TerminalResizeFrame,
+    Field(discriminator="type"),
+]

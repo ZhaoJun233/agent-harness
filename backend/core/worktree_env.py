@@ -6,9 +6,23 @@ import asyncio
 import json
 import os
 import shutil
+from contextlib import suppress
 from pathlib import Path
 
+from pydantic import BaseModel, ConfigDict
+
 from models.errors import ErrorCode, HarnessError
+
+PUBLIC_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist")
+
+
+class _EnvManifest(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    worktree_id: str = ""
+    base_commit: str = ""
+    links: tuple[str, ...] = ()
+    copied_files: tuple[str, ...] = ()
 
 
 def _manifest_path(repo_root: Path, worktree_id: str) -> Path:
@@ -36,6 +50,8 @@ def _copy_local_env_files_sync(repo_root: Path, worktree_path: Path) -> list[str
         for entry in it:
             if not (entry.name == ".env" or entry.name.startswith(".env.")):
                 continue
+            if entry.name.lower().endswith(PUBLIC_ENV_SUFFIXES):
+                continue
             if not entry.is_file(follow_symlinks=False):
                 continue
             dst = worktree_path / entry.name
@@ -61,6 +77,15 @@ def _write_manifest_sync(
         "copied_files": copied_files,
     }
     manifest_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+def _read_manifest_sync(manifest_file: Path) -> _EnvManifest:
+    if not manifest_file.is_file():
+        return _EnvManifest()
+    try:
+        return _EnvManifest.model_validate_json(manifest_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return _EnvManifest()
 
 
 async def _link_node_modules(repo_root: Path, worktree_path: Path) -> bool:
@@ -108,21 +133,18 @@ async def graft_worktree_env(
 
 
 def _load_manifest_sync(manifest_file: Path) -> tuple[str | None, frozenset[str]]:
-    if not manifest_file.is_file():
-        return None, frozenset()
-    data = json.loads(manifest_file.read_text(encoding="utf-8"))
-    base_raw = data.get("base_commit")
-    base_commit = str(base_raw) if isinstance(base_raw, str) and base_raw else None
-    links = [str(x) for x in data.get("links", []) if isinstance(x, str)]
-    copied = [str(x) for x in data.get("copied_files", []) if isinstance(x, str)]
-    return base_commit, frozenset([*links, *copied])
+    manifest = _read_manifest_sync(manifest_file)
+    base_commit = manifest.base_commit or None
+    return base_commit, frozenset([*manifest.links, *manifest.copied_files])
 
 
 async def load_env_manifest(repo_root: Path, worktree_id: str) -> tuple[str | None, frozenset[str]]:
     return await asyncio.to_thread(_load_manifest_sync, _manifest_path(repo_root, worktree_id))
 
 
-def _clear_worktree_links_sync(worktree_path: Path, links: list[str], copied: list[str]) -> None:
+def _clear_worktree_links_sync(
+    worktree_path: Path, links: tuple[str, ...], copied: tuple[str, ...]
+) -> None:
     for rel in links:
         _unlink_pointer_sync(worktree_path / rel)
     for rel in copied:
@@ -139,22 +161,16 @@ def _clear_worktree_links_sync(worktree_path: Path, links: list[str], copied: li
 
 
 def _ungraft_sync(manifest_file: Path, worktree_path: Path, remove_manifest: bool) -> None:
-    base_commit = ""
-    links: list[str] = []
-    copied: list[str] = []
     has_manifest = manifest_file.is_file()
-    if has_manifest:
-        raw = json.loads(manifest_file.read_text(encoding="utf-8"))
-        base_commit = str(raw.get("base_commit", ""))
-        links = [str(x) for x in raw.get("links", [])]
-        copied = [str(x) for x in raw.get("copied_files", [])]
-    _clear_worktree_links_sync(worktree_path, links, copied)
+    manifest = _read_manifest_sync(manifest_file)
+    _clear_worktree_links_sync(worktree_path, manifest.links, manifest.copied_files)
     if not has_manifest:
         return
     if remove_manifest:
-        os.unlink(manifest_file)
+        with suppress(OSError):
+            os.unlink(manifest_file)
     else:
-        _write_manifest_sync(manifest_file, manifest_file.stem, base_commit, [], [])
+        _write_manifest_sync(manifest_file, manifest_file.stem, manifest.base_commit, [], [])
 
 
 async def ungraft_worktree_env(

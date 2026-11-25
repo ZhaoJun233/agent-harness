@@ -1,4 +1,4 @@
-"""全仓文件体量、类方法预算与前后端四层单向依赖架构门禁测试。"""
+"""全仓文件体量、类方法预算、四层单向依赖与零业务 Rust 架构门禁测试。"""
 
 from __future__ import annotations
 
@@ -30,10 +30,12 @@ ALLOWED_CLASS_BASES = frozenset(
     {"BaseModel", "StrEnum", "Exception", "Protocol", "RuntimeError", "ValueError"}
 )
 BACKEND_FORBIDDEN_IMPORTS: dict[str, frozenset[str]] = {
-    "models": frozenset({"db", "core", "api", "main", "fastapi", "aiosqlite", "subprocess"}),
-    "db": frozenset({"core", "api", "main", "fastapi", "subprocess"}),
-    "core": frozenset({"api", "main", "fastapi"}),
-    "api": frozenset({"db", "main"}),
+    "models": frozenset(
+        {"db", "core", "api", "main", "fastapi", "starlette", "aiosqlite", "sqlite3", "subprocess"}
+    ),
+    "db": frozenset({"core", "api", "main", "fastapi", "starlette", "subprocess"}),
+    "core": frozenset({"api", "main", "fastapi", "starlette"}),
+    "api": frozenset({"db", "main", "aiosqlite", "sqlite3"}),
 }
 FRONTEND_FORBIDDEN_LAYERS: dict[str, frozenset[str]] = {
     "types": frozenset({"services", "hooks", "components"}),
@@ -46,7 +48,23 @@ ALLOWED_FRONTEND_ROOT_FILES = frozenset(
     {"App.tsx", "main.tsx", "vite-env.d.ts", "index.css", "App.css"}
 )
 TS_IMPORT_RE = re.compile(
-    r"""(?:from|import)\s*\(?["'](?:(?:\.\.?/)+|@/)([a-zA-Z0-9_-]+)(?:/|["'])"""
+    r"""(?:from|import)\s*\(?["'](?:(?:\.\.?/)+|@/|src/)([a-zA-Z0-9_-]+)(?:/|["'])"""
+)
+RAW_SQL_RE = re.compile(
+    r"\b(?:SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b",
+    re.IGNORECASE,
+)
+PY_TYPE_IGNORE_RE = re.compile(r"#\s*type:\s*" + "ignore")
+TS_SUPPRESS_RE = re.compile(r"@ts-" + "(?:ignore|expect-error)")
+TYPE_IGNORE_EXEMPT = frozenset({"backend/core/pty_adapter.py"})
+ALLOWED_RUST_FILES = frozenset({"lib.rs", "main.rs"})
+RUST_FORBIDDEN_TOKENS = (
+    "#[tauri::" + "command]",
+    "std::fs",
+    "tokio::fs",
+    "rusqlite",
+    "sqlx",
+    "portable_pty",
 )
 
 
@@ -64,7 +82,7 @@ def _is_property_method(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     for dec in node.decorator_list:
         if isinstance(dec, ast.Name) and dec.id in PROPERTY_DECORATORS:
             return True
-        if isinstance(dec, ast.Attribute) and dec.attr in {"setter", "deleter"}:
+        if isinstance(dec, ast.Attribute) and dec.attr in PROPERTY_DECORATORS:
             return True
     return False
 
@@ -95,15 +113,19 @@ def _extract_base_name(expr: ast.expr) -> str:
     return ""
 
 
-def _extract_top_imports(tree: ast.AST) -> set[str]:
+def _extract_imports(tree: ast.AST) -> tuple[set[str], bool]:
     imported: set[str] = set()
+    has_relative = False
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imported.add(alias.name.split(".")[0])
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            imported.add(node.module.split(".")[0])
-    return imported
+        elif isinstance(node, ast.ImportFrom):
+            if node.level > 0:
+                has_relative = True
+            elif node.module:
+                imported.add(node.module.split(".")[0])
+    return imported, has_relative
 
 
 def _python_project_files() -> list[Path]:
@@ -157,11 +179,13 @@ def test_backend_layer_boundaries() -> None:
         for path in _iter_source_files(REPO_ROOT / "backend" / layer, (".py",)):
             rel = path.relative_to(REPO_ROOT).as_posix()
             source = path.read_text(encoding="utf-8")
-            imports = _extract_top_imports(ast.parse(source, filename=rel))
+            imports, has_relative = _extract_imports(ast.parse(source, filename=rel))
+            assert not has_relative, f"{rel} must use absolute imports instead of relative imports"
             illegal = imports & forbidden
             assert not illegal, f"{rel} imports forbidden modules for {layer}/: {sorted(illegal)}"
             if layer == "api":
                 assert "killpg" not in source, f"{rel} must not invoke os.killpg directly in api/"
+                assert not RAW_SQL_RE.search(source), f"{rel} must not embed raw SQL in api/"
 
 
 def test_frontend_layer_boundaries() -> None:
@@ -169,17 +193,45 @@ def test_frontend_layer_boundaries() -> None:
     if not src_dir.is_dir():
         return
     for entry in src_dir.iterdir():
-        if entry.is_dir():
-            assert entry.name in ALLOWED_FRONTEND_DIRS, f"Disallowed frontend dir: {entry.name}"
-        else:
-            assert entry.name in ALLOWED_FRONTEND_ROOT_FILES, f"Unexpected root file: {entry.name}"
+        allowed = ALLOWED_FRONTEND_DIRS if entry.is_dir() else ALLOWED_FRONTEND_ROOT_FILES
+        assert entry.name in allowed, f"Unexpected frontend/src entry: {entry.name}"
     for layer, forbidden in FRONTEND_FORBIDDEN_LAYERS.items():
         for path in _iter_source_files(src_dir / layer, (".ts", ".tsx")):
             rel = path.relative_to(REPO_ROOT).as_posix()
-            source = path.read_text(encoding="utf-8")
-            referenced = set(TS_IMPORT_RE.findall(source))
+            referenced = set(TS_IMPORT_RE.findall(path.read_text(encoding="utf-8")))
             assert not (referenced & forbidden), f"{rel} violates frontend layer boundary"
-            if layer == "components":
-                assert "fetch(" not in source and "new WebSocket(" not in source, (
-                    f"{rel} must not call fetch() or new WebSocket() inside components/"
-                )
+    for path in _iter_source_files(src_dir, (".ts", ".tsx")):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        source = path.read_text(encoding="utf-8")
+        assert not TS_SUPPRESS_RE.search(source), f"{rel} contains banned TS suppression comment"
+        if not rel.startswith("frontend/src/services/"):
+            assert "fetch(" not in source and "new WebSocket(" not in source, (
+                f"{rel} must delegate HTTP/WS calls exclusively to services/"
+            )
+
+
+def test_strict_typing_and_zero_business_rust() -> None:
+    for path in _python_project_files():
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        if rel not in TYPE_IGNORE_EXEMPT:
+            assert not PY_TYPE_IGNORE_RE.search(path.read_text(encoding="utf-8")), (
+                f"{rel} contains disallowed type-ignore directive"
+            )
+    fe_dir = REPO_ROOT / "frontend"
+    tsconfigs = [p for p in (fe_dir / "tsconfig.json", fe_dir / "tsconfig.app.json") if p.is_file()]
+    if tsconfigs:
+        combined = "\n".join(p.read_text(encoding="utf-8") for p in tsconfigs)
+        assert '"strict": true' in combined, "TypeScript strict mode must be enabled"
+        assert '"noUncheckedIndexedAccess": true' in combined, (
+            "TypeScript noUncheckedIndexedAccess must be enabled"
+        )
+    rust_src = REPO_ROOT / "src-tauri" / "src"
+    if rust_src.is_dir():
+        rust_files = _iter_source_files(rust_src, (".rs",))
+        assert {p.name for p in rust_files} <= ALLOWED_RUST_FILES, (
+            "src-tauri/src must only contain main.rs and lib.rs"
+        )
+        for path in rust_files:
+            content = path.read_text(encoding="utf-8")
+            for token in RUST_FORBIDDEN_TOKENS:
+                assert token not in content, f"{path.name} contains forbidden Rust token: {token}"

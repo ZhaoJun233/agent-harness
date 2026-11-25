@@ -64,7 +64,6 @@ async def test_worktree_grafting_diff_isolation_and_safe_junction_teardown(
     assert _read_text(wt_dir / ".env") == "API_KEY=super-secret\n"
     assert _read_text(wt_dir / "node_modules" / "demo-pkg" / "index.js") == "module.exports = 42;\n"
 
-    # 修改跟踪文件并新增未跟踪文件，验证 Diff 不泄漏 .env 与 node_modules
     _write_text(wt_dir / "app.py", "VALUE = 2\n")
     _write_text(wt_dir / "feature.py", "def run() -> int:\n    return 2\n")
     diff_resp = await mgr.get_diff("agent-1")
@@ -72,12 +71,10 @@ async def test_worktree_grafting_diff_isolation_and_safe_junction_teardown(
     assert diff_paths == {"app.py", "feature.py"}
     assert "super-secret" not in diff_resp.diff
 
-    # 保护检查：被未完成子任务依赖时拒绝提前删除
     with pytest.raises(HarnessError) as conflict_err:
         await mgr.remove_worktree("agent-1", protected_ids=frozenset({"agent-1"}))
     assert conflict_err.value.status_code == HTTP_CONFLICT
 
-    # 清理隔离区后，主仓库 node_modules 依赖文件必须完好无损
     await mgr.remove_worktree("agent-1")
     assert not _path_exists(wt_dir)
     assert _path_exists(pkg_file)
@@ -104,28 +101,23 @@ async def test_parent_branch_relay_merge_and_conflict_abort(tmp_path: Path) -> N
     assert _read_text(child_dir / "shared.py") == "BASE = 10\n"
     _write_text(child_dir / "child_only.py", "CHILD = 20\n")
 
-    # 子任务 Diff 仅包含自身新增的 child_only.py，不重复混入父任务改动
     child_diff = await mgr.get_diff("task-child")
     assert [f.path for f in child_diff.files] == ["child_only.py"]
 
-    # 两个未合并父分支同时存在时，多分支依赖校验返 409 暂缓抢单
     other_wt = await mgr.create_worktree("task-other")
-    _write_text(Path(other_wt.worktree_path) / "app.py", "VALUE = 999\n")
-    await create_snapshot_commit(
-        Path(other_wt.worktree_path), "feat: conflicting edit", other_wt.grafted_paths
-    )
+    other_dir = Path(other_wt.worktree_path)
+    _write_text(other_dir / "app.py", "VALUE = 999\n")
+    await create_snapshot_commit(other_dir, "feat: conflicting edit", other_wt.grafted_paths)
     with pytest.raises(HarnessError) as multi_err:
         await resolve_dependency_base(tmp_path, ("task-child", "task-other"))
     assert multi_err.value.status_code == HTTP_CONFLICT
 
-    # 合并子任务分支（连带包含父提交），确保 .env 未被提交进主分支
     merge_res = await mgr.merge_worktree("task-child")
     assert merge_res.merged is True
     assert _read_text(tmp_path / "child_only.py") == "CHILD = 20\n"
     _, tracked_files, _ = await run_git(tmp_path, ("ls-files",))
     assert ".env" not in tracked_files.splitlines()
 
-    # 制造主分支与 task-other 的同文件冲突，验证自动 merge --abort 并返 409
     _write_text(tmp_path / "app.py", "VALUE = 500\n")
     await run_git(tmp_path, ("add", "app.py"))
     await run_git(tmp_path, ("commit", "-m", "main edit app.py"))
@@ -134,6 +126,8 @@ async def test_parent_branch_relay_merge_and_conflict_abort(tmp_path: Path) -> N
     assert merge_conflict.value.status_code == HTTP_CONFLICT
     _, status_out, _ = await run_git(tmp_path, ("status", "--porcelain"))
     assert status_out.strip() == ""
+    assert _path_exists(other_dir / ".env")
+    assert _path_exists(other_dir / "node_modules" / "demo-pkg" / "index.js")
 
     await mgr.remove_worktree("task-child")
     await mgr.remove_worktree("task-parent")

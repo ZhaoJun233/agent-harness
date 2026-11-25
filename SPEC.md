@@ -23,7 +23,7 @@ flowchart TB
         API["api/ (security, deps, routes_workspace, routes_tasks, routes_agents, ws)"]
         Core["core/ (runtime, board, orchestrator, task_executor, terminal_hub, pty_runner, pty_adapter, worktree, worktree_env, git_ops, fs_browser, task_logger, policy, policy_rules, line_guard, presets, compressor, events)"]
         DB["db/ (blackboard.py - isolation_level=None + asyncio.Lock + json_each)"]
-        Models["models/ (schemas.py, requests.py, errors.py)"]
+        Models["models/ (schemas.py, requests.py, ws.py, errors.py)"]
         API --> Core --> DB --> Models
     end
 
@@ -45,7 +45,7 @@ agent-harness/
 ├── backend/
 │   ├── pyproject.toml
 │   ├── main.py                  # create_app 工厂 + CORS 白名单 + --parent-pid 看门狗
-│   ├── models/                  # schemas.py, requests.py, errors.py
+│   ├── models/                  # schemas.py, requests.py, ws.py, errors.py
 │   ├── db/                      # blackboard.py (aiosqlite WAL + BEGIN IMMEDIATE)
 │   ├── core/                    # runtime, board, orchestrator, task_executor, terminal_hub,
 │   │                            # pty_runner, pty_adapter, worktree, worktree_env, git_ops,
@@ -65,7 +65,7 @@ agent-harness/
 
 ## 2. 前后端 1:1 共享数据契约 (`backend/models/` ⇄ `frontend/src/types/protocol.ts`)
 
-- **映射准则**：所有模型启用只读约束（Python `ConfigDict(frozen=True)`，TS `readonly` / Zod `.readonly()`）；后端响应 `T | None` 映射前端 `z.<type>().nullable()`，可选请求字段后端默认 `= None`、前端用 `.nullish()`；判别联合统一采用 `z.discriminatedUnion("type", [...]).readonly()`。
+- **映射准则**：所有模型启用只读约束（Python `ConfigDict(frozen=True)`，TS `readonly` / Zod `.readonly()`）；后端响应 `T | None` 映射前端 `z.<type>().nullable()`，可选请求字段后端默认 `= None`、前端用 `.nullish()`；判别联合内层各分支保持裸 `z.object({...})`，统一在外层调用 `z.discriminatedUnion("type", [...]).readonly()`；领域异常 `HarnessError` 统一序列化为 `ErrorResponse(code: ErrorCode, message: str)`。
 - **核心枚举**：
   - `TaskStatus`: `"PENDING" | "RUNNING" | "WAITING_APPROVAL" | "VERIFYING" | "COMPLETED" | "FAILED"`（强杀运行中任务归入 `"FAILED"` 以支持一键 `retry`）
   - `AgentStatus`: `"IDLE" | "RUNNING" | "WAITING_APPROVAL" | "VERIFYING" | "STOPPED" | "FAILED"`
@@ -75,7 +75,7 @@ agent-harness/
   - `TaskSpec`: `task_id: str`, `title: str`, `prompt: str`, `verify_cmd: str | None = None`, `depends_on: tuple[str, ...] = ()`, `status: TaskStatus = "PENDING"`, `assigned_agent_id: str | None = None`, `worktree_id: str | None = None`, `worktree_path: str | None = None`, `base_commit: str | None = None`, `attempt_count: int = 0`, `summary_result: str | None = None`, `created_at: str`, `updated_at: str`
   - `AgentSlotState`: `agent_id: str`, `status: AgentStatus`, `pid: int | None = None`, `current_task_id: str | None = None`, `preset_id: CliPresetId = "shell"`, `worktree_id: str | None = None`, `worktree_path: str | None = None`, `last_error: str | None = None`
   - `ApprovalRequest`: `request_id: str`, `agent_id: str`, `task_id: str | None = None`, `action_type: str`, `command: str`, `cwd: str`, `reason: str`, `approved: bool | None = None`, `allow_task_similar: bool = False`, `created_at: str`
-  - `WorkspaceInfo`: `repo_root: str`, `branch: str | None`, `is_git_repo: bool`, `recent_workspaces: tuple[str, ...]`
+  - `WorkspaceInfo`: `repo_root: str`, `branch: str | None = None`, `head_commit: str | None = None`, `is_git_repo: bool`, `recent_workspaces: tuple[str, ...] = ()`
   - `CliPresetStatus`: `preset_id: CliPresetId`, `label: str`, `executable: str`, `available: bool`, `resolved_path: str | None`
 - **WebSocket 协议**：
   - `WS /ws/terminal/{agent_id}`：服务端推送 UTF-8 终端输出文本流（含 ANSI 序列）；前端发送 JSON 控制帧 `{"type": "input", "data": str}` 或 `{"type": "resize", "cols": int, "rows": int}`。

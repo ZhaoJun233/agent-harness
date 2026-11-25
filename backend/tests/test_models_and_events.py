@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -8,25 +9,35 @@ from pydantic import TypeAdapter, ValidationError
 
 from core.events import EventBus
 from core.fs_browser import browse_directory
-from models.errors import HTTP_NOT_FOUND, ErrorCode, HarnessError
-from models.requests import (
+from models.errors import HTTP_NOT_FOUND, ErrorCode, ErrorResponse, HarnessError
+from models.requests import PolicyCheckResponse, StartAgentRequest, TaskPatch
+from models.schemas import (
+    AgentSlotState,
+    AgentStatus,
+    CliPresetId,
+    OrchestratorConfig,
+    RiskLevel,
+    TaskSpec,
+    TaskStatus,
+)
+from models.ws import (
     AgentStatusEvent,
     TaskDeletedEvent,
     TaskDeletedPayload,
-    TaskPatch,
     TerminalClientFrame,
     WsEvent,
 )
-from models.schemas import AgentSlotState, AgentStatus, CliPresetId, TaskSpec, TaskStatus
 
 
-def _prepare_sample_dirs(root: Path) -> str:
+def _prepare_sample_dirs(root: Path) -> tuple[str, str]:
     (root / "alpha-repo" / ".git").mkdir(parents=True)
     (root / "beta-plain").mkdir(parents=True)
     (root / ".hidden-dir").mkdir(parents=True)
+    (root / "$WINDOWS.~BT").mkdir(parents=True)
     (root / "System Volume Information").mkdir(parents=True)
-    (root / "README.txt").write_text("hello", encoding="utf-8")
-    return str(root.resolve())
+    readme = root / "README.txt"
+    readme.write_text("hello", encoding="utf-8")
+    return str(root.resolve()), str(readme.resolve())
 
 
 def test_domain_models_are_frozen_and_patch_tracks_nulls() -> None:
@@ -44,6 +55,16 @@ def test_domain_models_are_frozen_and_patch_tracks_nulls() -> None:
 
     patch = TaskPatch(worktree_id=None, status=TaskStatus.COMPLETED)
     assert patch.model_fields_set == {"worktree_id", "status"}
+
+    err_resp = ErrorResponse(code=ErrorCode.CONFLICT, message="busy")
+    assert err_resp.code == ErrorCode.CONFLICT
+    start_req = StartAgentRequest(preset_id=CliPresetId.CUSTOM, custom_cmd="python -V")
+    assert start_req.custom_cmd == "python -V"
+    check_resp = PolicyCheckResponse(risk_level=RiskLevel.SAFE, allowed=True)
+    assert check_resp.reason == ""
+
+    with pytest.raises(ValidationError):
+        OrchestratorConfig(agent_ids=())
 
 
 def test_discriminated_unions_parse_events_and_frames() -> None:
@@ -66,7 +87,10 @@ def test_discriminated_unions_parse_events_and_frames() -> None:
     assert resize.type == "resize"
 
 
-async def test_event_bus_publishes_and_drops_broken_subscribers() -> None:
+async def test_event_bus_isolates_slow_or_broken_subscribers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("core.events.PUBLISH_TIMEOUT_SEC", 0.05)
     bus = EventBus()
     received: list[dict[str, object]] = []
 
@@ -76,8 +100,13 @@ async def test_event_bus_publishes_and_drops_broken_subscribers() -> None:
     async def failing_listener(raw: str) -> None:
         raise RuntimeError(f"ws closed on {len(raw)}")
 
+    async def hung_listener(raw: str) -> None:
+        assert raw
+        await asyncio.sleep(5.0)
+
     unsub_good = bus.subscribe(good_listener)
     bus.subscribe(failing_listener)
+    bus.subscribe(hung_listener)
 
     await bus.publish(TaskDeletedEvent(payload=TaskDeletedPayload(task_id="t-100")))
     assert len(received) == 1
@@ -88,8 +117,8 @@ async def test_event_bus_publishes_and_drops_broken_subscribers() -> None:
     assert len(received) == 1
 
 
-async def test_fs_browser_lists_git_repos_first_and_skips_system_dirs(tmp_path: Path) -> None:
-    expected_root = _prepare_sample_dirs(tmp_path)
+async def test_fs_browser_lists_git_repos_first_and_validates_targets(tmp_path: Path) -> None:
+    expected_root, readme_file = _prepare_sample_dirs(tmp_path)
     result = await browse_directory(str(tmp_path))
     assert result.current_path == expected_root
     assert len(result.drives) >= 1
@@ -98,7 +127,13 @@ async def test_fs_browser_lists_git_repos_first_and_skips_system_dirs(tmp_path: 
     assert result.entries[0].is_git_repo is True
     assert result.entries[1].is_git_repo is False
 
-    with pytest.raises(HarnessError) as exc_info:
-        await browse_directory(str(tmp_path / "does-not-exist"))
-    assert exc_info.value.code == ErrorCode.NOT_FOUND
-    assert exc_info.value.status_code == HTTP_NOT_FOUND
+    home_res = await browse_directory(None)
+    assert home_res.current_path
+    root_res = await browse_directory(result.drives[0])
+    assert root_res.parent_path is None
+
+    for invalid_target in (str(tmp_path / "does-not-exist"), readme_file):
+        with pytest.raises(HarnessError) as exc_info:
+            await browse_directory(invalid_target)
+        assert exc_info.value.code == ErrorCode.NOT_FOUND
+        assert exc_info.value.status_code == HTTP_NOT_FOUND

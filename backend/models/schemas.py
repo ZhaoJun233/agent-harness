@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TaskStatus(StrEnum):
@@ -145,9 +145,9 @@ class CliPresetStatus(BaseModel):
 class OrchestratorConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    agent_ids: tuple[str, ...] = ("agent-1", "agent-2")
+    agent_ids: tuple[str, ...] = Field(default=("agent-1", "agent-2"), min_length=1, max_length=4)
     preset_id: CliPresetId = CliPresetId.SHELL
     custom_cmd: str | None = None
     auto_fix: bool = True
-    task_timeout_sec: float = 900.0
-    verify_timeout_sec: float = 300.0
+    task_timeout_sec: float = Field(default=900.0, gt=0)
+    verify_timeout_sec: float = Field(default=300.0, gt=0)

@@ -81,7 +81,7 @@ flowchart TB
         API["api/ (security, deps, routes_workspace, routes_tasks, routes_agents, ws)"]
         Core["core/ (runtime, board, orchestrator, task_executor, terminal_hub, pty_runner, pty_adapter, worktree, worktree_env, git_ops, fs_browser, task_logger, policy, policy_rules, line_guard, presets, compressor, events)"]
         DB["db/ (blackboard.py - isolation_level=None + asyncio.Lock + json_each)"]
-        Models["models/ (schemas.py, requests.py, errors.py)"]
+        Models["models/ (schemas.py, requests.py, ws.py, errors.py)"]
         API --> Core --> DB --> Models
     end
 
@@ -146,8 +146,9 @@ flowchart TB
 | `scripts` | `scripts/dev.py` | 注入 `~/.cargo/bin`、生成 Sidecar 占位文件、并行拉起前后端及退出清理 | `0` | ~130 |
 | `scripts` | `scripts/build_sidecar.py` | 解析 `rustc -vV` 三元组，调用 PyInstaller 构建单文件 Sidecar | `0` | ~95 |
 | `models` | `backend/models/schemas.py` | 枚举与不可变领域实体（含 `base_commit`, `depends_on`, `attempt_count`） | `0` | ~160 |
-| `models` | `backend/models/requests.py` | 全量具名请求/响应模型、`TaskPatch`、6 类 WS 事件联合体 | `0` | ~185 |
-| `models` | `backend/models/errors.py` | `ErrorCode(StrEnum)` + `HarnessError(Exception)` | `0` | ~45 |
+| `models` | `backend/models/requests.py` | 全量具名请求/响应模型与 `TaskPatch` | `0` | ~155 |
+| `models` | `backend/models/ws.py` | 6 类 `WsEvent` 与 2 类 `TerminalClientFrame` 判别联合体 | `0` | ~90 |
+| `models` | `backend/models/errors.py` | `ErrorCode(StrEnum)`、`ErrorResponse` 与 `HarnessError(Exception)` | `0` | ~38 |
 | `db` | `backend/db/blackboard.py` | `BlackboardDB`：`create_task`, `list_tasks`, `claim_next_task`, `update_task`, `delete_task` | **`5`** | ~195 |
 | `core` | `backend/core/events.py` | `EventBus`：`publish`, `subscribe` | **`2`** | ~65 |
 | `core` | `backend/core/fs_browser.py` | 本地盘符与子目录安全枚举纯函数（捕获 `OSError`） | `0` | ~85 |
