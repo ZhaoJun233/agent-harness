@@ -118,7 +118,7 @@ async def test_blackboard_delete_guards_and_retry_reset(tmp_path: Path) -> None:
         assert await db.list_tasks() == []
 
 
-async def test_blackboard_cancelled_tx_rollback_and_patch_validation(
+async def test_blackboard_real_insert_rollback_no_dirty_read_and_patch_guards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db_file = tmp_path / "blackboard.db"
@@ -137,24 +137,34 @@ async def test_blackboard_cancelled_tx_rollback_and_patch_validation(
             if not stalled_once and sql.startswith("INSERT INTO tasks"):
                 stalled_once = True
 
-                async def _hang() -> None:
+                async def _write_then_hang() -> object:
+                    cursor = await orig_exec(conn_self, sql, parameters)
                     entered.set()
                     await asyncio.sleep(10.0)
+                    return cursor
 
-                return _hang()
+                return _write_then_hang()
             return orig_exec(conn_self, sql, parameters)
 
         monkeypatch.setattr(aiosqlite.Connection, "execute", _hook_exec)
         bg = asyncio.create_task(
-            db.create_task(CreateTaskRequest(title="Cancelled", prompt="Cancel me"))
+            db.create_task(CreateTaskRequest(title="UncommittedDirtyRow", prompt="Cancel me"))
         )
         await entered.wait()
+        concurrent_list = asyncio.create_task(db.list_tasks())
+        await asyncio.sleep(0.02)
+        assert not concurrent_list.done()
+
         bg.cancel()
         with pytest.raises(asyncio.CancelledError):
             await bg
 
-        tasks_after = await db.list_tasks()
+        tasks_after = await concurrent_list
+        assert len(tasks_after) == 1
         assert tasks_after[0].title == "Resilient"
+
+        noop_updated = await db.update_task(task.task_id, TaskPatch())
+        assert noop_updated.task_id == task.task_id
         claimed = await db.claim_next_task("agent-1")
         assert claimed is not None and claimed.task_id == task.task_id
 

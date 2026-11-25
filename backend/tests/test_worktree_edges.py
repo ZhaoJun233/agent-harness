@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -30,6 +32,10 @@ def _make_dir(path: Path) -> Path:
 
 def _resolve_path(path: Path) -> Path:
     return path.resolve()
+
+
+def _set_readonly(path: Path) -> None:
+    os.chmod(path, stat.S_IREAD)
 
 
 def _seed_repo(repo: Path) -> Path:
@@ -67,8 +73,12 @@ async def test_multi_parent_topology_blocks_stale_branch_and_allows_linear_chain
     assert await resolve_dependency_base(tmp_path, ("wt-a", "wt-b")) == "harness/wt-b"
 
     wt_x = await mgr.create_worktree("wt-x")
-    _write_text(Path(wt_x.worktree_path) / "x.py", "X = 9\n")
-    await mgr.merge_worktree("wt-x")
+    wt_x_dir = Path(wt_x.worktree_path)
+    _write_text(wt_x_dir / "x.py", "X = 9\n")
+    merged_x = await mgr.merge_worktree("wt-x")
+    assert merged_x.merged is True
+    assert _path_exists(wt_x_dir / ".env")
+    assert _path_exists(wt_x_dir / "node_modules" / "demo-pkg" / "index.js")
 
     assert await resolve_dependency_base(tmp_path, ("wt-a",)) == "harness/wt-a"
 
@@ -112,42 +122,61 @@ async def test_merge_worktree_guards_dirty_repo_merge_head_and_noop_regraft(
     assert _path_exists(merge_head_file)
 
 
-async def test_corrupt_manifest_recovery_and_public_env_template_exclusion(
+async def test_corrupt_manifest_unignored_env_safety_and_readonly_env(
     tmp_path: Path,
 ) -> None:
     mgr, pkg_file = await _init_repo(tmp_path)
     _write_text(tmp_path / ".env.sample", "PUBLIC_SAMPLE=1\n")
+    _write_text(tmp_path / ".env.local", "UNIGNORED_SECRET=hunter2\n")
+    _set_readonly(tmp_path / ".env")
 
     wt = await mgr.create_worktree("wt-bad")
+    wt_dir = Path(wt.worktree_path)
     assert ".env.sample" not in wt.grafted_paths
+    assert ".env.local" in wt.grafted_paths
     exclude_content = _read_text(tmp_path / ".git" / "info" / "exclude")
     assert ".env.sample" not in exclude_content
 
     manifest_file = tmp_path / ".harness" / "env-links" / "wt-bad.json"
     _write_text(manifest_file, "{corrupt-truncated-json")
+    _write_text(wt_dir / "clean.py", "OK = 1\n")
 
     diff_resp = await mgr.get_diff("wt-bad")
-    assert diff_resp.worktree_id == "wt-bad"
+    assert [f.path for f in diff_resp.files] == ["clean.py"]
+    assert "hunter2" not in diff_resp.diff
+
+    merge_res = await mgr.merge_worktree("wt-bad")
+    assert merge_res.merged is True
+    _, tracked_files, _ = await run_git(tmp_path, ("ls-files",))
+    assert ".env.local" not in tracked_files.splitlines()
 
     await mgr.remove_worktree("wt-bad")
-    assert not _path_exists(Path(wt.worktree_path))
+    assert not _path_exists(wt_dir)
     assert not _path_exists(manifest_file)
     assert _read_text(pkg_file) == "module.exports = 7;\n"
 
 
-async def test_concurrent_create_subdir_toplevel_unborn_repo_and_diff_literal(
+async def test_concurrent_create_anti_matryoshka_newline_id_and_diff_literal(
     tmp_path: Path,
 ) -> None:
     repo_dir = _make_dir(tmp_path / "repo")
     mgr, _ = await _init_repo(repo_dir)
 
+    with pytest.raises(HarnessError) as nl_err:
+        await mgr.create_worktree("slot-1\n")
+    assert nl_err.value.code == ErrorCode.VALIDATION_ERROR
+
     created = await asyncio.gather(*(mgr.create_worktree(f"slot-{idx}") for idx in range(1, 5)))
     assert len(created) == 4
 
-    sub_dir = _make_dir(repo_dir / "packages" / "ui")
-    sub_mgr = WorktreeManager(sub_dir)
-    sub_info = await sub_mgr.inspect_repo()
-    assert sub_info.repo_root == str(_resolve_path(repo_dir))
+    expected_main = str(_resolve_path(repo_dir))
+    for candidate_path in (
+        _make_dir(repo_dir / "packages" / "ui"),
+        Path(created[0].worktree_path),
+    ):
+        nested_mgr = WorktreeManager(candidate_path)
+        nested_info = await nested_mgr.inspect_repo()
+        assert nested_info.repo_root == expected_main
 
     wt1_dir = Path(created[0].worktree_path)
     _write_text(wt1_dir / "app.py", 'HEADER = "diff --git a/fake.py b/fake.py"\n')

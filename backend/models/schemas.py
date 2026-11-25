@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+SAFE_ID_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"
+AgentIdStr = Annotated[str, Field(pattern=SAFE_ID_PATTERN)]
 
 
 class TaskStatus(StrEnum):
@@ -145,9 +148,21 @@ class CliPresetStatus(BaseModel):
 class OrchestratorConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    agent_ids: tuple[str, ...] = Field(default=("agent-1", "agent-2"), min_length=1, max_length=4)
+    agent_ids: tuple[AgentIdStr, ...] = Field(
+        default=("agent-1", "agent-2"), min_length=1, max_length=4
+    )
     preset_id: CliPresetId = CliPresetId.SHELL
     custom_cmd: str | None = None
     auto_fix: bool = True
     task_timeout_sec: float = Field(default=900.0, gt=0)
     verify_timeout_sec: float = Field(default=300.0, gt=0)
+
+    @model_validator(mode="after")
+    def _validate_config(self) -> OrchestratorConfig:
+        if len(set(self.agent_ids)) != len(self.agent_ids):
+            raise ValueError("agent_ids must contain unique slot identifiers")
+        if self.preset_id == CliPresetId.CUSTOM and not (
+            self.custom_cmd and self.custom_cmd.strip()
+        ):
+            raise ValueError("custom_cmd is required when preset_id is 'custom'")
+        return self

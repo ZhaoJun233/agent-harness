@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import shutil
+import stat
 from contextlib import suppress
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from models.errors import ErrorCode, HarnessError
 
 PUBLIC_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist")
+UNGRAFT_MAX_RETRIES = 4
 
 
 class _EnvManifest(BaseModel):
@@ -25,6 +27,12 @@ class _EnvManifest(BaseModel):
     copied_files: tuple[str, ...] = ()
 
 
+def is_private_env_name(name: str) -> bool:
+    if not (name == ".env" or name.startswith(".env.")):
+        return False
+    return not name.lower().endswith(PUBLIC_ENV_SUFFIXES)
+
+
 def _manifest_path(repo_root: Path, worktree_id: str) -> Path:
     return repo_root / ".harness" / "env-links" / f"{worktree_id}.json"
 
@@ -33,31 +41,36 @@ def _is_link_or_junction(path: Path) -> bool:
     return os.path.islink(path) or os.path.isjunction(path)
 
 
-def _unlink_pointer_sync(path: Path) -> None:
-    # Windows 目录符号链接与 Junction 均必须通过 os.rmdir 拆解指针，防止递归误删源目录
+def unlink_pointer_sync(path: str | Path) -> bool:
+    # Windows 目录符号链接与 Junction 均必须通过 os.rmdir 拆解指针；悬空目录软链回退 rmdir
     if os.path.islink(path):
-        if os.name == "nt" and os.path.isdir(path):
-            os.rmdir(path)
+        if os.name == "nt":
+            if os.path.isdir(path):
+                os.rmdir(path)
+            else:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    os.rmdir(path)
         else:
             os.unlink(path)
-    elif os.path.isjunction(path):
+        return True
+    if os.path.isjunction(path):
         os.rmdir(path)
+        return True
+    return False
 
 
 def _copy_local_env_files_sync(repo_root: Path, worktree_path: Path) -> list[str]:
     copied: list[str] = []
     with os.scandir(repo_root) as it:
         for entry in it:
-            if not (entry.name == ".env" or entry.name.startswith(".env.")):
-                continue
-            if entry.name.lower().endswith(PUBLIC_ENV_SUFFIXES):
-                continue
-            if not entry.is_file(follow_symlinks=False):
+            if not is_private_env_name(entry.name) or not entry.is_file(follow_symlinks=False):
                 continue
             dst = worktree_path / entry.name
             if dst.exists() or _is_link_or_junction(dst):
                 continue
-            shutil.copy2(entry.path, dst)
+            shutil.copyfile(entry.path, dst)
             copied.append(entry.name)
     return sorted(copied)
 
@@ -76,16 +89,29 @@ def _write_manifest_sync(
         "links": links,
         "copied_files": copied_files,
     }
-    manifest_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp_file = manifest_file.with_suffix(".json.tmp")
+    tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    os.replace(tmp_file, manifest_file)
 
 
-def _read_manifest_sync(manifest_file: Path) -> _EnvManifest:
+def _read_manifest_sync(manifest_file: Path) -> tuple[_EnvManifest, bool]:
     if not manifest_file.is_file():
-        return _EnvManifest()
+        return _EnvManifest(), False
     try:
-        return _EnvManifest.model_validate_json(manifest_file.read_text(encoding="utf-8"))
+        return _EnvManifest.model_validate_json(manifest_file.read_text(encoding="utf-8")), True
     except (OSError, ValueError):
-        return _EnvManifest()
+        return _EnvManifest(), False
+
+
+def _fallback_grafted_sync(repo_root: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    links = ("node_modules",) if (repo_root / "node_modules").is_dir() else ()
+    if not repo_root.is_dir():
+        return links, ()
+    with os.scandir(repo_root) as it:
+        envs = sorted(
+            e.name for e in it if is_private_env_name(e.name) and e.is_file(follow_symlinks=False)
+        )
+    return links, tuple(envs)
 
 
 async def _link_node_modules(repo_root: Path, worktree_path: Path) -> bool:
@@ -132,38 +158,54 @@ async def graft_worktree_env(
     return tuple([*links, *copied_files])
 
 
-def _load_manifest_sync(manifest_file: Path) -> tuple[str | None, frozenset[str]]:
-    manifest = _read_manifest_sync(manifest_file)
-    base_commit = manifest.base_commit or None
-    return base_commit, frozenset([*manifest.links, *manifest.copied_files])
+def _load_manifest_sync(repo_root: Path, worktree_id: str) -> tuple[str | None, frozenset[str]]:
+    manifest, valid = _read_manifest_sync(_manifest_path(repo_root, worktree_id))
+    if valid:
+        return manifest.base_commit or None, frozenset([*manifest.links, *manifest.copied_files])
+    fb_links, fb_copied = _fallback_grafted_sync(repo_root)
+    return None, frozenset([*fb_links, *fb_copied])
 
 
 async def load_env_manifest(repo_root: Path, worktree_id: str) -> tuple[str | None, frozenset[str]]:
-    return await asyncio.to_thread(_load_manifest_sync, _manifest_path(repo_root, worktree_id))
+    return await asyncio.to_thread(_load_manifest_sync, repo_root, worktree_id)
+
+
+def _remove_copied_file_sync(target: Path) -> None:
+    if unlink_pointer_sync(target):
+        return
+    if target.is_file():
+        with suppress(OSError):
+            os.chmod(target, stat.S_IWRITE)
+        os.unlink(target)
 
 
 def _clear_worktree_links_sync(
     worktree_path: Path, links: tuple[str, ...], copied: tuple[str, ...]
 ) -> None:
     for rel in links:
-        _unlink_pointer_sync(worktree_path / rel)
+        unlink_pointer_sync(worktree_path / rel)
     for rel in copied:
-        target = worktree_path / rel
-        if os.path.islink(target) or target.is_file():
-            os.unlink(target)
+        _remove_copied_file_sync(worktree_path / rel)
     if not worktree_path.is_dir():
         return
     with os.scandir(worktree_path) as it:
         for entry in it:
             entry_path = Path(entry.path)
             if _is_link_or_junction(entry_path):
-                _unlink_pointer_sync(entry_path)
+                unlink_pointer_sync(entry_path)
 
 
-def _ungraft_sync(manifest_file: Path, worktree_path: Path, remove_manifest: bool) -> None:
-    has_manifest = manifest_file.is_file()
-    manifest = _read_manifest_sync(manifest_file)
-    _clear_worktree_links_sync(worktree_path, manifest.links, manifest.copied_files)
+def _ungraft_sync(
+    repo_root: Path, manifest_file: Path, worktree_path: Path, remove_manifest: bool
+) -> None:
+    has_manifest = os.path.lexists(manifest_file)
+    manifest, valid = _read_manifest_sync(manifest_file)
+    links, copied = (
+        (manifest.links, manifest.copied_files)
+        if valid
+        else (_fallback_grafted_sync(repo_root) if remove_manifest else ((), ()))
+    )
+    _clear_worktree_links_sync(worktree_path, links, copied)
     if not has_manifest:
         return
     if remove_manifest:
@@ -177,4 +219,13 @@ async def ungraft_worktree_env(
     repo_root: Path, worktree_id: str, worktree_path: Path, remove_manifest: bool = False
 ) -> None:
     manifest_file = _manifest_path(repo_root, worktree_id)
-    await asyncio.to_thread(_ungraft_sync, manifest_file, worktree_path, remove_manifest)
+    for attempt in range(UNGRAFT_MAX_RETRIES):
+        try:
+            await asyncio.to_thread(
+                _ungraft_sync, repo_root, manifest_file, worktree_path, remove_manifest
+            )
+            return
+        except OSError:
+            if attempt + 1 == UNGRAFT_MAX_RETRIES:
+                raise
+            await asyncio.sleep(0.05 * (attempt + 1))

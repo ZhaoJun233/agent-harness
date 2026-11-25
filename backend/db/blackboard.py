@@ -96,11 +96,11 @@ class BlackboardDB:
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
         self._conn: aiosqlite.Connection | None = None
-        self._write_lock = asyncio.Lock()
+        self._lock = asyncio.Lock()
 
     async def __aenter__(self) -> BlackboardDB:
         await asyncio.to_thread(self._db_path.parent.mkdir, parents=True, exist_ok=True)
-        # isolation_level=None 关闭隐式事务，以便显式使用 BEGIN IMMEDIATE 控制并发写锁
+        # isolation_level=None 关闭隐式事务，配合单实例 asyncio.Lock 隔离同连接读写与显式事务
         conn = await aiosqlite.connect(str(self._db_path), isolation_level=None)
         try:
             conn.row_factory = aiosqlite.Row
@@ -115,9 +115,10 @@ class BlackboardDB:
         return self
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
-        if self._conn is not None:
-            await self._conn.close()
-            self._conn = None
+        async with self._lock:
+            if self._conn is not None:
+                await self._conn.close()
+                self._conn = None
 
     def _require_conn(self) -> aiosqlite.Connection:
         if self._conn is None:
@@ -126,16 +127,15 @@ class BlackboardDB:
 
     @asynccontextmanager
     async def _immediate_tx(self) -> AsyncGenerator[aiosqlite.Connection, None]:
-        conn = self._require_conn()
-        async with self._write_lock:
-            await conn.execute("BEGIN IMMEDIATE;")
+        async with self._lock:
+            conn = self._require_conn()
             try:
+                await conn.execute("BEGIN IMMEDIATE;")
                 yield conn
                 await conn.execute("COMMIT;")
             except BaseException:
-                if conn.in_transaction:
-                    with suppress(BaseException):
-                        await asyncio.shield(conn.execute("ROLLBACK;"))
+                with suppress(BaseException):
+                    await asyncio.shield(conn.rollback())
                 raise
 
     async def _fetch_task(self, conn: aiosqlite.Connection, task_id: str) -> TaskSpec | None:
@@ -151,7 +151,6 @@ class BlackboardDB:
 
     async def create_task(self, req: CreateTaskRequest) -> TaskSpec:
         deps = tuple(dict.fromkeys(req.depends_on))
-        now = _utc_now()
         task_id = uuid4().hex[:12]
         async with self._immediate_tx() as conn:
             for dep_id in deps:
@@ -159,6 +158,7 @@ class BlackboardDB:
                     raise HarnessError(
                         ErrorCode.VALIDATION_ERROR, f"Dependency task not found: {dep_id}"
                     )
+            now = _utc_now()
             params = (
                 task_id,
                 req.title,
@@ -173,12 +173,13 @@ class BlackboardDB:
             return await self._require_task(conn, task_id)
 
     async def list_tasks(self) -> list[TaskSpec]:
-        conn = self._require_conn()
-        async with conn.execute(
-            "SELECT * FROM tasks ORDER BY created_at ASC, rowid ASC;"
-        ) as cursor:
-            rows = await cursor.fetchall()
-        return [_row_to_task(row) for row in rows]
+        async with self._lock:
+            conn = self._require_conn()
+            async with conn.execute(
+                "SELECT * FROM tasks ORDER BY created_at ASC, rowid ASC;"
+            ) as cursor:
+                rows = await cursor.fetchall()
+            return [_row_to_task(row) for row in rows]
 
     async def claim_next_task(
         self, agent_id: str, skip_task_ids: Sequence[str] = ()
@@ -207,12 +208,12 @@ class BlackboardDB:
 
     async def update_task(self, task_id: str, patch: TaskPatch) -> TaskSpec:
         assignments, values = _build_patch_sql(patch)
-        assignments.append("updated_at = ?")
-        values.extend([_utc_now(), task_id])
         async with self._immediate_tx() as conn:
             await self._require_task(conn, task_id)
+            sql_parts = [*assignments, "updated_at = ?"]
+            sql_vals = [*values, _utc_now(), task_id]
             await conn.execute(
-                f"UPDATE tasks SET {', '.join(assignments)} WHERE task_id = ?;", values
+                f"UPDATE tasks SET {', '.join(sql_parts)} WHERE task_id = ?;", sql_vals
             )
             return await self._require_task(conn, task_id)
 

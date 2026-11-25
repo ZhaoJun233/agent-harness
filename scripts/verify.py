@@ -152,7 +152,12 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
     ]
     fe_dir = REPO_ROOT / "frontend"
     if (fe_dir / "package.json").is_file() and (fe_dir / "src").is_dir():
-        steps.append(("tsc", _resolve_cmd("pnpm", ["tsc", "--noEmit"], env), fe_dir))
+        tsc_args = (
+            ["tsc", "-p", "tsconfig.app.json", "--noEmit"]
+            if (fe_dir / "tsconfig.app.json").is_file()
+            else ["tsc", "--noEmit"]
+        )
+        steps.append(("tsc", _resolve_cmd("pnpm", tsc_args, env), fe_dir))
         steps.append(
             ("biome", _resolve_cmd("pnpm", ["exec", "biome", "check", "src"], env), fe_dir)
         )

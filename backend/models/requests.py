@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from models.schemas import (
+    AgentIdStr,
     AgentSlotState,
     CliPresetId,
     DiffFileStat,
@@ -101,6 +102,14 @@ class StartAgentRequest(BaseModel):
     use_worktree: bool = True
     verify_cmd: str | None = None
 
+    @model_validator(mode="after")
+    def _validate_custom_cmd(self) -> StartAgentRequest:
+        if self.preset_id == CliPresetId.CUSTOM and not (
+            self.custom_cmd and self.custom_cmd.strip()
+        ):
+            raise ValueError("custom_cmd is required when preset_id is 'custom'")
+        return self
+
 
 class KillAgentResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -146,7 +155,7 @@ class ResolveApprovalRequest(BaseModel):
 class PolicyCheckRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    agent_id: str = Field(min_length=1)
+    agent_id: AgentIdStr
     task_id: str | None = None
     command: str = Field(min_length=1)
     cwd: str = Field(min_length=1)

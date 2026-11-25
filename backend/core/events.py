@@ -32,6 +32,11 @@ class EventBus:
         try:
             async with asyncio.timeout(PUBLISH_TIMEOUT_SEC):
                 await listener(payload)
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if task is not None and task.cancelling() > 0:
+                raise
+            return sub_id
         except Exception:
             return sub_id
         return None

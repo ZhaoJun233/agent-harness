@@ -18,6 +18,7 @@ class ErrorCode(StrEnum):
     CONFLICT = "CONFLICT"
     GIT_ERROR = "GIT_ERROR"
     PROCESS_ERROR = "PROCESS_ERROR"
+    INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
 class ErrorResponse(BaseModel):

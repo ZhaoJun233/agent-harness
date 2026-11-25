@@ -1,24 +1,20 @@
-"""Git 异步子进程封装、排除规则注入、快照提交、Diff 采集与退避删除纯函数。"""
+"""Git 异步子进程封装、主仓定位、排除规则注入、快照提交、依赖拓扑与退避删除纯函数。"""
 
 from __future__ import annotations
 
 import asyncio
 import os
-import re
 import shutil
 import stat
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal
 
+from core.worktree_env import is_private_env_name, unlink_pointer_sync
 from models.errors import HTTP_CONFLICT, HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
-from models.schemas import DiffFileStat
 
 PIPE = asyncio.subprocess.PIPE
 REMOVE_MAX_RETRIES = 5
-MAX_UNTRACKED_DIFF_BYTES = 524_288
-HEADER_SCAN_LINES = 6
-DIFF_BLOCK_RE = re.compile(r"^diff --git ", re.MULTILINE)
+REV_PARSE_LINES = 2
 
 
 def _git_env() -> dict[str, str]:
@@ -42,11 +38,27 @@ async def run_git(cwd: Path, args: Sequence[str], check: bool = True) -> tuple[i
     return code, stdout, stderr
 
 
+def _resolve_main_root_sync(cwd: Path, top_raw: str, common_raw: str) -> Path:
+    top_path = Path(top_raw).resolve()
+    common_dir = Path(common_raw)
+    common_resolved = (
+        common_dir.resolve() if common_dir.is_absolute() else (cwd / common_dir).resolve()
+    )
+    if common_resolved.name == ".git" and top_path.is_relative_to(
+        common_resolved.parent / ".harness"
+    ):
+        return common_resolved.parent
+    return top_path
+
+
 async def resolve_git_toplevel(path: Path) -> Path | None:
-    code, out, _ = await run_git(path, ("rev-parse", "--show-toplevel"), check=False)
-    if code != 0 or not out.strip():
+    code, out, _ = await run_git(
+        path, ("rev-parse", "--show-toplevel", "--git-common-dir"), check=False
+    )
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    if code != 0 or len(lines) < REV_PARSE_LINES:
         return None
-    return await asyncio.to_thread(Path(out.strip()).resolve)
+    return await asyncio.to_thread(_resolve_main_root_sync, path, lines[0], lines[1])
 
 
 async def git_commit_args(cwd: Path) -> tuple[str, ...]:
@@ -75,93 +87,31 @@ async def ensure_harness_excluded(repo_root: Path, extra_patterns: Sequence[str]
     common_dir = Path(out.strip())
     if not common_dir.is_absolute():
         common_dir = repo_root / common_dir
-    patterns = [".harness/", *extra_patterns]
+    patterns = ["/.harness/", *(f"/{pat.lstrip('/')}" for pat in extra_patterns if pat)]
     await asyncio.to_thread(_append_exclude_lines_sync, common_dir / "info" / "exclude", patterns)
+
+
+def _scan_private_root_envs_sync(worktree_path: Path) -> list[str]:
+    if not worktree_path.is_dir():
+        return []
+    with os.scandir(worktree_path) as it:
+        return sorted(entry.name for entry in it if is_private_env_name(entry.name))
 
 
 async def create_snapshot_commit(
     worktree_path: Path, message: str, excluded_paths: Sequence[str] = ()
 ) -> str:
+    private_envs = await asyncio.to_thread(_scan_private_root_envs_sync, worktree_path)
+    all_excluded = tuple(dict.fromkeys([*excluded_paths, *private_envs]))
     await run_git(worktree_path, ("add", "-A"))
-    if excluded_paths:
-        rm_args = ("rm", "-r", "--cached", "--ignore-unmatch", "--", *excluded_paths)
-        await run_git(worktree_path, rm_args, check=False)
+    if all_excluded:
+        await run_git(worktree_path, ("reset", "-q", "HEAD", "--", *all_excluded), check=False)
     diff_code, _, _ = await run_git(worktree_path, ("diff", "--cached", "--quiet"), check=False)
     if diff_code != 0:
         identity = await git_commit_args(worktree_path)
         await run_git(worktree_path, (*identity, "commit", "-m", message))
     _, head_out, _ = await run_git(worktree_path, ("rev-parse", "HEAD"))
     return head_out.strip()
-
-
-def _binary_diff_stub(rel: str) -> str:
-    return (
-        f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n"
-        f"Binary files /dev/null and b/{rel} differ\n"
-    )
-
-
-def _render_untracked_file(file_path: Path, rel: str) -> str:
-    if os.path.islink(file_path) or os.path.isjunction(file_path) or not file_path.is_file():
-        return ""
-    if file_path.stat().st_size > MAX_UNTRACKED_DIFF_BYTES:
-        return _binary_diff_stub(rel)
-    raw = file_path.read_bytes()
-    if b"\x00" in raw:
-        return _binary_diff_stub(rel)
-    lines = raw.decode("utf-8", errors="replace").splitlines()
-    body = "\n".join(f"+{line}" for line in lines)
-    hunk = f"@@ -0,0 +1,{len(lines)} @@\n{body}\n" if lines else ""
-    return f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n{hunk}"
-
-
-def _format_untracked_diff_sync(worktree_path: Path, rel_paths: Sequence[str]) -> str:
-    return "".join(_render_untracked_file(worktree_path / rel, rel) for rel in rel_paths)
-
-
-def _parse_diff_stats(diff_text: str) -> tuple[DiffFileStat, ...]:
-    stats: list[DiffFileStat] = []
-    for block in DIFF_BLOCK_RE.split(diff_text)[1:]:
-        lines = block.splitlines()
-        if not lines:
-            continue
-        header = lines[0]
-        b_idx = header.rfind(" b/")
-        path = header[b_idx + 3 :] if b_idx != -1 else header
-        head_slice = lines[:HEADER_SCAN_LINES]
-        status: Literal["modified", "added", "deleted", "renamed"] = "modified"
-        if any(line.startswith("new file mode") for line in head_slice):
-            status = "added"
-        elif any(line.startswith("deleted file mode") for line in head_slice):
-            status = "deleted"
-        elif any(line.startswith("rename from ") for line in head_slice):
-            status = "renamed"
-        adds = sum(1 for ln in lines if ln.startswith("+") and not ln.startswith("+++"))
-        dels = sum(1 for ln in lines if ln.startswith("-") and not ln.startswith("---"))
-        stats.append(DiffFileStat(path=path, additions=adds, deletions=dels, status=status))
-    return tuple(stats)
-
-
-async def collect_worktree_diff(
-    worktree_path: Path, base_commit: str, ignored_names: frozenset[str]
-) -> tuple[str, tuple[DiffFileStat, ...]]:
-    excludes = [f":(exclude){name}" for name in sorted(ignored_names)]
-    _, tracked_diff, _ = await run_git(
-        worktree_path, ("diff", "--no-ext-diff", base_commit, "--", ".", *excludes)
-    )
-    _, untracked_out, _ = await run_git(
-        worktree_path, ("ls-files", "--others", "--exclude-standard")
-    )
-    untracked_rels = [
-        rel
-        for rel in untracked_out.splitlines()
-        if rel and rel.split("/")[0] not in ignored_names and not rel.startswith(".harness/")
-    ]
-    untracked_diff = await asyncio.to_thread(
-        _format_untracked_diff_sync, worktree_path, untracked_rels
-    )
-    combined = tracked_diff + untracked_diff
-    return combined, _parse_diff_stats(combined)
 
 
 async def _is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
@@ -205,26 +155,16 @@ async def resolve_dependency_base(
     )
 
 
-def _unlink_reparse_sync(path: str | Path) -> bool:
-    if os.path.islink(path):
-        (os.rmdir if os.name == "nt" and os.path.isdir(path) else os.unlink)(path)
-        return True
-    if os.path.isjunction(path):
-        os.rmdir(path)
-        return True
-    return False
-
-
 def _on_rm_error(func: object, path: str, exc: BaseException) -> None:
-    if _unlink_reparse_sync(path):
+    if isinstance(exc, FileNotFoundError) or unlink_pointer_sync(path):
         return
-    os.chmod(path, stat.S_IWRITE)
+    os.chmod(path, stat.S_IRWXU)
     if callable(func):
         func(path)
 
 
 def _rmtree_sync(target: Path) -> None:
-    if not os.path.lexists(target) or _unlink_reparse_sync(target):
+    if not os.path.lexists(target) or unlink_pointer_sync(target):
         return
     shutil.rmtree(target, onexc=_on_rm_error)
 

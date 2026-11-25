@@ -40,7 +40,7 @@ def _prepare_sample_dirs(root: Path) -> tuple[str, str]:
     return str(root.resolve()), str(readme.resolve())
 
 
-def test_domain_models_are_frozen_and_patch_tracks_nulls() -> None:
+def test_domain_models_are_frozen_and_validate_constraints() -> None:
     task = TaskSpec(
         task_id="t1",
         title="Build feature",
@@ -56,15 +56,21 @@ def test_domain_models_are_frozen_and_patch_tracks_nulls() -> None:
     patch = TaskPatch(worktree_id=None, status=TaskStatus.COMPLETED)
     assert patch.model_fields_set == {"worktree_id", "status"}
 
-    err_resp = ErrorResponse(code=ErrorCode.CONFLICT, message="busy")
-    assert err_resp.code == ErrorCode.CONFLICT
+    err_resp = ErrorResponse(code=ErrorCode.INTERNAL_ERROR, message="boom")
+    assert err_resp.code == ErrorCode.INTERNAL_ERROR
     start_req = StartAgentRequest(preset_id=CliPresetId.CUSTOM, custom_cmd="python -V")
     assert start_req.custom_cmd == "python -V"
     check_resp = PolicyCheckResponse(risk_level=RiskLevel.SAFE, allowed=True)
     assert check_resp.reason == ""
 
-    with pytest.raises(ValidationError):
-        OrchestratorConfig(agent_ids=())
+    for invalid_fn in (
+        lambda: OrchestratorConfig(agent_ids=()),
+        lambda: OrchestratorConfig(agent_ids=("agent-1", "agent-1")),
+        lambda: OrchestratorConfig(preset_id=CliPresetId.CUSTOM),
+        lambda: StartAgentRequest(preset_id=CliPresetId.CUSTOM, custom_cmd="   "),
+    ):
+        with pytest.raises(ValidationError):
+            invalid_fn()
 
 
 def test_discriminated_unions_parse_events_and_frames() -> None:
@@ -87,34 +93,50 @@ def test_discriminated_unions_parse_events_and_frames() -> None:
     assert resize.type == "resize"
 
 
-async def test_event_bus_isolates_slow_or_broken_subscribers(
+async def test_event_bus_evicts_broken_hung_and_internally_cancelled_subscribers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("core.events.PUBLISH_TIMEOUT_SEC", 0.05)
     bus = EventBus()
     received: list[dict[str, object]] = []
+    bad_invocations = 0
 
     async def good_listener(raw: str) -> None:
         received.append(json.loads(raw))
 
     async def failing_listener(raw: str) -> None:
-        raise RuntimeError(f"ws closed on {len(raw)}")
+        nonlocal bad_invocations
+        bad_invocations += 1
+        raise RuntimeError(f"closed {len(raw)}")
 
     async def hung_listener(raw: str) -> None:
+        nonlocal bad_invocations
+        bad_invocations += 1
         assert raw
         await asyncio.sleep(5.0)
+
+    async def cancelled_listener(raw: str) -> None:
+        nonlocal bad_invocations
+        bad_invocations += 1
+        assert raw
+        raise asyncio.CancelledError
 
     unsub_good = bus.subscribe(good_listener)
     bus.subscribe(failing_listener)
     bus.subscribe(hung_listener)
+    bus.subscribe(cancelled_listener)
 
     await bus.publish(TaskDeletedEvent(payload=TaskDeletedPayload(task_id="t-100")))
     assert len(received) == 1
-    assert received[0]["type"] == "task_deleted"
+    assert bad_invocations == 3
+
+    await bus.publish(TaskDeletedEvent(payload=TaskDeletedPayload(task_id="t-101")))
+    assert len(received) == 2
+    assert bad_invocations == 3
 
     unsub_good()
     await bus.publish(TaskDeletedEvent(payload=TaskDeletedPayload(task_id="t-200")))
-    assert len(received) == 1
+    assert len(received) == 2
 
 
 async def test_fs_browser_lists_git_repos_first_and_validates_targets(tmp_path: Path) -> None:
@@ -137,3 +159,7 @@ async def test_fs_browser_lists_git_repos_first_and_validates_targets(tmp_path: 
             await browse_directory(invalid_target)
         assert exc_info.value.code == ErrorCode.NOT_FOUND
         assert exc_info.value.status_code == HTTP_NOT_FOUND
+
+    with pytest.raises(HarnessError) as nul_err:
+        await browse_directory("bad\x00path")
+    assert nul_err.value.code == ErrorCode.VALIDATION_ERROR

@@ -21,7 +21,7 @@ flowchart TB
     subgraph BE["backend/ (Python 3.12+ + FastAPI + aiosqlite WAL + PTY)"]
         direction TB
         API["api/ (security, deps, routes_workspace, routes_tasks, routes_agents, ws)"]
-        Core["core/ (runtime, board, orchestrator, task_executor, terminal_hub, pty_runner, pty_adapter, worktree, worktree_env, git_ops, fs_browser, task_logger, policy, policy_rules, line_guard, presets, compressor, events)"]
+        Core["core/ (runtime, board, orchestrator, task_executor, terminal_hub, pty_runner, pty_adapter, worktree, worktree_diff, worktree_env, git_ops, fs_browser, task_logger, policy, policy_rules, line_guard, presets, compressor, events)"]
         DB["db/ (blackboard.py - isolation_level=None + asyncio.Lock + json_each)"]
         Models["models/ (schemas.py, requests.py, ws.py, errors.py)"]
         API --> Core --> DB --> Models
@@ -48,9 +48,9 @@ agent-harness/
 │   ├── models/                  # schemas.py, requests.py, ws.py, errors.py
 │   ├── db/                      # blackboard.py (aiosqlite WAL + BEGIN IMMEDIATE)
 │   ├── core/                    # runtime, board, orchestrator, task_executor, terminal_hub,
-│   │                            # pty_runner, pty_adapter, worktree, worktree_env, git_ops,
-│   │                            # fs_browser, task_logger, policy, policy_rules, line_guard,
-│   │                            # presets, compressor, events
+│   │                            # pty_runner, pty_adapter, worktree, worktree_diff, worktree_env,
+│   │                            # git_ops, fs_browser, task_logger, policy, policy_rules,
+│   │                            # line_guard, presets, compressor, events
 │   ├── api/                     # security, deps, routes_workspace, routes_tasks, routes_agents, ws
 │   └── tests/                   # test_architecture.py 及各子系统单测与集成测试
 └── frontend/

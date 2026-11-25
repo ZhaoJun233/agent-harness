@@ -79,7 +79,7 @@ flowchart TB
     subgraph BE["backend/ (Python 3.12+ + FastAPI + aiosqlite WAL + PTY)"]
         direction TB
         API["api/ (security, deps, routes_workspace, routes_tasks, routes_agents, ws)"]
-        Core["core/ (runtime, board, orchestrator, task_executor, terminal_hub, pty_runner, pty_adapter, worktree, worktree_env, git_ops, fs_browser, task_logger, policy, policy_rules, line_guard, presets, compressor, events)"]
+        Core["core/ (runtime, board, orchestrator, task_executor, terminal_hub, pty_runner, pty_adapter, worktree, worktree_diff, worktree_env, git_ops, fs_browser, task_logger, policy, policy_rules, line_guard, presets, compressor, events)"]
         DB["db/ (blackboard.py - isolation_level=None + asyncio.Lock + json_each)"]
         Models["models/ (schemas.py, requests.py, ws.py, errors.py)"]
         API --> Core --> DB --> Models
@@ -152,7 +152,8 @@ flowchart TB
 | `db` | `backend/db/blackboard.py` | `BlackboardDB`：`create_task`, `list_tasks`, `claim_next_task`, `update_task`, `delete_task` | **`5`** | ~195 |
 | `core` | `backend/core/events.py` | `EventBus`：`publish`, `subscribe` | **`2`** | ~65 |
 | `core` | `backend/core/fs_browser.py` | 本地盘符与子目录安全枚举纯函数（捕获 `OSError`） | `0` | ~85 |
-| `core` | `backend/core/git_ops.py` | Git 子进程、`--git-common-dir` 排除、快照提交、`base_commit` Diff、退避删除 | `0` | ~150 |
+| `core` | `backend/core/git_ops.py` | Git 子进程、主仓定位、`--git-common-dir` 排除、快照提交、依赖拓扑与退避删除 | `0` | ~175 |
+| `core` | `backend/core/worktree_diff.py` | 基于 `base_commit` 的增量 Diff 采集、未跟踪渲染与统计解析纯函数 | `0` | ~95 |
 | `core` | `backend/core/worktree_env.py` | `.env*` 与 `node_modules` 嫁接清单写入、排除与安全拆解指针纯函数 | `0` | ~110 |
 | `core` | `backend/core/worktree.py` | `WorktreeManager`：`inspect_repo`, `create_worktree`, `get_diff`, `merge_worktree`, `remove_worktree` | **`5`** | ~175 |
 | `core` | `backend/core/task_logger.py` | 跨轮次带分隔横幅追加日志与清洗 ANSI 读取纯函数 | `0` | ~80 |
