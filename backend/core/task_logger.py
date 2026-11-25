@@ -1,0 +1,66 @@
+"""任务跨轮次运行日志安全落盘、分隔横幅写入与 ANSI 清洗读取纯函数。"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+from contextlib import suppress
+from pathlib import Path
+
+from core.compressor import strip_ansi
+from models.errors import ErrorCode, HarnessError
+from models.schemas import SAFE_ID_PATTERN
+
+SAFE_TASK_ID_RE = re.compile(SAFE_ID_PATTERN)
+
+
+def _log_file_path(repo_root: Path, task_id: str) -> Path:
+    if not SAFE_TASK_ID_RE.fullmatch(task_id):
+        raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Invalid task_id for log: '{task_id}'")
+    return repo_root / ".harness" / "logs" / f"{task_id}.log"
+
+
+def _append_text_sync(log_path: Path, text: str) -> None:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8", errors="replace") as fp:
+        fp.write(text)
+
+
+def _read_clean_sync(log_path: Path) -> str:
+    if not log_path.is_file():
+        return ""
+    raw = log_path.read_text(encoding="utf-8", errors="replace")
+    return strip_ansi(raw)
+
+
+def _delete_log_sync(log_path: Path) -> None:
+    if log_path.is_file():
+        with suppress(OSError):
+            os.unlink(log_path)
+
+
+async def append_round_banner(
+    repo_root: Path, task_id: str, round_num: int, label: str = ""
+) -> None:
+    log_path = _log_file_path(repo_root, task_id)
+    suffix = f" ({label})" if label else ""
+    banner = f"\n=== Round {round_num}{suffix} ===\n"
+    await asyncio.to_thread(_append_text_sync, log_path, banner)
+
+
+async def append_task_log(repo_root: Path, task_id: str, chunk: str) -> None:
+    if not chunk:
+        return
+    log_path = _log_file_path(repo_root, task_id)
+    await asyncio.to_thread(_append_text_sync, log_path, chunk)
+
+
+async def read_clean_task_log(repo_root: Path, task_id: str) -> str:
+    log_path = _log_file_path(repo_root, task_id)
+    return await asyncio.to_thread(_read_clean_sync, log_path)
+
+
+async def delete_task_log(repo_root: Path, task_id: str) -> None:
+    log_path = _log_file_path(repo_root, task_id)
+    await asyncio.to_thread(_delete_log_sync, log_path)

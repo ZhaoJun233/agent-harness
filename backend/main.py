@@ -1,0 +1,151 @@
+"""FastAPI 应用装配、防盗连 CORS、错误契约序列化与 --parent-pid 看门狗入口。"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import ctypes
+import os
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from api.routes_agents import router as agents_router
+from api.routes_tasks import router as tasks_router
+from api.routes_workspace import public_router as workspace_public_router
+from api.routes_workspace import router as workspace_router
+from api.security import CORS_ORIGIN_REGEX
+from api.ws import router as ws_router
+from core.runtime import WorkspaceRuntime
+from models.errors import (
+    HTTP_BAD_REQUEST,
+    HTTP_INTERNAL_ERROR,
+    ErrorCode,
+    ErrorResponse,
+    HarnessError,
+)
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 18420
+WATCHDOG_POLL_SEC = 1.0
+WIN_SYNCHRONIZE = 0x00100000
+WIN_WAIT_OBJECT_0 = 0x00000000
+
+
+def _is_parent_alive_sync(parent_pid: int) -> bool:
+    if parent_pid <= 0:
+        return False
+    if os.name == "nt":
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid)
+        if not handle:
+            return False
+        try:
+            wait_res = kernel32.WaitForSingleObject(handle, 0)
+            return wait_res != WIN_WAIT_OBJECT_0
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(parent_pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(HarnessError)
+    async def _harness_error_handler(_request: Request, exc: HarnessError) -> JSONResponse:
+        body = ErrorResponse(code=exc.code, message=exc.message)
+        return JSONResponse(status_code=exc.status_code, content=body.model_dump())
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error_handler(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        body = ErrorResponse(code=ErrorCode.VALIDATION_ERROR, message=str(exc))
+        return JSONResponse(status_code=HTTP_BAD_REQUEST, content=body.model_dump())
+
+    @app.exception_handler(Exception)
+    async def _fallback_error_handler(_request: Request, _exc: Exception) -> JSONResponse:
+        body = ErrorResponse(code=ErrorCode.INTERNAL_ERROR, message="Internal server error")
+        return JSONResponse(status_code=HTTP_INTERNAL_ERROR, content=body.model_dump())
+
+
+def create_app(initial_workspace: Path | None = None) -> FastAPI:
+    workspace = initial_workspace or Path.cwd()
+
+    @asynccontextmanager
+    async def _lifespan(app_instance: FastAPI) -> AsyncGenerator[None, None]:
+        runtime = WorkspaceRuntime(workspace)
+        app_instance.state.runtime = runtime
+        await runtime.startup()
+        try:
+            yield
+        finally:
+            await runtime.shutdown()
+
+    app = FastAPI(title="Agent Harness Backend", version="0.1.0", lifespan=_lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origin_regex=CORS_ORIGIN_REGEX,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["Content-Type", "X-Harness-Client"],
+    )
+    _register_exception_handlers(app)
+    app.include_router(workspace_public_router)
+    app.include_router(workspace_router)
+    app.include_router(tasks_router)
+    app.include_router(agents_router)
+    app.include_router(ws_router)
+    return app
+
+
+async def _serve_with_watchdog(config: uvicorn.Config, parent_pid: int | None) -> None:
+    server = uvicorn.Server(config)
+
+    async def _watchdog() -> None:
+        if parent_pid is None:
+            return
+        while not server.should_exit:
+            if not await asyncio.to_thread(_is_parent_alive_sync, parent_pid):
+                server.should_exit = True
+                return
+            await asyncio.sleep(WATCHDOG_POLL_SEC)
+
+    watchdog_task = asyncio.create_task(_watchdog())
+    try:
+        await server.serve()
+    finally:
+        watchdog_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await watchdog_task
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Agent Harness Backend Server")
+    parser.add_argument("--host", default=DEFAULT_HOST)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--workspace", default=None)
+    parser.add_argument("--parent-pid", type=int, default=None)
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = _parse_args()
+    workspace = Path(args.workspace) if args.workspace else Path.cwd()
+    app = create_app(workspace)
+    uv_config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
+    asyncio.run(_serve_with_watchdog(uv_config, args.parent_pid))
+
+
+if __name__ == "__main__":
+    main()

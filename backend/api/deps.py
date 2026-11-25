@@ -1,0 +1,55 @@
+"""FastAPI 路由窄接口依赖注入别名（严格隔离 db 与系统底层模块）。"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import Depends, Request
+
+from core.board import TaskBoardService
+from core.events import EventBus
+from core.orchestrator import Orchestrator
+from core.policy import PolicyProxy
+from core.runtime import WorkspaceRuntime
+from core.terminal_hub import TerminalHub
+from core.worktree import WorktreeManager
+
+
+def get_runtime(request: Request) -> WorkspaceRuntime:
+    runtime: WorkspaceRuntime = request.app.state.runtime
+    return runtime
+
+
+def get_board(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)]) -> TaskBoardService:
+    return runtime.board
+
+
+def get_orchestrator(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)]) -> Orchestrator:
+    return runtime.orchestrator
+
+
+def get_worktrees(
+    runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)],
+) -> WorktreeManager:
+    return runtime.worktree
+
+
+def get_policy(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)]) -> PolicyProxy:
+    return runtime.policy
+
+
+def get_terminal_hub(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)]) -> TerminalHub:
+    return runtime.terminal_hub
+
+
+def get_events(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)]) -> EventBus:
+    return runtime.events
+
+
+RuntimeDep = Annotated[WorkspaceRuntime, Depends(get_runtime)]
+BoardDep = Annotated[TaskBoardService, Depends(get_board)]
+OrchestratorDep = Annotated[Orchestrator, Depends(get_orchestrator)]
+WorktreeDep = Annotated[WorktreeManager, Depends(get_worktrees)]
+PolicyDep = Annotated[PolicyProxy, Depends(get_policy)]
+TerminalHubDep = Annotated[TerminalHub, Depends(get_terminal_hub)]
+EventBusDep = Annotated[EventBus, Depends(get_events)]
