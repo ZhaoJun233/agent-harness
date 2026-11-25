@@ -38,7 +38,11 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP", "SIM", "C901", "ASYNC", "ERA", "PLR", "TID"]
 
 [tool.ruff.lint.per-file-ignores]
+"**/tests/**/*.py" = ["PLR2004"]
 "tests/**/*.py" = ["PLR2004"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["models", "db", "core", "api"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
