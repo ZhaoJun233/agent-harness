@@ -72,10 +72,16 @@ class TaskBoardService:
                 )
             if existing.worktree_id:
                 await self._worktrees.remove_worktree(existing.worktree_id)
+            if "verify_cmd" in req.model_fields_set:
+                next_verify = (
+                    req.verify_cmd.strip() or None if isinstance(req.verify_cmd, str) else None
+                )
+            else:
+                next_verify = existing.verify_cmd
             patch = TaskPatch(
                 status=TaskStatus.PENDING,
                 prompt=req.prompt if req.prompt is not None else existing.prompt,
-                verify_cmd=req.verify_cmd if req.verify_cmd is not None else existing.verify_cmd,
+                verify_cmd=next_verify,
                 assigned_agent_id=None,
                 worktree_id=None,
                 worktree_path=None,

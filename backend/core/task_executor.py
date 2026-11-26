@@ -22,7 +22,7 @@ from core.exec_gate import (
 from core.git_ops import create_snapshot_commit
 from core.policy import PolicyProxy, PolicySubject
 from core.presets import PromptOptions, build_launch_spec, write_task_prompt
-from core.pty_runner import PtyRunner, PtyRunResult, PtyRunSpec
+from core.pty_runner import DEFAULT_COLS, DEFAULT_ROWS, PtyRunner, PtyRunResult, PtyRunSpec
 from core.task_logger import append_round_banner, append_task_log
 from core.terminal_hub import SessionBinding, TerminalHub
 from core.worktree import WorktreeManager
@@ -96,7 +96,7 @@ async def _run_round(
     )
     runner = PtyRunner()
     ctx.register_runner(agent_id, runner)
-    ctx.hub.bind_session(
+    dims = ctx.hub.bind_session(
         SessionBinding(
             agent_id=agent_id,
             workspace_root=ctx.worktrees.repo_root,
@@ -156,6 +156,7 @@ async def _run_round(
         task_timeout_sec=config.task_timeout_sec,
         verify_cmd=task.verify_cmd,
         verify_timeout_sec=config.verify_timeout_sec,
+        dims=dims or (DEFAULT_ROWS, DEFAULT_COLS),
     )
     try:
         return await runner.run(spec, _on_output, _on_verifying, _on_spawned)

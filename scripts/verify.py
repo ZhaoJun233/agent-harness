@@ -158,11 +158,14 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
             else ["exec", "tsc", "--noEmit"]
         )
         steps.append(("tsc", _resolve_cmd("pnpm", tsc_args, env), fe_dir))
+        has_tests = (fe_dir / "tests").is_dir()
+        biome_targets = ["src", "tests"] if has_tests else ["src"]
         steps.append(
-            ("biome", _resolve_cmd("pnpm", ["exec", "biome", "check", "src"], env), fe_dir)
+            ("biome", _resolve_cmd("pnpm", ["exec", "biome", "check", *biome_targets], env), fe_dir)
         )
-        if (fe_dir / "tests").is_dir():
+        if has_tests:
             steps.append(("vitest", _resolve_cmd("pnpm", ["test"], env), fe_dir))
+        steps.append(("vite-build", _resolve_cmd("pnpm", ["exec", "vite", "build"], env), fe_dir))
     tauri_dir = REPO_ROOT / "src-tauri"
     if (tauri_dir / "Cargo.toml").is_file():
         steps.append(("cargo-check", _resolve_cmd("cargo", ["check"], env), tauri_dir))

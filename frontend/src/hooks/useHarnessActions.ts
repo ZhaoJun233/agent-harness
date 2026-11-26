@@ -10,7 +10,7 @@ import type {
 export interface HarnessActionOptions {
   readonly onError: (err: unknown) => void;
   readonly onAfterRefresh: () => Promise<void>;
-  readonly onWorkspaceSwitched: (info: WorkspaceInfo) => void;
+  readonly onWorkspaceSwitched: (info: WorkspaceInfo) => Promise<void>;
 }
 
 export function useHarnessActions(options: HarnessActionOptions) {
@@ -62,17 +62,16 @@ export function useHarnessActions(options: HarnessActionOptions) {
   );
 
   const switchWorkspace = useCallback(
-    async (repoRoot: string): Promise<WorkspaceInfo | null> => {
-      const updated = await runAction(
+    (repoRoot: string): Promise<WorkspaceInfo | null> =>
+      runAction(
         "switch-workspace",
-        () => api.switchWorkspace(repoRoot),
+        async () => {
+          const updated = await api.switchWorkspace(repoRoot);
+          await onWorkspaceSwitched(updated);
+          return updated;
+        },
         false,
-      );
-      if (updated) {
-        onWorkspaceSwitched(updated);
-      }
-      return updated;
-    },
+      ),
     [api, onWorkspaceSwitched, runAction],
   );
 
@@ -111,12 +110,12 @@ export function useHarnessActions(options: HarnessActionOptions) {
   );
 
   const startManualAgent = useCallback(
-    (agentId: string, presetId: CliPresetId, customCmd: string) =>
+    (agentId: string, presetId: CliPresetId, customCmd: string, useWorktree: boolean) =>
       runAction(`start-${agentId}`, () =>
         api.startAgent(agentId, {
           preset_id: presetId,
           custom_cmd: presetId === "custom" ? customCmd.trim() : null,
-          use_worktree: true,
+          use_worktree: useWorktree,
         }),
       ),
     [api, runAction],

@@ -66,12 +66,13 @@ export function App() {
         phase={state.bootPhase}
         attempt={state.bootAttempt}
         message={state.bootMessage}
+        apiBaseUrl={state.apiBaseUrl}
         onRetry={state.retryBootstrap}
       />
     );
   }
 
-  const gridClass = visibleSlots.length === 1 ? "grid-cols-1" : "grid-cols-2";
+  const gridClass = visibleSlots.length === 1 ? "grid-cols-1" : "grid-cols-2 auto-rows-fr";
   const canStartManual =
     !state.orchestratorRunning &&
     selectedPresetAvailable &&
@@ -113,12 +114,12 @@ export function App() {
       />
 
       {state.bannerError && (
-        <div className="flex items-center justify-between border-b border-rose-500/30 bg-rose-950/50 px-4 py-2 text-xs text-rose-200">
+        <div className="fixed top-3 left-1/2 z-[60] flex max-w-2xl -translate-x-1/2 items-center gap-3 rounded-xl border border-rose-500/40 bg-rose-950/95 px-4 py-2 text-xs text-rose-100 shadow-2xl">
           <span>{state.bannerError}</span>
           <button
             type="button"
             onClick={state.dismissError}
-            className="rounded px-2 py-0.5 text-rose-300 hover:bg-rose-900/60"
+            className="shrink-0 rounded px-2 py-0.5 text-rose-300 hover:bg-rose-900/60"
           >
             忽略
           </button>
@@ -138,13 +139,20 @@ export function App() {
         <div className={`grid min-h-0 flex-1 gap-2.5 p-2.5 ${gridClass}`}>
           {visibleSlots.map((slot) => (
             <TerminalPane
-              key={slot.agent_id}
+              key={`${currentRepo ?? "none"}:${slot.agent_id}`}
               slot={slot}
               busy={
                 actions.isBusy(`start-${slot.agent_id}`) || actions.isBusy(`kill-${slot.agent_id}`)
               }
               canStart={canStartManual}
-              onStartManual={(id) => void actions.startManualAgent(id, selectedPreset, customCmd)}
+              onStartManual={(id) =>
+                void actions.startManualAgent(
+                  id,
+                  selectedPreset,
+                  customCmd,
+                  Boolean(state.workspace?.is_git_repo),
+                )
+              }
               onKill={(id) => void actions.killAgent(id)}
               onInspect={(targetSlot) =>
                 setInspectorRef({ kind: "agent", agentId: targetSlot.agent_id })

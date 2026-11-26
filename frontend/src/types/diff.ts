@@ -1,4 +1,4 @@
-import { extractBlockPath, extractBlockStatus } from "./diffPath";
+import { extractBlockPath, extractBlockStatus, unquoteGitPath } from "./diffPath";
 import type { DiffFileStat } from "./protocol";
 
 export type DiffLineKind = "context" | "add" | "del" | "meta";
@@ -128,11 +128,23 @@ function parseBlockHunks(
   return { hunks, additions, deletions };
 }
 
+function normalizeStatPath(raw: string): string {
+  const decoded = unquoteGitPath(raw);
+  const bQuoteIdx = decoded.lastIndexOf(' "b/');
+  if (decoded.startsWith('"') && bQuoteIdx !== -1) {
+    const right = unquoteGitPath(decoded.slice(bQuoteIdx + 1));
+    return right.startsWith("b/") ? right.slice(2) : right;
+  }
+  return decoded;
+}
+
 export function parseUnifiedDiff(
   rawDiff: string,
   stats: readonly DiffFileStat[],
 ): readonly ParsedDiffFile[] {
-  const statMap = new Map<string, DiffFileStat>(stats.map((item) => [item.path, item]));
+  const statMap = new Map<string, DiffFileStat>(
+    stats.map((item) => [normalizeStatPath(item.path), item]),
+  );
   const seen = new Set<string>();
   const parsed: ParsedDiffFile[] = [];
 
@@ -160,10 +172,12 @@ export function parseUnifiedDiff(
   }
 
   for (const stat of stats) {
-    if (!seen.has(stat.path)) {
+    const normPath = normalizeStatPath(stat.path);
+    if (!seen.has(normPath)) {
+      seen.add(normPath);
       parsed.push({
         id: `file-${parsed.length}`,
-        path: stat.path,
+        path: normPath,
         status: stat.status,
         additions: stat.additions,
         deletions: stat.deletions,

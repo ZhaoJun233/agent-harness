@@ -46,27 +46,32 @@ function isPasteChord(event: KeyboardEvent): boolean {
   return (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "v";
 }
 
-function handleCopyKey(term: Terminal, event: KeyboardEvent): boolean {
+function copySelection(term: Terminal, isAlive: () => boolean): void {
+  if (!term.hasSelection()) return;
+  copyTextWithFallback(term.getSelection(), () => {
+    if (isAlive()) term.clearSelection();
+  });
+  if (!navigator.clipboard?.writeText && isAlive()) term.focus();
+}
+
+function handleCopyKey(term: Terminal, event: KeyboardEvent, isAlive: () => boolean): boolean {
   if (isDedicatedCopyChord(event)) {
     event.preventDefault();
-    if (term.hasSelection()) {
-      copyTextWithFallback(term.getSelection(), () => term.clearSelection());
-    }
+    copySelection(term, isAlive);
     return false;
   }
-  if (isPlainCtrlC(event)) {
-    if (!term.hasSelection()) return true;
+  if (isPlainCtrlC(event) && term.hasSelection()) {
     event.preventDefault();
-    copyTextWithFallback(term.getSelection(), () => term.clearSelection());
+    copySelection(term, isAlive);
     return false;
   }
   return true;
 }
 
-function attachSmartKeyHandler(term: Terminal): void {
+function attachSmartKeyHandler(term: Terminal, isAlive: () => boolean): void {
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
-    if (event.key.toLowerCase() === "c") return handleCopyKey(term, event);
+    if (event.key.toLowerCase() === "c") return handleCopyKey(term, event, isAlive);
     if (isPasteChord(event)) {
       // 交由浏览器原生 paste 事件触发 xterm 括号粘贴，避免双重发送
       return false;
@@ -75,9 +80,10 @@ function attachSmartKeyHandler(term: Terminal): void {
   });
 }
 
-export function useAgentTerminal(agentId: string) {
+export function useAgentTerminal(agentId: string, activePid: number | null) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
+  const fitAndSendRef = useRef<((forceSend: boolean) => void) | null>(null);
   const [wsStatus, setWsStatus] = useState<WsConnectionState>("connecting");
 
   useEffect(() => {
@@ -96,9 +102,10 @@ export function useAgentTerminal(agentId: string) {
         selectionBackground: "#1e3a5f",
       },
     });
+    let disposed = false;
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    attachSmartKeyHandler(term);
+    attachSmartKeyHandler(term, () => !disposed);
     term.open(container);
     termRef.current = term;
 
@@ -119,6 +126,7 @@ export function useAgentTerminal(agentId: string) {
         socket.sendResize(term.cols, term.rows);
       }
     };
+    fitAndSendRef.current = fitAndSend;
 
     const socket = createTerminalSocket({
       agentId,
@@ -151,6 +159,8 @@ export function useAgentTerminal(agentId: string) {
     observer.observe(container);
 
     return () => {
+      disposed = true;
+      fitAndSendRef.current = null;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       inputDisp.dispose();
@@ -159,6 +169,12 @@ export function useAgentTerminal(agentId: string) {
       termRef.current = null;
     };
   }, [agentId]);
+
+  useEffect(() => {
+    if (activePid !== null) {
+      fitAndSendRef.current?.(true);
+    }
+  }, [activePid]);
 
   const clearTerminal = useCallback((): void => {
     termRef.current?.clear();

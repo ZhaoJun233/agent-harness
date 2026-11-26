@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from core.exec_gate import gate_verify_command
 from core.policy import PolicyProxy, PolicySubject
 from core.presets import PromptOptions, build_launch_spec
-from core.pty_runner import PtyRunner, PtyRunResult, PtyRunSpec
+from core.pty_runner import DEFAULT_COLS, DEFAULT_ROWS, PtyRunner, PtyRunResult, PtyRunSpec
 from core.terminal_hub import SessionBinding, TerminalHub
 from core.worktree import WorktreeManager
 from models.requests import StartAgentRequest
@@ -86,7 +86,7 @@ async def run_manual_slot(
             req.preset_id, agent_id, PromptOptions(custom_cmd=req.custom_cmd)
         )
         ctx.register_runner(agent_id, runner)
-        ctx.hub.bind_session(
+        dims = ctx.hub.bind_session(
             SessionBinding(
                 agent_id=agent_id,
                 workspace_root=ctx.worktrees.repo_root,
@@ -134,7 +134,13 @@ async def run_manual_slot(
             )
 
         res = await runner.run(
-            PtyRunSpec(argv=launch.argv, cwd=cwd, env=launch.env, verify_cmd=req.verify_cmd),
+            PtyRunSpec(
+                argv=launch.argv,
+                cwd=cwd,
+                env=launch.env,
+                verify_cmd=req.verify_cmd,
+                dims=dims or (DEFAULT_ROWS, DEFAULT_COLS),
+            ),
             _on_out,
             on_verifying=_on_verifying,
             on_spawned=_on_spawn,

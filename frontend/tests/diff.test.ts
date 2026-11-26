@@ -72,6 +72,23 @@ describe("parseUnifiedDiff", () => {
     expect(new Set(lineIds).size).toBe(4);
   });
 
+  it("deduplicates un-unquoted C-quoted stats against decoded diff blocks", () => {
+    const raw = [
+      'diff --git "a/\\346\\226\\207\\346\\241\\243.md" "b/\\346\\226\\207\\346\\241\\243.md"',
+      '--- "a/\\346\\226\\207\\346\\241\\243.md"',
+      '+++ "b/\\346\\226\\207\\346\\241\\243.md"',
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+    ].join("\n");
+
+    const files = parseUnifiedDiff(raw, [
+      { path: '"\\346\\226\\207\\346\\241\\243.md"', additions: 1, deletions: 1, status: "modified" },
+    ]);
+    expect(files).toHaveLength(1);
+    expect(files[0]?.path).toBe("文档.md");
+  });
+
   it("returns empty array for empty diff without stats", () => {
     expect(parseUnifiedDiff("", [])).toEqual([]);
   });

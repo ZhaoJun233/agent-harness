@@ -29,7 +29,7 @@ export function TerminalPane({
   onKill,
   onInspect,
 }: TerminalPaneProps) {
-  const { containerRef, wsStatus, clearTerminal } = useAgentTerminal(slot.agent_id);
+  const { containerRef, wsStatus, clearTerminal } = useAgentTerminal(slot.agent_id, slot.pid);
   const badge = AGENT_STATUS_BADGE[slot.status];
   const isRunning = BUSY_STATUSES.has(slot.status);
 
@@ -97,7 +97,9 @@ export function TerminalPane({
         </div>
       )}
 
-      <div ref={containerRef} className="min-h-0 flex-1 bg-slate-950 p-1.5" />
+      <div className="min-h-0 flex-1 bg-slate-950 p-1.5">
+        <div ref={containerRef} className="h-full w-full" />
+      </div>
     </section>
   );
 }

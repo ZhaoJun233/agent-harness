@@ -41,6 +41,7 @@ class TerminalHub:
         self._listeners: dict[str, dict[int, TerminalListener]] = {}
         self._next_id = 0
         self._pending_gates: dict[str, asyncio.Task[None]] = {}
+        self._dims: dict[str, tuple[int, int]] = {}
 
     def _clear_slot_history(self, agent_id: str) -> None:
         if agent_id == "*":
@@ -50,7 +51,9 @@ class TerminalHub:
         self._history.pop(agent_id, None)
         self._history_len.pop(agent_id, None)
 
-    def bind_session(self, binding: SessionBinding, runner: PtyRunner | None) -> None:
+    def bind_session(
+        self, binding: SessionBinding, runner: PtyRunner | None
+    ) -> tuple[int, int] | None:
         agent_id = binding.agent_id
         pending_task = self._pending_gates.pop(agent_id, None)
         if pending_task is not None and not pending_task.done():
@@ -61,9 +64,10 @@ class TerminalHub:
         if runner is None:
             self._bindings.pop(agent_id, None)
             self._runners.pop(agent_id, None)
-            return
+            return None
         self._bindings[agent_id] = binding
         self._runners[agent_id] = runner
+        return self._dims.get(agent_id)
 
     def subscribe(
         self, agent_id: str, listener: TerminalListener
@@ -227,6 +231,7 @@ class TerminalHub:
         self._pending_gates[agent_id] = task
 
     async def resize(self, agent_id: str, cols: int, rows: int) -> None:
+        self._dims[agent_id] = (rows, cols)
         runner = self._runners.get(agent_id)
         if runner is not None:
             await runner.resize(cols, rows)

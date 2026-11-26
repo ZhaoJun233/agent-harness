@@ -4,6 +4,7 @@ import { type ParsedDiffFile, parseUnifiedDiff } from "../types/diff";
 import type { TaskLogResponse, WorktreeDiffResponse } from "../types/requests";
 
 export interface DiffDrawerTarget {
+  readonly key: string;
   readonly worktreeId: string | null;
   readonly taskId: string | null;
   readonly title: string;
@@ -11,6 +12,24 @@ export interface DiffDrawerTarget {
 
 export type DrawerTab = "diff" | "log";
 export type DrawerFeedback = { readonly ok: boolean; readonly text: string };
+export type DrawerSyncDecision =
+  | "reset"
+  | "load_new"
+  | "clear_worktree"
+  | "reload_worktree"
+  | "noop";
+
+export function decideDrawerSyncAction(
+  openKey: string | null,
+  targetKey: string | null,
+  prevWorktreeId: string | null,
+  nextWorktreeId: string | null,
+): DrawerSyncDecision {
+  if (targetKey === null) return "reset";
+  if (openKey !== targetKey) return "load_new";
+  if (prevWorktreeId === nextWorktreeId) return "noop";
+  return nextWorktreeId === null ? "clear_worktree" : "reload_worktree";
+}
 
 function formatLoadError(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
@@ -48,7 +67,10 @@ function summarizeLoadResults(
 
 export function useWorktreeDiff(target: DiffDrawerTarget | null, onMutated: () => Promise<void>) {
   const api = useMemo(() => createApiClient(), []);
-  const reqSeqRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const mutationSeqRef = useRef(0);
+  const openKeyRef = useRef<string | null>(null);
+  const syncedWtRef = useRef<string | null>(null);
   const [activeWorktreeId, setActiveWorktreeId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<DrawerTab>("diff");
   const [parsedFiles, setParsedFiles] = useState<readonly ParsedDiffFile[]>([]);
@@ -58,13 +80,14 @@ export function useWorktreeDiff(target: DiffDrawerTarget | null, onMutated: () =
   const [actionBusy, setActionBusy] = useState(false);
   const [feedback, setFeedback] = useState<DrawerFeedback | null>(null);
 
+  const targetKey = target?.key ?? null;
   const targetWorktreeId = target?.worktreeId ?? null;
   const targetTaskId = target?.taskId ?? null;
   const isOpen = target !== null;
 
   const loadData = useCallback(
     async (wtId: string | null, tId: string | null): Promise<void> => {
-      const seq = ++reqSeqRef.current;
+      const seq = ++loadSeqRef.current;
       setLoading(true);
       setFeedback(null);
       setParsedFiles([]);
@@ -75,7 +98,7 @@ export function useWorktreeDiff(target: DiffDrawerTarget | null, onMutated: () =
         wtId ? api.getWorktreeDiff(wtId) : Promise.resolve(null),
         tId ? api.getTaskLog(tId) : Promise.resolve(null),
       ]);
-      if (seq !== reqSeqRef.current) return;
+      if (seq !== loadSeqRef.current) return;
 
       const summary = summarizeLoadResults(diffResult, logResult);
       setBaseCommit(summary.baseCommit);
@@ -89,22 +112,53 @@ export function useWorktreeDiff(target: DiffDrawerTarget | null, onMutated: () =
     [api],
   );
 
+  const resetDrawer = useCallback((): void => {
+    loadSeqRef.current += 1;
+    mutationSeqRef.current += 1;
+    setActiveWorktreeId(null);
+    setParsedFiles([]);
+    setBaseCommit(null);
+    setLogText("");
+    setFeedback(null);
+    setLoading(false);
+    setActionBusy(false);
+  }, []);
+
   useEffect(() => {
-    if (!isOpen) {
-      reqSeqRef.current += 1;
-      setActiveWorktreeId(null);
-      setParsedFiles([]);
-      setBaseCommit(null);
-      setLogText("");
-      setFeedback(null);
-      setLoading(false);
-      setActionBusy(false);
-      return;
+    const action = decideDrawerSyncAction(
+      openKeyRef.current,
+      targetKey,
+      syncedWtRef.current,
+      targetWorktreeId,
+    );
+    openKeyRef.current = targetKey;
+    syncedWtRef.current = targetWorktreeId;
+
+    switch (action) {
+      case "reset":
+        resetDrawer();
+        return;
+      case "load_new":
+        mutationSeqRef.current += 1;
+        setActionBusy(false);
+        setActiveWorktreeId(targetWorktreeId);
+        setActiveTab(targetWorktreeId ? "diff" : "log");
+        void loadData(targetWorktreeId, targetTaskId);
+        return;
+      case "clear_worktree":
+        setActiveWorktreeId(null);
+        setParsedFiles([]);
+        setBaseCommit(null);
+        if (targetTaskId !== null) setActiveTab("log");
+        return;
+      case "reload_worktree":
+        setActiveWorktreeId(targetWorktreeId);
+        void loadData(targetWorktreeId, targetTaskId);
+        return;
+      case "noop":
+        return;
     }
-    setActiveWorktreeId(targetWorktreeId);
-    setActiveTab(targetWorktreeId ? "diff" : "log");
-    void loadData(targetWorktreeId, targetTaskId);
-  }, [isOpen, loadData, targetTaskId, targetWorktreeId]);
+  }, [loadData, resetDrawer, targetKey, targetTaskId, targetWorktreeId]);
 
   const reload = useCallback((): void => {
     if (!isOpen) return;
@@ -118,21 +172,21 @@ export function useWorktreeDiff(target: DiffDrawerTarget | null, onMutated: () =
       onSuccess?: () => void,
     ): Promise<void> => {
       if (!activeWorktreeId) return;
-      const seq = reqSeqRef.current;
+      const mutSeq = ++mutationSeqRef.current;
       setActionBusy(true);
       setFeedback(null);
       try {
         const result = await fn(activeWorktreeId);
-        if (seq !== reqSeqRef.current) return;
+        if (mutSeq !== mutationSeqRef.current) return;
         onSuccess?.();
         setFeedback(result);
         await onMutated();
       } catch (err) {
-        if (seq === reqSeqRef.current) {
+        if (mutSeq === mutationSeqRef.current) {
           setFeedback({ ok: false, text: formatLoadError(err, fallbackError) });
         }
       } finally {
-        if (seq === reqSeqRef.current) setActionBusy(false);
+        if (mutSeq === mutationSeqRef.current) setActionBusy(false);
       }
     },
     [activeWorktreeId, onMutated],

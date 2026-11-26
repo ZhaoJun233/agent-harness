@@ -5,8 +5,6 @@ import {
   type ApprovalRequest,
   ApprovalRequestSchema,
   type CliPresetStatus,
-  type ErrorCode,
-  ErrorResponseSchema,
   type MergeResult,
   MergeResultSchema,
   type TaskSpec,
@@ -42,91 +40,43 @@ import {
   type WorktreeDiffResponse,
   WorktreeDiffResponseSchema,
 } from "../types/requests";
+import {
+  ApiError,
+  type ClientErrorCode,
+  classifyHealthFailure,
+  hasHarnessFingerprint,
+  parseErrorResponse,
+  withTimeoutSignal,
+} from "./apiErrors";
 
+export { ApiError, type ClientErrorCode };
 export const DEFAULT_API_BASE_URL =
   import.meta.env.VITE_HARNESS_API_URL ?? "http://127.0.0.1:18420";
 const DESKTOP_CLIENT_HEADER = "desktop-ui";
-
-export type ClientErrorCode = ErrorCode | "NETWORK_ERROR" | "SCHEMA_ERROR" | "PORT_CONFLICT";
-
-export class ApiError extends Error {
-  readonly status: number;
-  readonly code: ClientErrorCode;
-
-  constructor(status: number, code: ClientErrorCode, message: string) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
-    this.code = code;
-  }
-}
-
-async function parseErrorResponse(response: Response): Promise<ApiError> {
-  try {
-    const raw: unknown = await response.json();
-    const parsed = ErrorResponseSchema.safeParse(raw);
-    if (parsed.success) {
-      return new ApiError(response.status, parsed.data.code, parsed.data.message);
-    }
-  } catch {
-    // 非 JSON 错误体按 HTTP 状态兜底
-  }
-  return new ApiError(response.status, "INTERNAL_ERROR", `HTTP ${response.status}`);
-}
-
-async function classifyHealthFailure(response: Response): Promise<ApiError> {
-  try {
-    const raw: unknown = await response.json();
-    const parsed = ErrorResponseSchema.safeParse(raw);
-    if (parsed.success) {
-      return new ApiError(response.status, parsed.data.code, parsed.data.message);
-    }
-  } catch {
-    // 非 JSON 响应继续按状态码分流
-  }
-  if (response.status >= 500) {
-    return new ApiError(
-      response.status,
-      "INTERNAL_ERROR",
-      `本地后端返回临时错误（HTTP ${response.status}）`,
-    );
-  }
-  return new ApiError(
-    response.status,
-    "PORT_CONFLICT",
-    `端口已被其他服务占用（HTTP ${response.status}）`,
-  );
-}
-
-function hasHarnessFingerprint(raw: unknown): boolean {
-  return (
-    typeof raw === "object" &&
-    raw !== null &&
-    "app" in raw &&
-    (raw as { readonly app?: unknown }).app === "agent-harness"
-  );
-}
+const HEALTH_TIMEOUT_MS = 3000;
 
 async function requestJson<T>(
   baseUrl: string,
   path: string,
   init: RequestInit,
   schema: z.ZodType<T>,
+  timeoutMs?: number,
 ): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("X-Harness-Client", DESKTOP_CLIENT_HEADER);
   if (init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
+  const { signal, cleanup } = withTimeoutSignal(timeoutMs, init.signal);
   let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`, { ...init, headers });
+    response = await fetch(`${baseUrl}${path}`, { ...init, headers, signal });
   } catch {
     throw new ApiError(0, "NETWORK_ERROR", "无法连接到本地 Harness 后端服务");
+  } finally {
+    cleanup();
   }
-  if (!response.ok) {
-    throw await parseErrorResponse(response);
-  }
+  if (!response.ok) throw await parseErrorResponse(response);
   let json: unknown;
   try {
     json = await response.json();
@@ -134,9 +84,8 @@ async function requestJson<T>(
     throw new ApiError(response.status, "SCHEMA_ERROR", "后端返回非 JSON 响应");
   }
   const parsed = schema.safeParse(json);
-  if (!parsed.success) {
+  if (!parsed.success)
     throw new ApiError(response.status, "SCHEMA_ERROR", "后端响应结构不符合协议约定");
-  }
   return parsed.data;
 }
 
@@ -144,22 +93,31 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
   const base = baseUrl.replace(/\/+$/, "");
   const get = <T>(path: string, schema: z.ZodType<T>): Promise<T> =>
     requestJson(base, path, { method: "GET" }, schema);
-  const post = <T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> =>
+  const post = <T>(
+    path: string,
+    schema: z.ZodType<T>,
+    body?: unknown,
+    timeoutMs?: number,
+  ): Promise<T> =>
     requestJson(
       base,
       path,
       body === undefined ? { method: "POST" } : { method: "POST", body: JSON.stringify(body) },
       schema,
+      timeoutMs,
     );
   const del = <T>(path: string, schema: z.ZodType<T>): Promise<T> =>
     requestJson(base, path, { method: "DELETE" }, schema);
 
-  const checkHealth = async (): Promise<HealthResponse> => {
+  const checkHealth = async (externalSignal?: AbortSignal): Promise<HealthResponse> => {
+    const { signal, cleanup } = withTimeoutSignal(HEALTH_TIMEOUT_MS, externalSignal);
     let response: Response;
     try {
-      response = await fetch(`${base}/api/health`);
+      response = await fetch(`${base}/api/health`, { signal });
     } catch {
       throw new ApiError(0, "NETWORK_ERROR", "本地后端尚未就绪");
+    } finally {
+      cleanup();
     }
     if (!response.ok) {
       throw await classifyHealthFailure(response);
@@ -208,8 +166,8 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
       post(`/api/agents/${encodeURIComponent(agentId)}/kill`, KillAgentResponseSchema),
     startOrchestrator: (body: StartOrchestratorRequest): Promise<OrchestratorStateResponse> =>
       post("/api/orchestrator/start", OrchestratorStateResponseSchema, body),
-    stopOrchestrator: (): Promise<OrchestratorStateResponse> =>
-      post("/api/orchestrator/stop", OrchestratorStateResponseSchema),
+    stopOrchestrator: (timeoutMs?: number): Promise<OrchestratorStateResponse> =>
+      post("/api/orchestrator/stop", OrchestratorStateResponseSchema, undefined, timeoutMs),
     getWorktreeDiff: (worktreeId: string): Promise<WorktreeDiffResponse> =>
       get(`/api/worktrees/${encodeURIComponent(worktreeId)}/diff`, WorktreeDiffResponseSchema),
     mergeWorktree: (worktreeId: string): Promise<MergeResult> =>

@@ -1,5 +1,4 @@
-import type { AgentSlotState, CliPresetId, TaskSpec } from "../types/protocol";
-import { isSlotBusy } from "./useHarnessState";
+import type { AgentSlotState, ApprovalRequest, CliPresetId, TaskSpec } from "../types/protocol";
 import type { DiffDrawerTarget } from "./useWorktreeDiff";
 
 export const SLOT_IDS = ["agent-1", "agent-2", "agent-3", "agent-4"] as const;
@@ -7,6 +6,36 @@ export const SLOT_IDS = ["agent-1", "agent-2", "agent-3", "agent-4"] as const;
 export type InspectorRef =
   | { readonly kind: "task"; readonly taskId: string }
   | { readonly kind: "agent"; readonly agentId: string };
+
+export function isSlotBusy(slot: AgentSlotState): boolean {
+  return (
+    slot.status === "RUNNING" || slot.status === "WAITING_APPROVAL" || slot.status === "VERIFYING"
+  );
+}
+
+export function upsertTask(tasks: readonly TaskSpec[], next: TaskSpec): readonly TaskSpec[] {
+  const idx = tasks.findIndex((item) => item.task_id === next.task_id);
+  if (idx === -1) return [...tasks, next];
+  return tasks.map((item) => (item.task_id === next.task_id ? next : item));
+}
+
+export function upsertAgent(
+  agents: readonly AgentSlotState[],
+  next: AgentSlotState,
+): readonly AgentSlotState[] {
+  const idx = agents.findIndex((item) => item.agent_id === next.agent_id);
+  if (idx === -1) return [...agents, next];
+  return agents.map((item) => (item.agent_id === next.agent_id ? next : item));
+}
+
+export function upsertApproval(
+  approvals: readonly ApprovalRequest[],
+  next: ApprovalRequest,
+): readonly ApprovalRequest[] {
+  const idx = approvals.findIndex((item) => item.request_id === next.request_id);
+  if (idx === -1) return [...approvals, next];
+  return approvals.map((item) => (item.request_id === next.request_id ? next : item));
+}
 
 export function computeMinPaneCount(agents: readonly AgentSlotState[]): number {
   let needed = 1;
@@ -54,6 +83,7 @@ export function resolveInspectorTarget(
     const task = tasks.find((item) => item.task_id === ref.taskId);
     if (!task) return null;
     return {
+      key: `task:${task.task_id}`,
       worktreeId: task.worktree_id,
       taskId: task.task_id,
       title: `任务审查 · ${task.title}`,
@@ -62,6 +92,7 @@ export function resolveInspectorTarget(
   const slot = agents.find((item) => item.agent_id === ref.agentId);
   if (!slot) return null;
   return {
+    key: `agent:${slot.agent_id}`,
     worktreeId: slot.worktree_id,
     taskId: slot.current_task_id,
     title: `工位审查 · ${slot.agent_id}`,

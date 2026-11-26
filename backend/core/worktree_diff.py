@@ -14,9 +14,19 @@ from core.worktree_env import is_private_env_name
 from models.schemas import DiffFileStat
 
 MAX_UNTRACKED_DIFF_BYTES = 524_288
-HEADER_SCAN_LINES = 6
 MIN_AB_HEADER_LEN = 5
+MIN_QUOTED_LEN = 2
 DIFF_BLOCK_RE = re.compile(r"^diff --git ", re.MULTILINE)
+OCTAL_ESCAPE_RE = re.compile(r"^[0-7]{3}")
+C_ESCAPE_PAIRS: tuple[tuple[str, int], ...] = (
+    ("\\", 0x5C),
+    ('"', 0x22),
+    ("n", 0x0A),
+    ("r", 0x0D),
+    ("t", 0x09),
+    ("b", 0x08),
+    ("f", 0x0C),
+)
 
 
 def _binary_diff_stub(rel: str) -> str:
@@ -56,22 +66,63 @@ def _scan_private_root_names_sync(worktree_path: Path) -> set[str]:
         return {entry.name for entry in it if is_private_env_name(entry.name)}
 
 
-def _extract_block_path(header: str, head_slice: Sequence[str]) -> str:
-    for line in head_slice:
-        if line.startswith("rename to "):
-            return line[10:]
-    for line in head_slice:
-        if line.startswith("+++ b/"):
-            return line[6:].rstrip("\t")
-    for line in head_slice:
-        if line.startswith("--- a/"):
-            return line[6:].rstrip("\t")
+def _unquote_git_path(raw: str) -> str:
+    trimmed = raw.rstrip("\t")
+    if len(trimmed) < MIN_QUOTED_LEN or not trimmed.startswith('"') or not trimmed.endswith('"'):
+        return trimmed
+    escape_map = dict(C_ESCAPE_PAIRS)
+    inner = trimmed[1:-1]
+    buf = bytearray()
+    idx = 0
+    while idx < len(inner):
+        ch = inner[idx]
+        if ch == "\\" and idx + 1 < len(inner):
+            octal = OCTAL_ESCAPE_RE.match(inner[idx + 1 :])
+            if octal:
+                buf.append(int(octal.group(0), 8))
+                idx += 4
+                continue
+            esc = inner[idx + 1]
+            if esc in escape_map:
+                buf.append(escape_map[esc])
+            else:
+                buf.extend(esc.encode("utf-8"))
+            idx += 2
+            continue
+        buf.extend(ch.encode("utf-8"))
+        idx += 1
+    return bytes(buf).decode("utf-8", errors="replace")
+
+
+def _strip_diff_prefix(raw_path: str, prefix: str) -> str:
+    decoded = _unquote_git_path(raw_path)
+    return decoded[len(prefix) :] if decoded.startswith(prefix) else decoded
+
+
+def _split_header_path(header: str) -> str:
+    if header.startswith('"'):
+        second_quote = header.rfind(' "b/')
+        if second_quote != -1:
+            return _strip_diff_prefix(header[second_quote + 1 :], "b/")
     if header.startswith("a/") and (len(header) - MIN_AB_HEADER_LEN) % 2 == 0:
         mid = 2 + (len(header) - MIN_AB_HEADER_LEN) // 2
         if header[mid : mid + 3] == " b/" and header[2:mid] == header[mid + 3 :]:
             return header[mid + 3 :]
     b_idx = header.rfind(" b/")
-    return header[b_idx + 3 :] if b_idx != -1 else header
+    return header[b_idx + 3 :] if b_idx != -1 else _unquote_git_path(header)
+
+
+def _extract_block_path(header: str, head_slice: Sequence[str]) -> str:
+    for line in head_slice:
+        if line.startswith("rename to "):
+            return _unquote_git_path(line[10:])
+    for line in head_slice:
+        if line.startswith("+++ ") and line != "+++ /dev/null":
+            return _strip_diff_prefix(line[4:], "b/")
+    for line in head_slice:
+        if line.startswith("--- ") and line != "--- /dev/null":
+            return _strip_diff_prefix(line[4:], "a/")
+    return _split_header_path(header)
 
 
 def _extract_block_status(
@@ -109,7 +160,8 @@ def _parse_diff_stats(diff_text: str) -> tuple[DiffFileStat, ...]:
         lines = block.splitlines()
         if not lines:
             continue
-        head_slice = lines[:HEADER_SCAN_LINES]
+        first_hunk = next((i for i, ln in enumerate(lines) if ln.startswith("@@ ")), len(lines))
+        head_slice = lines[:first_hunk]
         path = _extract_block_path(lines[0], head_slice)
         status = _extract_block_status(head_slice)
         adds, dels = _count_hunk_lines(lines)

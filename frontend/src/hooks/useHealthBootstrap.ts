@@ -11,6 +11,10 @@ export interface HealthBootstrapResult {
   readonly retryBootstrap: () => void;
 }
 
+export function shouldRunBootstrapProbe(phase: BootPhase, probeNonce: number): boolean {
+  return phase === "connecting" && probeNonce >= 0;
+}
+
 export function useHealthBootstrap(
   api: HarnessApiClient,
   onReady: (workspace: WorkspaceInfo) => void,
@@ -29,9 +33,10 @@ export function useHealthBootstrap(
   }, []);
 
   useEffect(() => {
-    if (bootPhase === "ready" || probeNonce < 0) return;
+    if (!shouldRunBootstrapProbe(bootPhase, probeNonce)) return;
     let cancelled = false;
     let timer: number | null = null;
+    let activeController: AbortController | null = null;
 
     const handleProbeError = (err: unknown): void => {
       if (cancelled) return;
@@ -50,8 +55,10 @@ export function useHealthBootstrap(
     };
 
     const probe = async (): Promise<void> => {
+      activeController?.abort();
+      activeController = new AbortController();
       try {
-        const health = await api.checkHealth();
+        const health = await api.checkHealth(activeController.signal);
         if (cancelled) return;
         onReadyRef.current(health.workspace);
         setBootPhase("ready");
@@ -63,6 +70,7 @@ export function useHealthBootstrap(
     void probe();
     return () => {
       cancelled = true;
+      activeController?.abort();
       if (timer !== null) window.clearTimeout(timer);
     };
   }, [api, bootPhase, probeNonce]);

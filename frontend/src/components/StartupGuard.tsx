@@ -4,11 +4,28 @@ interface StartupGuardProps {
   readonly phase: Exclude<BootPhase, "ready">;
   readonly attempt: number;
   readonly message: string;
+  readonly apiBaseUrl: string;
   readonly onRetry: () => void;
 }
 
-export function StartupGuard({ phase, attempt, message, onRetry }: StartupGuardProps) {
+function parseTargetEndpoint(apiBaseUrl: string): {
+  readonly hostPort: string;
+  readonly port: string;
+  readonly healthUrl: string;
+} {
+  const clean = apiBaseUrl.replace(/\/+$/, "");
+  try {
+    const url = new URL(clean);
+    const port = url.port || (url.protocol === "https:" ? "443" : "80");
+    return { hostPort: url.host, port, healthUrl: `${clean}/api/health` };
+  } catch {
+    return { hostPort: clean, port: "18420", healthUrl: `${clean}/api/health` };
+  }
+}
+
+export function StartupGuard({ phase, attempt, message, apiBaseUrl, onRetry }: StartupGuardProps) {
   const isConflict = phase === "port_conflict";
+  const endpoint = parseTargetEndpoint(apiBaseUrl);
 
   return (
     <div className="flex h-full w-full items-center justify-center bg-slate-950 p-6 text-slate-100">
@@ -25,7 +42,7 @@ export function StartupGuard({ phase, attempt, message, onRetry }: StartupGuardP
         </div>
 
         <h1 className="text-xl font-semibold text-slate-50">
-          {isConflict ? "本地端口 18420 发生占用冲突" : "正在唤醒本地多 Agent 引擎"}
+          {isConflict ? `本地端口 ${endpoint.port} 发生占用冲突` : "正在唤醒本地多 Agent 引擎"}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-300">{message}</p>
 
@@ -34,14 +51,14 @@ export function StartupGuard({ phase, attempt, message, onRetry }: StartupGuardP
             <p className="font-medium text-rose-100">排障指引：</p>
             <ul className="mt-1.5 list-disc space-y-1 pl-4">
               <li>
-                检测到 <code className="rounded bg-slate-900 px-1 py-0.5">127.0.0.1:18420</code>{" "}
+                检测到 <code className="rounded bg-slate-900 px-1 py-0.5">{endpoint.hostPort}</code>{" "}
                 未返回 <code className="rounded bg-slate-900 px-1 py-0.5">agent-harness</code>{" "}
                 身份指纹。
               </li>
               <li>
                 可在终端执行{" "}
                 <code className="rounded bg-slate-900 px-1 py-0.5">
-                  netstat -ano | findstr 18420
+                  {`netstat -ano | findstr ${endpoint.port}`}
                 </code>{" "}
                 定位并结束占用进程。
               </li>
@@ -50,7 +67,7 @@ export function StartupGuard({ phase, attempt, message, onRetry }: StartupGuardP
           </div>
         ) : (
           <p className="mt-4 text-xs text-slate-400">
-            正在轮询 <code className="text-slate-300">http://127.0.0.1:18420/api/health</code>
+            正在轮询 <code className="text-slate-300">{endpoint.healthUrl}</code>
             （第 {attempt + 1} 次探测）
           </p>
         )}

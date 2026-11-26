@@ -159,7 +159,7 @@ export function Toolbar(props: ToolbarProps) {
             <button
               key={num}
               type="button"
-              disabled={num < props.minPaneCount}
+              disabled={num < props.minPaneCount || props.orchestratorRunning}
               onClick={() => props.onPaneCountChange(num)}
               className={`rounded-md px-2 py-1 transition ${
                 paneCount === num
