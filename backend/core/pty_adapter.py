@@ -144,7 +144,7 @@ def _close_wait_sync(raw: _RawPtyProtocol) -> int:
         raw.close(force=True)
     with suppress(*io_errors):
         return raw.wait()
-    return raw.exitstatus if raw.exitstatus is not None else 0
+    return raw.exitstatus if raw.exitstatus is not None else 1
 
 
 async def _cleanup_aborted_spawn(spawn_fut: asyncio.Future[_RawPtyProtocol]) -> None:

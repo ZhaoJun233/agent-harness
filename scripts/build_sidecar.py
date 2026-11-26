@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import importlib.util
 import os
+import platform
 import shutil
+import struct
 import sys
+import sysconfig
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -17,6 +21,7 @@ PYINSTALLER_WORK_DIR = BACKEND_DIR / "build" / "pyinstaller"
 SIDECAR_BASENAME = "agent-harness-backend"
 MIN_BINARY_BYTES = 1024
 BYTES_PER_MIB = 1024 * 1024
+POINTER_BYTES_32 = 4
 HIDDEN_IMPORTS = (
     "uvicorn.logging",
     "uvicorn.loops",
@@ -94,6 +99,24 @@ def validate_target_triple_os(triple: str, current_platform: str = sys.platform)
         )
 
 
+def _interpreter_arch() -> str:
+    platform_tag = sysconfig.get_platform().lower()
+    if sys.platform == "win32":
+        return {"win-amd64": "x86_64", "win32": "i686", "win-arm64": "aarch64"}.get(
+            platform_tag, platform_tag
+        )
+    machine = platform.machine().lower()
+    if struct.calcsize("P") == POINTER_BYTES_32 and machine in {
+        "x86_64",
+        "amd64",
+        "i386",
+        "i486",
+        "i586",
+    }:
+        return "i686"
+    return {"arm64": "aarch64", "amd64": "x86_64", "armv7l": "armv7"}.get(machine, machine)
+
+
 def _build_env() -> dict[str, str]:
     env = os.environ.copy()
     extra_bins = [
@@ -131,13 +154,20 @@ def _verify_artifact_sync(target_path: Path) -> int:
 async def build_sidecar(target_triple: str | None) -> int:
     env = _build_env()
     triple = target_triple or await detect_host_triple(env)
-    validate_target_triple_os(triple)
+    validate_target_triple_os(triple, sys.platform)
+    arch = _interpreter_arch()
+    if triple.partition("-")[0] != arch:
+        raise RuntimeError(
+            f"Target architecture does not match packaging Python ({arch}): {triple}"
+        )
+    if importlib.util.find_spec("PyInstaller") is None:
+        raise RuntimeError(
+            "PyInstaller is not installed in the active Python. "
+            "Run: uv run --project backend --group packaging python scripts/build_sidecar.py"
+        )
     is_windows = "windows" in triple.lower()
-    uv_bin = shutil.which("uv", path=env.get("PATH"))
-    if uv_bin is None:
-        raise RuntimeError("`uv` executable not found in PATH")
     pyi_args = build_pyinstaller_args(triple, is_windows)
-    cmd = [uv_bin, "run", "--project", str(BACKEND_DIR), "--group", "packaging", "pyinstaller"]
+    cmd = [sys.executable, "-m", "PyInstaller"]
     print(f"==> Building sidecar for {triple}...", flush=True)
     proc = await asyncio.create_subprocess_exec(*cmd, *pyi_args, cwd=str(REPO_ROOT), env=env)
     code = await proc.wait()

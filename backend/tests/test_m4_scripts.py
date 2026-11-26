@@ -7,7 +7,10 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from tests.test_architecture_fe_rust import RUST_STD_PROCESS_DISALLOWED_RE
+from tests.test_architecture_fe_rust import (
+    RUST_STD_PROCESS_DISALLOWED_RE,
+    assert_tauri_configs_valid,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -70,3 +73,49 @@ def test_rust_std_process_regex_only_allows_id() -> None:
     assert RUST_STD_PROCESS_DISALLOWED_RE.search("std::process::exit(1);") is not None
     assert RUST_STD_PROCESS_DISALLOWED_RE.search("use std::process;") is not None
     assert RUST_STD_PROCESS_DISALLOWED_RE.search("use std::process::id;") is not None
+
+
+async def test_dev_rejects_invalid_port_and_sidecar_checks_pyinstaller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dev_mod = _load_script("dev")
+    ns = type("Args", (), {"web_only": True, "port": 0, "host": "127.0.0.1"})()
+    with pytest.raises(RuntimeError, match="Port must be between"):
+        await dev_mod._prepare_dev_env(ns)
+
+    def _no_spec(_name: str) -> None:
+        return None
+
+    sidecar_mod = _load_script("build_sidecar")
+    monkeypatch.setattr(importlib.util, "find_spec", _no_spec)
+    with pytest.raises(RuntimeError, match="PyInstaller is not installed"):
+        await sidecar_mod.build_sidecar(None)
+
+
+def test_tauri_capability_gate_scans_extra_files_and_inline_caps(tmp_path: Path) -> None:
+    src_tauri = REPO_ROOT / "src-tauri"
+    for sub in ("capabilities",):
+        (tmp_path / sub).mkdir(parents=True)
+    for fname in ("Cargo.toml", "tauri.conf.json"):
+        (tmp_path / fname).write_text((src_tauri / fname).read_text(encoding="utf-8"), "utf-8")
+    (tmp_path / "capabilities" / "default.json").write_text(
+        (src_tauri / "capabilities" / "default.json").read_text(encoding="utf-8"), "utf-8"
+    )
+    assert_tauri_configs_valid(tmp_path)
+
+    extra = tmp_path / "capabilities" / "extra.json"
+    extra.write_text('{"permissions": ["shell:allow-execute"]}', encoding="utf-8")
+    with pytest.raises(AssertionError, match="WebView shell permission"):
+        assert_tauri_configs_valid(tmp_path)
+    extra.unlink()
+
+    conf = tmp_path / "tauri.conf.json"
+    conf.write_text(
+        conf.read_text(encoding="utf-8").replace(
+            '"security": {',
+            '"security": {"capabilities": [{"permissions": ["shell:allow-spawn"]}],',
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="WebView shell permission"):
+        assert_tauri_configs_valid(tmp_path)

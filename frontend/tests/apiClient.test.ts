@@ -52,9 +52,7 @@ describe("apiClient", () => {
     fetchMock.mockResolvedValueOnce(new Response("Unavailable", { status: 503 }));
     await expect(api.checkHealth()).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
 
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse({ code: "GIT_ERROR", message: "git busy" }, 500),
-    );
+    fetchMock.mockResolvedValueOnce(jsonResponse({ code: "GIT_ERROR", message: "git busy" }, 500));
     await expect(api.checkHealth()).rejects.toMatchObject({
       code: "GIT_ERROR",
       message: "git busy",

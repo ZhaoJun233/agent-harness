@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -153,7 +154,21 @@ async def test_line_guard_empty_enter_multiline_paste_and_nonblocking_hub(tmp_pa
     edited = guard.intercept_input("agent-1", "git bogus\x17push origin\r")
     assert edited.submitted_commands == ("git push origin",)
 
-    policy = PolicyProxy(EventBus())
+    events = EventBus()
+    spawned, requested, resolved = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def on_event(raw: str) -> None:
+        kind = json.loads(raw)["type"]
+        if kind == "approval_required":
+            requested.set()
+        elif kind == "approval_resolved":
+            resolved.set()
+
+    async def on_spawned(_pid: int | None) -> None:
+        spawned.set()
+
+    events.subscribe(on_event)
+    policy = PolicyProxy(events)
     hub = TerminalHub(policy)
     runner = PtyRunner()
 
@@ -166,21 +181,21 @@ async def test_line_guard_empty_enter_multiline_paste_and_nonblocking_hub(tmp_pa
                 argv=(sys.executable, "-c", "import time; time.sleep(10)"), cwd=tmp_path, env={}
             ),
             _noop_out,
+            on_spawned=on_spawned,
         )
     )
-    for _ in range(50):
-        if runner.is_running:
-            break
-        await asyncio.sleep(0.02)
-    hub.bind_session(
-        SessionBinding(agent_id="agent-1", workspace_root=tmp_path, interactive_guard=True),
-        runner,
-    )
-    await asyncio.wait_for(hub.send_input("agent-1", "git push origin main\r"), timeout=0.5)
-    await asyncio.sleep(0.03)
-    assert len(policy.list_pending()) == 1
-    await asyncio.wait_for(hub.send_input("agent-1", "\x03"), timeout=0.5)
-    await asyncio.sleep(0.03)
-    assert policy.list_pending() == []
-    await runner.kill()
-    await run_task
+    try:
+        await asyncio.wait_for(spawned.wait(), timeout=5)
+        hub.bind_session(
+            SessionBinding(agent_id="agent-1", workspace_root=tmp_path, interactive_guard=True),
+            runner,
+        )
+        await asyncio.wait_for(hub.send_input("agent-1", "git push origin main\r"), timeout=0.5)
+        await asyncio.wait_for(requested.wait(), timeout=5)
+        assert len(policy.list_pending()) == 1
+        await asyncio.wait_for(hub.send_input("agent-1", "\x03"), timeout=0.5)
+        await asyncio.wait_for(resolved.wait(), timeout=5)
+        assert policy.list_pending() == []
+    finally:
+        await runner.kill()
+        await run_task

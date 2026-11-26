@@ -12,6 +12,7 @@ from core.board import TaskBoardService
 from core.events import EventBus
 from core.exec_gate import collect_protected_worktrees
 from core.git_ops import resolve_git_toplevel
+from core.local_endpoint import DEFAULT_PORT
 from core.orchestrator import DEFAULT_SLOTS, Orchestrator, OrchestratorDeps
 from core.policy import PolicyProxy
 from core.slot_registry import SlotRegistry
@@ -40,10 +41,11 @@ class _WorkspaceBundle(BaseModel):
 
 
 class WorkspaceRuntime:
-    def __init__(self, initial_workspace: Path) -> None:
+    def __init__(self, initial_workspace: Path, api_port: int = DEFAULT_PORT) -> None:
         self._workspace_root = initial_workspace
+        self._api_port = api_port
         self._events = EventBus()
-        self._policy = PolicyProxy(self._events, on_wait_change=self._sync_approval_wait)
+        self._policy = PolicyProxy(self._events, self._sync_approval_wait, api_port=api_port)
         self._hub = TerminalHub(self._policy)
         self._stack: AsyncExitStack | None = None
         self._db: BlackboardDB | None = None
@@ -54,6 +56,14 @@ class WorkspaceRuntime:
         self._workspace_info: WorkspaceInfo | None = None
         self._recent: list[str] = []
         self._switch_lock = asyncio.Lock()
+        self._switching = False
+
+    def _require_ready[T](self, component: T | None, name: str) -> T:
+        if self._switching:
+            raise HarnessError(ErrorCode.CONFLICT, "Workspace switch in progress", HTTP_CONFLICT)
+        if component is None:
+            raise RuntimeError(f"WorkspaceRuntime {name} is not initialized")
+        return component
 
     @property
     def events(self) -> EventBus:
@@ -69,27 +79,19 @@ class WorkspaceRuntime:
 
     @property
     def worktree(self) -> WorktreeManager:
-        if self._worktrees is None:
-            raise RuntimeError("WorkspaceRuntime worktree manager is not initialized")
-        return self._worktrees
+        return self._require_ready(self._worktrees, "worktree manager")
 
     @property
     def board(self) -> TaskBoardService:
-        if self._board is None:
-            raise RuntimeError("WorkspaceRuntime board service is not initialized")
-        return self._board
+        return self._require_ready(self._board, "board service")
 
     @property
     def orchestrator(self) -> Orchestrator:
-        if self._orchestrator is None:
-            raise RuntimeError("WorkspaceRuntime orchestrator is not initialized")
-        return self._orchestrator
+        return self._require_ready(self._orchestrator, "orchestrator")
 
     def _record_recent(self, repo_root: Path) -> None:
         text = str(repo_root)
-        self._recent = [text, *(item for item in self._recent if item != text)][
-            :MAX_RECENT_WORKSPACES
-        ]
+        self._recent = [text, *(x for x in self._recent if x != text)][:MAX_RECENT_WORKSPACES]
 
     async def _sync_approval_wait(self, agent_id: str, task_id: str | None, waiting: bool) -> None:
         if self._slots is not None:
@@ -97,14 +99,15 @@ class WorkspaceRuntime:
             await self._slots.sync_approval_wait(agent_id, waiting, has_runner)
         if task_id is None or self._db is None:
             return
-        matched = [t for t in await self._db.list_tasks() if t.task_id == task_id]
-        if not matched:
-            return
         expected = TaskStatus.RUNNING if waiting else TaskStatus.WAITING_APPROVAL
         target = TaskStatus.WAITING_APPROVAL if waiting else TaskStatus.RUNNING
-        if matched[0].status == expected:
-            updated = await self._db.update_task(task_id, TaskPatch(status=target))
-            await self._events.publish(TaskUpdatedEvent(payload=updated))
+        try:
+            updated = await self._db.update_task(
+                task_id, TaskPatch(status=target), expected_status=expected
+            )
+        except HarnessError:
+            return
+        await self._events.publish(TaskUpdatedEvent(payload=updated))
 
     async def _recover_orphaned_tasks(self, db: BlackboardDB) -> None:
         patch = TaskPatch(
@@ -119,9 +122,7 @@ class WorkspaceRuntime:
     async def _build_workspace_bundle(self, candidate_root: Path) -> _WorkspaceBundle:
         resolved = await asyncio.to_thread(candidate_root.resolve)
         if not await asyncio.to_thread(resolved.is_dir):
-            raise HarnessError(
-                ErrorCode.VALIDATION_ERROR, f"Workspace directory does not exist: {resolved}"
-            )
+            raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Workspace missing: {resolved}")
         git_root = await resolve_git_toplevel(resolved)
         effective_root = git_root or resolved
         next_recent = [str(effective_root), *(x for x in self._recent if x != str(effective_root))][
@@ -135,8 +136,8 @@ class WorkspaceRuntime:
             await self._recover_orphaned_tasks(db)
             worktrees = WorktreeManager(effective_root)
             info = await worktrees.inspect_repo(next_recent)
-            board = TaskBoardService(db, worktrees, self._events)
             slots = SlotRegistry(self._events, DEFAULT_SLOTS)
+            board = TaskBoardService(db, worktrees, self._events, lambda: slots.active_worktree_ids)
             deps = OrchestratorDeps(
                 db=db,
                 worktrees=worktrees,
@@ -144,6 +145,7 @@ class WorkspaceRuntime:
                 policy=self._policy,
                 events=self._events,
                 slots=slots,
+                api_port=self._api_port,
             )
             orchestrator = Orchestrator(deps)
         except BaseException:
@@ -177,22 +179,19 @@ class WorkspaceRuntime:
         return bundle.info
 
     async def shutdown(self) -> None:
-        if self._orchestrator is not None and self._orchestrator.has_active_work:
-            await asyncio.shield(self._orchestrator.stop_orchestrator())
+        orch, stack = self._orchestrator, self._stack
+        self._db = self._worktrees = self._board = self._slots = self._orchestrator = (
+            self._stack
+        ) = None
+        if orch is not None:
+            await asyncio.shield(orch.stop_orchestrator(close=True))
         await asyncio.shield(self._policy.clear_scope())
         self._hub.bind_session(
             SessionBinding(agent_id="*", workspace_root=self._workspace_root, clear_history=True),
             None,
         )
-        if self._stack is not None:
-            stack = self._stack
-            self._stack = None
+        if stack is not None:
             await asyncio.shield(stack.aclose())
-        self._db = None
-        self._worktrees = None
-        self._board = None
-        self._slots = None
-        self._orchestrator = None
 
     def _ensure_idle_for_switch(self) -> None:
         if self._orchestrator is not None and self._orchestrator.has_active_work:
@@ -203,13 +202,16 @@ class WorkspaceRuntime:
         async with self._switch_lock:
             self._ensure_idle_for_switch()
             bundle = await self._build_workspace_bundle(repo_root)
+            self._switching = True
             try:
                 self._ensure_idle_for_switch()
                 await self.shutdown()
+                self._activate_bundle(bundle)
             except BaseException:
                 await asyncio.shield(bundle.stack.aclose())
                 raise
-            self._activate_bundle(bundle)
+            finally:
+                self._switching = False
         await self._events.publish(WorkspaceChangedEvent(payload=bundle.info))
         return bundle.info
 
@@ -230,16 +232,13 @@ class WorkspaceRuntime:
             t.worktree_id for t in all_tasks if t.status in ACTIVE_STATUSES and t.worktree_id
         }
         if worktree_id in (self._orchestrator.active_worktree_ids | busy_wt):
-            raise HarnessError(
-                ErrorCode.CONFLICT, f"Cannot remove active worktree: {worktree_id}", HTTP_CONFLICT
-            )
+            raise HarnessError(ErrorCode.CONFLICT, f"Active worktree: {worktree_id}", HTTP_CONFLICT)
         protected = await collect_protected_worktrees(self._worktrees.repo_root, all_tasks)
         await self._worktrees.remove_worktree(worktree_id, protected_ids=protected)
         for task in all_tasks:
             if task.worktree_id == worktree_id:
-                cleared = await self._db.update_task(
-                    task.task_id, TaskPatch(worktree_id=None, worktree_path=None)
-                )
+                patch = TaskPatch(worktree_id=None, worktree_path=None)
+                cleared = await self._db.update_task(task.task_id, patch)
                 await self._events.publish(TaskUpdatedEvent(payload=cleared))
         if self._slots is not None:
             await self._slots.clear_worktree(worktree_id)

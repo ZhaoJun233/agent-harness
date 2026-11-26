@@ -11,11 +11,11 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from core.local_endpoint import DEFAULT_PORT, hook_url
 from models.errors import ErrorCode, HarnessError
 from models.schemas import SAFE_ID_PATTERN, CliPresetId, CliPresetStatus
 
 SAFE_TASK_ID_RE = re.compile(SAFE_ID_PATTERN)
-DEFAULT_API_URL = "http://127.0.0.1:18420"
 DEFAULT_CLIENT_HEADER = "cli-hook"
 SHELL_CANDIDATES_NT = ("pwsh", "powershell", "cmd.exe")
 SHELL_CANDIDATES_POSIX = ("bash", "zsh", "sh")
@@ -139,7 +139,12 @@ def _unquote_win_token(tok: str) -> str:
 
 
 def _resolve_custom_argv(custom_cmd: str) -> tuple[str, ...]:
-    raw_parts = shlex.split(custom_cmd.strip(), posix=os.name != "nt")
+    try:
+        raw_parts = shlex.split(custom_cmd.strip(), posix=os.name != "nt")
+    except ValueError as exc:
+        raise HarnessError(
+            ErrorCode.VALIDATION_ERROR, f"Invalid custom_cmd quoting: {exc}"
+        ) from exc
     parts = [_unquote_win_token(p) for p in raw_parts] if os.name == "nt" else raw_parts
     if not parts:
         raise HarnessError(ErrorCode.VALIDATION_ERROR, "custom_cmd must not be blank")
@@ -178,12 +183,15 @@ def _resolve_preset_argv(preset_id: CliPresetId, opts: PromptOptions) -> tuple[s
 
 
 def build_launch_spec(
-    preset_id: CliPresetId, agent_id: str, options: PromptOptions | None = None
+    preset_id: CliPresetId,
+    agent_id: str,
+    options: PromptOptions | None = None,
+    api_port: int = DEFAULT_PORT,
 ) -> LaunchSpec:
     opts = options or PromptOptions()
     argv = _resolve_preset_argv(preset_id, opts)
     env = _clean_probe_env()
-    env["HARNESS_API_URL"] = DEFAULT_API_URL
+    env["HARNESS_API_URL"] = hook_url(api_port)
     env["HARNESS_CLIENT_HEADER"] = DEFAULT_CLIENT_HEADER
     env["HARNESS_AGENT_ID"] = agent_id
     if opts.task_id is not None:

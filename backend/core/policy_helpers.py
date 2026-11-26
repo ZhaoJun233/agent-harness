@@ -33,28 +33,21 @@ ENV_ESCAPE_MARKERS = (
 GIT_VALUE_FLAGS = frozenset(
     {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix"}
 )
-UPLOAD_VALUE_FLAGS = frozenset(
+UPLOAD_SHORT_VALUE_FLAGS = frozenset({"-d", "-H", "-X", "-F", "-T", "-o", "-u", "-A"})
+UPLOAD_LONG_VALUE_FLAGS = frozenset(
     {
-        "-d",
         "--data",
         "--data-raw",
         "--data-binary",
         "--data-urlencode",
         "--data-ascii",
-        "-h",
         "--header",
-        "-x",
         "--request",
-        "-f",
         "--form",
         "--form-string",
-        "-t",
         "--upload-file",
-        "-o",
         "--output",
-        "-u",
         "--user",
-        "-a",
         "--user-agent",
         "--json",
         "--post-data",
@@ -67,9 +60,12 @@ UPLOAD_VALUE_FLAGS = frozenset(
         "-outfile",
     }
 )
+DISALLOWED_SHORT_FLAGS = frozenset({"-x", "-K", "-:"})
+DISALLOWED_LONG_FLAGS = frozenset(
+    {"--proxy", "--config", "--next", "--proxy-anyauth", "--proxy-basic", "--proxy-ntlm"}
+)
 URL_VALUE_FLAGS = frozenset({"--url", "-uri"})
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
-LOOPBACK_API_PORT = 18420
 MIN_ATTACHED_FLAG_LEN = 2
 CLEAN_FORCE_RE = re.compile(r"^-[a-zA-Z]*f")
 
@@ -113,12 +109,19 @@ def match_git_danger(tokens: Sequence[str]) -> tuple[str, str] | None:
     return None
 
 
-def _collect_upload_targets(tokens: Sequence[str]) -> list[str]:
+def _collect_upload_targets(tokens: Sequence[str]) -> list[str] | None:
     targets: list[str] = []
     idx = 1
     while idx < len(tokens):
         tok = strip_token_quotes(tokens[idx])
         low = tok.lower()
+        if (
+            tok in DISALLOWED_SHORT_FLAGS
+            or low in DISALLOWED_LONG_FLAGS
+            or low.startswith(("--proxy=", "--config="))
+            or (len(tok) > MIN_ATTACHED_FLAG_LEN and tok.startswith(("-x", "-K")))
+        ):
+            return None
         if low.startswith(("--url=", "-uri=")):
             targets.append(strip_token_quotes(tok.split("=", 1)[1]))
         elif low in URL_VALUE_FLAGS:
@@ -126,7 +129,7 @@ def _collect_upload_targets(tokens: Sequence[str]) -> list[str]:
                 targets.append(strip_token_quotes(tokens[idx + 1]))
             idx += 2
             continue
-        elif low in UPLOAD_VALUE_FLAGS:
+        elif tok in UPLOAD_SHORT_VALUE_FLAGS or low in UPLOAD_LONG_VALUE_FLAGS:
             idx += 2
             continue
         elif not tok.startswith("-"):
@@ -135,19 +138,27 @@ def _collect_upload_targets(tokens: Sequence[str]) -> list[str]:
     return targets
 
 
-def is_strict_loopback_upload(tokens: Sequence[str]) -> bool:
+def is_strict_loopback_upload(tokens: Sequence[str], api_port: int) -> bool:
     targets = _collect_upload_targets(tokens)
     if not targets:
         return False
     for raw_url in targets:
-        parsed = urlsplit(raw_url)
-        if parsed.scheme.lower() not in {"http", "https"}:
+        try:
+            parsed = urlsplit(raw_url)
+            port = parsed.port
+        except ValueError:
             return False
-        if parsed.username is not None or parsed.password is not None:
-            return False
-        if (parsed.hostname or "").lower() not in LOOPBACK_HOSTS:
-            return False
-        if parsed.port != LOOPBACK_API_PORT:
+        valid = (
+            parsed.scheme.lower() == "http"
+            and parsed.username is None
+            and parsed.password is None
+            and (parsed.hostname or "").lower() in LOOPBACK_HOSTS
+            and port == api_port
+            and parsed.path == "/api/policy/check"
+            and not parsed.query
+            and not parsed.fragment
+        )
+        if not valid:
             return False
     return True
 

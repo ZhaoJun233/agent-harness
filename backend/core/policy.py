@@ -11,11 +11,14 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict
 
 from core.events import EventBus
+from core.local_endpoint import DEFAULT_PORT
 from core.policy_rules import PolicyDecision, evaluate_command
 from models.errors import HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.requests import ResolveApprovalRequest
 from models.schemas import ApprovalRequest, RiskLevel
 from models.ws import ApprovalRequiredEvent, ApprovalResolvedEvent
+
+MAX_ENTRY_RETENTION = 256
 
 
 class PolicySubject(BaseModel):
@@ -48,23 +51,34 @@ ApprovalWaitCallback = Callable[[str, str | None, bool], Awaitable[None]]
 
 class PolicyProxy:
     def __init__(
-        self, events: EventBus, on_wait_change: ApprovalWaitCallback | None = None
+        self,
+        events: EventBus,
+        on_wait_change: ApprovalWaitCallback | None = None,
+        api_port: int = DEFAULT_PORT,
     ) -> None:
         self._events = events
         self._on_wait_change = on_wait_change
+        self._api_port = api_port
         self._entries: dict[str, _PendingEntry] = {}
-        self._task_allow_cache: set[tuple[str, str]] = set()
+        self._task_allow_cache: set[tuple[str, str, str]] = set()
         self._seq = 0
 
     async def evaluate(
         self, subject: PolicySubject, command: str, cwd: Path
     ) -> tuple[PolicyDecision, ApprovalRequest | None]:
         decision = await asyncio.to_thread(
-            evaluate_command, command, cwd, subject.workspace_root, subject.worktree_root
+            evaluate_command,
+            command,
+            cwd,
+            subject.workspace_root,
+            subject.worktree_root,
+            self._api_port,
         )
         if decision.risk_level != RiskLevel.REQUIRES_APPROVAL:
             return decision, None
-        cache_key = (subject.task_id, decision.action_type) if subject.task_id else None
+        cache_key = (
+            (subject.agent_id, subject.task_id, decision.action_type) if subject.task_id else None
+        )
         if cache_key is not None and cache_key in self._task_allow_cache:
             return (
                 PolicyDecision(
@@ -89,7 +103,15 @@ class PolicyProxy:
         loop = asyncio.get_running_loop()
         self._seq += 1
         self._entries[req.request_id] = _PendingEntry(req, loop.create_future(), self._seq)
-        await self._events.publish(ApprovalRequiredEvent(payload=req))
+        try:
+            await self._events.publish(ApprovalRequiredEvent(payload=req))
+        except asyncio.CancelledError:
+            entry = self._entries.pop(req.request_id, None)
+            if entry is not None and not entry.future.done():
+                denied = req.model_copy(update={"approved": False})
+                entry.future.set_result(denied)
+                await asyncio.shield(self._events.publish(ApprovalResolvedEvent(payload=denied)))
+            raise
         return decision, req
 
     async def wait_for_approval(
@@ -100,6 +122,9 @@ class PolicyProxy:
             raise HarnessError(
                 ErrorCode.NOT_FOUND, f"Approval request not found: {request_id}", HTTP_NOT_FOUND
             )
+        if entry.future.done():
+            self._entries.pop(request_id, None)
+            return entry.future.result()
         agent_id, task_id = entry.request.agent_id, entry.request.task_id
         try:
             if self._on_wait_change is not None:
@@ -138,7 +163,9 @@ class PolicyProxy:
             update={"approved": decision.approved, "allow_task_similar": allow_similar}
         )
         if allow_similar and entry.request.task_id is not None:
-            self._task_allow_cache.add((entry.request.task_id, entry.request.action_type))
+            self._task_allow_cache.add(
+                (entry.request.agent_id, entry.request.task_id, entry.request.action_type)
+            )
         entry.future.set_result(resolved)
         await self._events.publish(ApprovalResolvedEvent(payload=resolved))
         return resolved
@@ -152,8 +179,15 @@ class PolicyProxy:
         clear_all = task_id is None and agent_id is None
         if clear_all:
             self._task_allow_cache.clear()
-        elif task_id is not None:
-            self._task_allow_cache = {pair for pair in self._task_allow_cache if pair[0] != task_id}
+        else:
+            self._task_allow_cache = {
+                item
+                for item in self._task_allow_cache
+                if not (
+                    (task_id is not None and item[1] == task_id)
+                    or (agent_id is not None and item[0] == agent_id)
+                )
+            }
         to_cancel = [
             entry
             for entry in self._entries.values()
@@ -167,5 +201,6 @@ class PolicyProxy:
         for entry in to_cancel:
             denied = entry.request.model_copy(update={"approved": False})
             entry.future.set_result(denied)
-            self._entries.pop(entry.request.request_id, None)
             await self._events.publish(ApprovalResolvedEvent(payload=denied))
+        if len(self._entries) > MAX_ENTRY_RETENTION:
+            self._entries = {k: v for k, v in self._entries.items() if not v.future.done()}

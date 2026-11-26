@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 
 from core.events import EventBus
@@ -31,10 +32,17 @@ def _validate_verify_cmd(verify_cmd: str | None, repo_root: Path) -> None:
 
 
 class TaskBoardService:
-    def __init__(self, db: BlackboardDB, worktrees: WorktreeManager, events: EventBus) -> None:
+    def __init__(
+        self,
+        db: BlackboardDB,
+        worktrees: WorktreeManager,
+        events: EventBus,
+        get_active_worktrees: Callable[[], frozenset[str]] | None = None,
+    ) -> None:
         self._db = db
         self._worktrees = worktrees
         self._events = events
+        self._get_active_worktrees = get_active_worktrees
         self._op_lock = asyncio.Lock()
 
     async def _get_task_or_404(self, task_id: str) -> TaskSpec:
@@ -44,7 +52,7 @@ class TaskBoardService:
         raise HarnessError(ErrorCode.NOT_FOUND, f"Task not found: {task_id}", HTTP_NOT_FOUND)
 
     async def create_task(self, req: CreateTaskRequest) -> TaskSpec:
-        _validate_verify_cmd(req.verify_cmd, self._worktrees.repo_root)
+        await asyncio.to_thread(_validate_verify_cmd, req.verify_cmd, self._worktrees.repo_root)
         created = await self._db.create_task(req)
         await self._events.publish(TaskUpdatedEvent(payload=created))
         return created
@@ -55,7 +63,7 @@ class TaskBoardService:
     async def retry_task(
         self, task_id: str, req: RetryTaskRequest, active_worktree_ids: frozenset[str] = frozenset()
     ) -> TaskSpec:
-        _validate_verify_cmd(req.verify_cmd, self._worktrees.repo_root)
+        await asyncio.to_thread(_validate_verify_cmd, req.verify_cmd, self._worktrees.repo_root)
         async with self._op_lock:
             existing = await self._get_task_or_404(task_id)
             if existing.status != TaskStatus.FAILED:
@@ -64,7 +72,10 @@ class TaskBoardService:
                     f"Only FAILED tasks can be retried (current: {existing.status})",
                     HTTP_CONFLICT,
                 )
-            if existing.worktree_id and existing.worktree_id in active_worktree_ids:
+            busy = active_worktree_ids | (
+                self._get_active_worktrees() if self._get_active_worktrees else frozenset[str]()
+            )
+            if existing.worktree_id and existing.worktree_id in busy:
                 raise HarnessError(
                     ErrorCode.CONFLICT,
                     f"Worktree {existing.worktree_id} is still busy",
@@ -97,17 +108,23 @@ class TaskBoardService:
     ) -> DeleteTaskResponse:
         async with self._op_lock:
             existing = await self._get_task_or_404(task_id)
-            if existing.worktree_id and existing.worktree_id in active_worktree_ids:
+            busy = active_worktree_ids | (
+                self._get_active_worktrees() if self._get_active_worktrees else frozenset[str]()
+            )
+            if existing.worktree_id and existing.worktree_id in busy:
                 raise HarnessError(
                     ErrorCode.CONFLICT,
                     f"Task {task_id} worktree is currently active",
                     HTTP_CONFLICT,
                 )
             await self._db.delete_task(task_id)
-            await delete_task_log(self._worktrees.repo_root, task_id)
-            if existing.worktree_id:
-                await self._worktrees.remove_worktree(existing.worktree_id)
-        await self._events.publish(TaskDeletedEvent(payload=TaskDeletedPayload(task_id=task_id)))
+            try:
+                await delete_task_log(self._worktrees.repo_root, task_id)
+                if existing.worktree_id:
+                    await self._worktrees.remove_worktree(existing.worktree_id)
+            finally:
+                payload = TaskDeletedPayload(task_id=task_id)
+                await asyncio.shield(self._events.publish(TaskDeletedEvent(payload=payload)))
         return DeleteTaskResponse(task_id=task_id, deleted=True)
 
     async def get_task_log(self, task_id: str) -> TaskLogResponse:

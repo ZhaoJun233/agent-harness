@@ -16,6 +16,8 @@ CSI_PARAM_MAX = 0x3F
 CSI_FINAL_MIN = 0x40
 CSI_FINAL_MAX = 0x7E
 CTRL_CHAR_LIMIT = 0x20
+TAINT_CTRL_CHARS = frozenset({"\t", "\x12", "\x19", "\x10", "\x0e", "\x02", "\x06", "\x04"})
+PASTE_CSI_SEQS = frozenset({"\x1b[200~", "\x1b[201~"})
 
 
 class InputSegment(BaseModel):
@@ -107,7 +109,7 @@ class LineInputGuard:
             state.cursor = len(state.line_chars)
         elif seq == "\x1b[3~" and state.cursor < len(state.line_chars):
             state.line_chars.pop(state.cursor)
-        elif seq in {"\x1b[A", "\x1b[B"}:
+        elif seq not in PASTE_CSI_SEQS:
             state.tainted = True
 
     def _advance_escape(self, state: _SlotBuffer, ch: str) -> bool:
@@ -116,6 +118,7 @@ class LineInputGuard:
             mode_map = {"[": "csi", "]": "osc", "O": "ss3"}
             state.esc_mode = mode_map.get(ch, "")
             if not state.esc_mode:
+                state.tainted = True
                 state.esc_buf = ""
             return True
         if state.esc_mode == "csi":
@@ -126,9 +129,11 @@ class LineInputGuard:
                 self._handle_csi_sequence(state, state.esc_buf)
             state.esc_mode = ""
             state.esc_buf = ""
-        elif (
-            state.esc_mode == "osc" and (ch == "\x07" or state.esc_buf.endswith("\x1b\\"))
-        ) or state.esc_mode == "ss3":
+        elif state.esc_mode == "osc" and (ch == "\x07" or state.esc_buf.endswith("\x1b\\")):
+            state.esc_mode = ""
+            state.esc_buf = ""
+        elif state.esc_mode == "ss3":
+            state.tainted = True
             state.esc_mode = ""
             state.esc_buf = ""
         return True
@@ -150,7 +155,7 @@ class LineInputGuard:
             state.cursor = len(state.line_chars)
         elif ch == "\x0b":
             del state.line_chars[state.cursor :]
-        elif ch in {"\t", "\x12"}:
+        elif ch in TAINT_CTRL_CHARS:
             state.tainted = True
         elif ch == "\x17":
             self._delete_prev_word(state)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseUnifiedDiff } from "../src/types/diff";
+import { unquoteGitPath } from "../src/types/diffPath";
 
 describe("parseUnifiedDiff", () => {
   it("parses added, modified, renamed, and binary blocks with line numbers", () => {
@@ -83,7 +84,12 @@ describe("parseUnifiedDiff", () => {
     ].join("\n");
 
     const files = parseUnifiedDiff(raw, [
-      { path: '"\\346\\226\\207\\346\\241\\243.md"', additions: 1, deletions: 1, status: "modified" },
+      {
+        path: '"\\346\\226\\207\\346\\241\\243.md"',
+        additions: 1,
+        deletions: 1,
+        status: "modified",
+      },
     ]);
     expect(files).toHaveLength(1);
     expect(files[0]?.path).toBe("文档.md");
@@ -91,5 +97,9 @@ describe("parseUnifiedDiff", () => {
 
   it("returns empty array for empty diff without stats", () => {
     expect(parseUnifiedDiff("", [])).toEqual([]);
+  });
+
+  it("decodes astral-plane emoji inside C-quoted Git paths", () => {
+    expect(unquoteGitPath('"a\\t🚀.txt"')).toBe("a\t🚀.txt");
   });
 });

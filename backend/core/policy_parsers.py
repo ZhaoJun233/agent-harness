@@ -7,11 +7,21 @@ import re
 import shlex
 from collections.abc import Sequence
 from pathlib import Path
+from types import MappingProxyType
 
 BACKTICK_RE = re.compile(r"`([^`]+)`")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-CMD_WRAPPERS = frozenset({"env", "command", "nohup"})
-SHELL_WRAPPERS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "pwsh", "powershell", "cmd"})
+CMD_WRAPPERS = frozenset({"env", "command", "nohup", "exec", "time", "nice", "timeout"})
+POSIX_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash"})
+SHELL_WRAPPERS = POSIX_SHELLS | frozenset({"pwsh", "powershell", "cmd"})
+POSIX_SHELL_C_RE = re.compile(r"^-[a-zA-Z]*c$")
+WRAPPER_VALUE_FLAGS = MappingProxyType(
+    {
+        "env": frozenset({"-u", "--unset", "-C", "--chdir"}),
+        "nice": frozenset({"-n", "--adjustment"}),
+        "timeout": frozenset({"-k", "--kill-after", "-s", "--signal"}),
+    }
+)
 MAX_WRAPPER_DEPTH = 4
 
 
@@ -89,6 +99,24 @@ def _strip_outer_parens(segment: str) -> str:
     return text
 
 
+def _skip_wrapper_args(head: str, tokens: Sequence[str], idx: int) -> int:
+    val_flags = WRAPPER_VALUE_FLAGS.get(head, frozenset())
+    while idx < len(tokens):
+        opt = strip_token_quotes(tokens[idx])
+        if opt in val_flags:
+            idx += 2
+        elif opt == "--":
+            idx += 1
+            break
+        elif opt.startswith("-"):
+            idx += 1
+        else:
+            break
+    if head == "timeout" and idx < len(tokens):
+        idx += 1
+    return idx
+
+
 def strip_leading_env_assignments(tokens: Sequence[str]) -> list[str]:
     idx = 0
     while idx < len(tokens):
@@ -98,18 +126,7 @@ def strip_leading_env_assignments(tokens: Sequence[str]) -> list[str]:
             continue
         head = Path(tok).name.lower().removesuffix(".exe")
         if head in CMD_WRAPPERS:
-            idx += 1
-            while idx < len(tokens):
-                opt = strip_token_quotes(tokens[idx])
-                if opt in {"-u", "--unset", "-C", "--chdir"}:
-                    idx += 2
-                elif opt == "--":
-                    idx += 1
-                    break
-                elif opt.startswith("-"):
-                    idx += 1
-                else:
-                    break
+            idx = _skip_wrapper_args(head, tokens, idx + 1)
             continue
         break
     return list(tokens[idx:])
@@ -124,11 +141,19 @@ def _extract_shell_wrapper_arg(segment: str) -> str | None:
     if not cmd_tokens:
         return None
     head = Path(strip_token_quotes(cmd_tokens[0])).name.lower().removesuffix(".exe")
+    if head == "eval" and len(cmd_tokens) > 1:
+        return " ".join(strip_token_quotes(t) for t in cmd_tokens[1:])
     if head not in SHELL_WRAPPERS:
         return None
-    flags = {"-c", "-command", "/c"} if head in {"pwsh", "powershell", "cmd"} else {"-c"}
     for idx, raw in enumerate(cmd_tokens[1:], start=1):
-        if strip_token_quotes(raw).lower() in flags and idx + 1 < len(cmd_tokens):
+        flag = strip_token_quotes(raw)
+        low = flag.lower()
+        matched = (
+            bool(POSIX_SHELL_C_RE.match(flag))
+            if head in POSIX_SHELLS
+            else low in ({"/c", "/k", "-c"} if head == "cmd" else {"-c", "-command", "/c"})
+        )
+        if matched and idx + 1 < len(cmd_tokens):
             return strip_token_quotes(cmd_tokens[idx + 1])
     return None
 

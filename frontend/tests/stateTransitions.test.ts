@@ -47,12 +47,22 @@ describe("stateTransitions", () => {
     expect(shouldRunBootstrapProbe("ready", 1)).toBe(false);
   });
 
-  it("preserves feedback and actionBusy when worktree clears on same target", () => {
+  it("preserves feedback and actionBusy when worktree or task transitions on same target", () => {
     expect(decideDrawerSyncAction("task:t1", null, "wt-1", null)).toBe("reset");
     expect(decideDrawerSyncAction(null, "task:t1", null, "wt-1")).toBe("load_new");
-    expect(decideDrawerSyncAction("task:t1", "task:t1", "wt-1", null)).toBe("clear_worktree");
-    expect(decideDrawerSyncAction("task:t1", "task:t1", null, "wt-2")).toBe("reload_worktree");
-    expect(decideDrawerSyncAction("task:t1", "task:t1", "wt-1", "wt-1")).toBe("noop");
+    expect(decideDrawerSyncAction("task:t1", "task:t1", "wt-1", null, "t1", "t1")).toBe(
+      "clear_worktree",
+    );
+    expect(decideDrawerSyncAction("task:t1", "task:t1", null, "wt-2", "t1", "t1")).toBe(
+      "reload_worktree",
+    );
+    expect(decideDrawerSyncAction("agent:a1", "agent:a1", "wt-1", "wt-1", "t1", null)).toBe(
+      "clear_task",
+    );
+    expect(decideDrawerSyncAction("agent:a1", "agent:a1", null, null, null, "t2")).toBe(
+      "reload_worktree",
+    );
+    expect(decideDrawerSyncAction("task:t1", "task:t1", "wt-1", "wt-1", "t1", "t1")).toBe("noop");
   });
 
   it("appends unseen tasks in ASC order and computes visible slots", () => {

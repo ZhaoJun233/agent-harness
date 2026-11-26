@@ -51,6 +51,7 @@ class TaskExecContext(BaseModel):
     events: EventBus
     hub: TerminalHub
     policy: PolicyProxy
+    api_port: int
     register_runner: Callable[[str, PtyRunner | None], None]
     update_slot: Callable[[AgentSlotState], Awaitable[None]]
 
@@ -89,10 +90,12 @@ async def _run_round(
     )
     label = "Auto-Fix" if round_num > 1 else "Initial"
     await append_round_banner(ctx.worktrees.repo_root, task.task_id, round_num, label)
-    launch = build_launch_spec(
+    launch = await asyncio.to_thread(
+        build_launch_spec,
         config.preset_id,
         agent_id,
         PromptOptions(task_id=task.task_id, prompt_file=prompt_file, custom_cmd=config.custom_cmd),
+        ctx.api_port,
     )
     runner = PtyRunner()
     ctx.register_runner(agent_id, runner)

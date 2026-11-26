@@ -39,6 +39,7 @@ def _create_two_round_script(repo: Path) -> str:
         "p = Path('attempt.txt')\n"
         "n = int(p.read_text()) + 1 if p.exists() else 1\n"
         "p.write_text(str(n))\n"
+        "print(os.environ['HARNESS_API_URL'], flush=True)\n"
         "pf = Path(os.environ['HARNESS_PROMPT_FILE']).read_text()\n"
         "Path(f'prompt_r{n}.txt').write_text(pf)\n"
         "print(f'ROUND_{n}_RUN', flush=True)\n"
@@ -78,7 +79,7 @@ async def test_orchestrator_autofix_one_round_and_no_autofix(tmp_path: Path) -> 
     await run_git(repo, (*identity, "commit", "-m", "add helper"))
     verify_cmd = _verify_fail_first_cmd()
 
-    rt = WorkspaceRuntime(repo)
+    rt = WorkspaceRuntime(repo, api_port=18421)
     await rt.startup()
     try:
         t1 = await rt.board.create_task(
@@ -102,6 +103,7 @@ async def test_orchestrator_autofix_one_round_and_no_autofix(tmp_path: Path) -> 
         assert "=== Round 1 (Initial) ===" in log_text
         assert "=== Round 2 (Auto-Fix) ===" in log_text
         assert "ROUND_1_RUN" in log_text and "ROUND_2_RUN" in log_text
+        assert "http://127.0.0.1:18421" in log_text
 
         t2 = await rt.board.create_task(
             CreateTaskRequest(title="No Autofix", prompt="Single pass", verify_cmd=verify_cmd)

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from core.local_endpoint import DEFAULT_PORT
 from core.policy_helpers import (
     ENV_ESCAPE_MARKERS,
     UPLOAD_FLAG_RE,
@@ -35,8 +36,12 @@ BLOCKED_CMD_RE = re.compile(
 FORMAT_DRIVE_RE = re.compile(r"^format(?:\.com)?\s+[a-zA-Z]:", re.IGNORECASE)
 DD_DEVICE_RE = re.compile(r"\bdd\b.*\bof=/dev/", re.IGNORECASE)
 RM_RECURSIVE_RE = re.compile(r"(?:^|\s)(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(?:\s|$)")
-ROOT_DANGER_TARGETS = frozenset({"/", "/*", "~", "~/", "$HOME", "%SYSTEMROOT%", "%WINDIR%"})
-WIN_ROOT_RE = re.compile(r"^[a-zA-Z]:[/\\]?$")
+ROOT_DANGER_TARGETS = frozenset(
+    {"/", "/*", "~", "~/", "$HOME", "${HOME}", "%SYSTEMROOT%", "%WINDIR%"}
+)
+SLASH_ROOT_RE = re.compile(r"^/+\*?$")
+WIN_ROOT_RE = re.compile(r"^[a-zA-Z]:[/\\]?\*?$")
+PWSH_ENCODED_RE = re.compile(r"^-(?:e|ec|enc|encodedcommand)$", re.IGNORECASE)
 PRIVILEGE_RE = re.compile(r"^(?:sudo|su|runas|doas)(?:\.exe)?$", re.IGNORECASE)
 REMOTE_SHELL_RE = re.compile(r"^(?:scp|sftp|ssh|rsync)(?:\.exe)?$", re.IGNORECASE)
 HTTP_UPLOAD_RE = re.compile(
@@ -73,7 +78,12 @@ def _is_rm_root_danger(tokens: Sequence[str], segment: str) -> bool:
         if not tok or tok.startswith("-"):
             continue
         norm = tok.rstrip("/") if len(tok) > 1 else tok
-        if tok in ROOT_DANGER_TARGETS or norm in ROOT_DANGER_TARGETS or WIN_ROOT_RE.match(tok):
+        if (
+            tok.upper() in ROOT_DANGER_TARGETS
+            or norm.upper() in ROOT_DANGER_TARGETS
+            or SLASH_ROOT_RE.match(tok)
+            or WIN_ROOT_RE.match(tok)
+        ):
             return True
     return False
 
@@ -96,7 +106,7 @@ def _is_catastrophic(segment: str, tokens: Sequence[str]) -> bool:
 def _is_within(path: Path, root: Path) -> bool:
     try:
         return path.resolve().is_relative_to(root.resolve())
-    except OSError:
+    except (OSError, ValueError, RuntimeError):
         return False
 
 
@@ -131,7 +141,10 @@ def _escapes_sandbox(
         if WIN_DRIVE_REL_RE.match(candidate) and not WIN_ABS_DRIVE_RE.match(candidate):
             return True
         path_obj = Path(candidate)
-        target = path_obj.resolve() if path_obj.is_absolute() else (cwd / path_obj).resolve()
+        try:
+            target = path_obj.resolve() if path_obj.is_absolute() else (cwd / path_obj).resolve()
+        except (OSError, ValueError, RuntimeError):
+            return True
         if idx == 0 and _is_trusted_executable(target):
             continue
         if not (_is_within(target, sandbox_root) or _is_within(target, prompts_dir)):
@@ -139,25 +152,35 @@ def _escapes_sandbox(
     return False
 
 
-def _match_approval_rule(segment: str, tokens: Sequence[str]) -> tuple[str, str] | None:
+def _match_approval_rule(
+    segment: str, tokens: Sequence[str], api_port: int
+) -> tuple[str, str] | None:
     cmd_tokens = strip_leading_env_assignments(tokens)
     head = Path(strip_token_quotes(cmd_tokens[0])).name if cmd_tokens else ""
     if PRIVILEGE_RE.match(head):
         return "privilege_escalation", "Privilege escalation command requires approval"
+    if head.lower().removesuffix(".exe") in {"pwsh", "powershell"} and any(
+        PWSH_ENCODED_RE.match(strip_token_quotes(t)) for t in cmd_tokens[1:]
+    ):
+        return "encoded_command", "Encoded PowerShell command requires approval"
     git_hit = match_git_danger(cmd_tokens)
     if git_hit is not None:
         return git_hit
     if REMOTE_SHELL_RE.match(head) or (
         HTTP_UPLOAD_RE.match(head)
         and UPLOAD_FLAG_RE.search(segment)
-        and not is_strict_loopback_upload(cmd_tokens)
+        and not is_strict_loopback_upload(cmd_tokens, api_port)
     ):
         return "network_transfer", "External network transfer requires approval"
     return None
 
 
 def evaluate_command(
-    command: str, cwd: Path, workspace_root: Path, worktree_root: Path | None = None
+    command: str,
+    cwd: Path,
+    workspace_root: Path,
+    worktree_root: Path | None = None,
+    api_port: int = DEFAULT_PORT,
 ) -> PolicyDecision:
     segments = split_command_segments(command) or (command,)
     parsed = [(seg, _safe_split(seg)) for seg in segments]
@@ -169,7 +192,7 @@ def evaluate_command(
                 reason="Blocked catastrophic system command",
             )
     for seg, tokens in parsed:
-        approval = _match_approval_rule(seg, tokens)
+        approval = _match_approval_rule(seg, tokens, api_port)
         if approval is not None:
             return PolicyDecision(
                 risk_level=RiskLevel.REQUIRES_APPROVAL,

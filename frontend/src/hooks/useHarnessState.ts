@@ -201,7 +201,8 @@ export function useHarnessState(): HarnessStateResult {
 
   const hasActiveWork = orchestratorRunning || agents.some(isSlotBusy);
   const forceStopAll = useCallback(async (): Promise<void> => {
-    await api.stopOrchestrator(5000);
+    const res = await api.stopOrchestrator(5000);
+    setOrchestratorRunning(res.orchestrator_running);
   }, [api]);
   const closeGuard = useCloseGuard(hasActiveWork, forceStopAll, reportError);
 

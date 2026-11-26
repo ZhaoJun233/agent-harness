@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "",
     "devUrl": "http://127.0.0.1:5173",
-    "beforeBuildCommand": "pnpm --dir frontend build",
+    "beforeBuildCommand": { "script": "pnpm build", "cwd": "../frontend" },
     "frontendDist": "../frontend/dist"
   },
   "app": {

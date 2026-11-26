@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 
 from core.git_ops import (
@@ -22,6 +22,7 @@ from models.requests import WorktreeDiffResponse
 from models.schemas import SAFE_ID_PATTERN, MergeResult, WorkspaceInfo, WorktreeInfo
 
 SAFE_WORKTREE_ID_RE = re.compile(SAFE_ID_PATTERN)
+MergePrecheck = Callable[[], Awaitable[None]]
 
 
 class WorktreeManager:
@@ -212,16 +213,19 @@ class WorktreeManager:
         )
 
     async def merge_worktree(
-        self, worktree_id: str, commit_message: str | None = None
+        self,
+        worktree_id: str,
+        commit_message: str | None = None,
+        precheck: MergePrecheck | None = None,
     ) -> MergeResult:
         async with self._git_lock:
             await self._sync_toplevel()
+            if precheck is not None:
+                await precheck()
             wt_path, saved_base, grafted_set = await self._require_existing_wt(worktree_id)
             target_branch = await self._verify_clean_merge_target()
             try:
-                await ungraft_worktree_env(
-                    self._repo_root, worktree_id, wt_path, remove_manifest=False
-                )
+                await ungraft_worktree_env(self._repo_root, worktree_id, wt_path, False)
                 msg = commit_message or f"chore(harness): snapshot {worktree_id}"
                 await create_snapshot_commit(wt_path, msg, tuple(grafted_set))
                 return await self._merge_branch_into_head(worktree_id, target_branch)
@@ -237,11 +241,8 @@ class WorktreeManager:
         self, worktree_id: str, protected_ids: frozenset[str] = frozenset()
     ) -> None:
         if worktree_id in protected_ids:
-            raise HarnessError(
-                ErrorCode.CONFLICT,
-                f"Worktree {worktree_id} is required by an unfinished dependent task",
-                HTTP_CONFLICT,
-            )
+            msg = f"Worktree {worktree_id} has unfinished dependents"
+            raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
         async with self._git_lock:
             await self._sync_toplevel()
             wt_path = self._worktree_dir(worktree_id)

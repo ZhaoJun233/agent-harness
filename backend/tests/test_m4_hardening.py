@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import shutil
 import sys
+import sysconfig
 from pathlib import Path
 from types import ModuleType
 
@@ -17,6 +19,7 @@ from starlette.websockets import WebSocketDisconnect
 from tests.test_architecture_fe_rust import (
     RUST_FORBIDDEN_PATTERNS,
     RUST_STD_PROCESS_DISALLOWED_RE,
+    assert_tauri_configs_valid,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -87,7 +90,24 @@ def test_build_sidecar_rejects_cross_os_triple() -> None:
         mod.validate_target_triple_os("x86_64-pc-windows-msvc", "linux")
 
 
-def test_dev_script_port_and_health_helpers() -> None:
+@pytest.mark.parametrize("python_platform,arch", [("win-amd64", "aarch64"), ("win32", "x86_64")])
+async def test_sidecar_rejects_wrong_interpreter_arch_before_packaging(
+    monkeypatch: pytest.MonkeyPatch, python_platform: str, arch: str
+) -> None:
+    mod = _load_script("build_sidecar")
+    monkeypatch.setattr(sysconfig, "get_platform", lambda: python_platform)
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    def unexpected_build(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Started packaging with an incompatible interpreter")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", unexpected_build)
+    with pytest.raises(RuntimeError, match="architecture"):
+        await mod.build_sidecar(f"{arch}-pc-windows-msvc")
+
+
+@pytest.mark.parametrize("fingerprint", [True, False])
+def test_dev_script_port_and_health_helpers(fingerprint: bool) -> None:
     mod = _load_script("dev")
 
     async def _run() -> None:
@@ -101,18 +121,23 @@ def test_dev_script_port_and_health_helpers() -> None:
             await server.wait_closed()
 
         async def _serve_health(_r: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-            payload = json.dumps({"app": "agent-harness", "status": "ok"}).encode("utf-8")
+            app = "agent-harness" if fingerprint else "unrelated"
+            payload = json.dumps({"app": app, "note": "agent-harness"}).encode("utf-8")
             header = (
                 f"HTTP/1.1 200 OK\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n"
             ).encode("ascii")
-            writer.write(header + payload)
+            writer.write(header)
+            await writer.drain()
+            if fingerprint:
+                await asyncio.sleep(0.05)
+            writer.write(payload)
             await writer.drain()
             writer.close()
 
         health_srv = await asyncio.start_server(_serve_health, "127.0.0.1", 0)
         health_port = int(health_srv.sockets[0].getsockname()[1])
         try:
-            assert await mod._is_backend_healthy("127.0.0.1", health_port) is True
+            assert await mod._is_backend_healthy("127.0.0.1", health_port) is fingerprint
         finally:
             health_srv.close()
             await health_srv.wait_closed()
@@ -140,3 +165,24 @@ def test_rust_gate_blocks_whitespace_and_brace_bypasses() -> None:
             pat.search(snippet) for pat in RUST_FORBIDDEN_PATTERNS
         )
         assert matched, f"Bypass snippet was not caught: {snippet}"
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "[target.'cfg(windows)'.dependencies]\nextra = \"1\"",
+        '[dependencies]\ntauri = { package = "unexpected", version = "1" }',
+        "[target.'cfg(unix)'.build-dependencies]\n"
+        'tauri-build = { package = "unexpected", version = "1" }',
+        '[dev-dependencies]\nextra = "1"',
+        '[workspace.dependencies]\ntauri = { package = "unexpected", version = "1" }\n'
+        "[dependencies]\ntauri.workspace = true",
+    ],
+)
+def test_rust_gate_validates_effective_cargo_packages(tmp_path: Path, declaration: str) -> None:
+    shell = REPO_ROOT / "src-tauri"
+    shutil.copytree(shell / "capabilities", tmp_path / "capabilities")
+    shutil.copyfile(shell / "tauri.conf.json", tmp_path / "tauri.conf.json")
+    (tmp_path / "Cargo.toml").write_text(declaration, encoding="utf-8")
+    with pytest.raises(AssertionError, match="Cargo"):
+        assert_tauri_configs_valid(tmp_path)

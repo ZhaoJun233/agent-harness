@@ -8,6 +8,7 @@ import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
+from typing import cast
 
 from pydantic import BaseModel, ConfigDict
 from tests.test_architecture import REPO_ROOT, iter_source_files
@@ -163,26 +164,53 @@ def test_tsconfig_strictness() -> None:
     )
 
 
-def _assert_tauri_configs_valid(tauri_dir: Path) -> None:
+def _assert_no_shell_perms(perms: object, source: str) -> None:
+    assert isinstance(perms, list), f"{source} capabilities permissions must be a list"
+    for entry in cast(list[object], perms):
+        if isinstance(entry, str):
+            ident = entry
+        elif isinstance(entry, dict):
+            ident = str(cast(dict[str, object], entry).get("identifier", ""))
+        else:
+            ident = ""
+        assert not ident.startswith("shell:"), f"{source} grants WebView shell permission: {ident}"
+
+
+def assert_tauri_configs_valid(tauri_dir: Path) -> None:
     cargo_data = tomllib.loads((tauri_dir / "Cargo.toml").read_text(encoding="utf-8"))
-    deps = set(cargo_data.get("dependencies", {}).keys())
-    build_deps = set(cargo_data.get("build-dependencies", {}).keys())
-    assert deps <= ALLOWED_CARGO_DEPS, f"Disallowed Cargo dependencies: {sorted(deps)}"
-    assert build_deps <= ALLOWED_CARGO_BUILD_DEPS, (
-        f"Disallowed Cargo build-dependencies: {sorted(build_deps)}"
-    )
-    cap_path = tauri_dir / "capabilities" / "default.json"
+    workspace_deps = cargo_data.get("workspace", {}).get("dependencies", {})
+    for scope in (cargo_data, *cargo_data.get("target", {}).values()):
+        for table, entries in scope.items():
+            kind = table.replace("_", "-")
+            if kind not in {"dependencies", "dev-dependencies", "build-dependencies"}:
+                continue
+            allowed = (
+                ALLOWED_CARGO_BUILD_DEPS if kind == "build-dependencies" else ALLOWED_CARGO_DEPS
+            )
+            for alias, spec in entries.items():
+                if not isinstance(spec, str) and spec.get("workspace") is True:
+                    assert alias in workspace_deps, f"Unresolved workspace dep: {alias}"
+                    spec = workspace_deps[alias]
+                package = alias if isinstance(spec, str) else spec.get("package", alias)
+                assert package in allowed, f"Disallowed Cargo {table}: {alias} -> {package}"
+    cap_dir = tauri_dir / "capabilities"
+    cap_path = cap_dir / "default.json"
     assert cap_path.is_file(), "src-tauri/capabilities/default.json is required"
-    cap_data = json.loads(cap_path.read_text(encoding="utf-8"))
-    perms = cap_data.get("permissions", [])
-    str_perms = {item for item in perms if isinstance(item, str)}
+    default_perms = json.loads(cap_path.read_text(encoding="utf-8")).get("permissions", [])
+    str_perms = {item for item in default_perms if isinstance(item, str)}
     assert {"core:default", "core:window:allow-close", "core:window:allow-destroy"} <= str_perms
-    for entry in perms:
-        ident = entry if isinstance(entry, str) else entry.get("identifier", "")
-        assert not str(ident).startswith("shell:"), f"Unexpected WebView shell permission: {ident}"
+    for path in sorted(cap_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        assert path.suffix in {".json", ".toml"}, f"Unexpected capability file: {path.name}"
+        raw = path.read_text(encoding="utf-8")
+        cap_doc = json.loads(raw) if path.suffix == ".json" else tomllib.loads(raw)
+        _assert_no_shell_perms(cap_doc.get("permissions", []), path.name)
     conf_path = tauri_dir / "tauri.conf.json"
     assert conf_path.is_file(), "src-tauri/tauri.conf.json is required"
     conf_data = json.loads(conf_path.read_text(encoding="utf-8"))
+    for inline_cap in conf_data.get("app", {}).get("security", {}).get("capabilities", []):
+        _assert_no_shell_perms(inline_cap.get("permissions", []), "tauri.conf.json")
     external_bins = conf_data.get("bundle", {}).get("externalBin", [])
     assert "binaries/agent-harness-backend" in external_bins
     csp = conf_data.get("app", {}).get("security", {}).get("csp", "")
@@ -192,7 +220,7 @@ def _assert_tauri_configs_valid(tauri_dir: Path) -> None:
 def test_tauri_zero_business_rust() -> None:
     tauri_dir = REPO_ROOT / "src-tauri"
     if (tauri_dir / "Cargo.toml").is_file():
-        _assert_tauri_configs_valid(tauri_dir)
+        assert_tauri_configs_valid(tauri_dir)
     rust_src = tauri_dir / "src"
     if not rust_src.is_dir():
         return

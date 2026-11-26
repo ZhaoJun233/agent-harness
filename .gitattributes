@@ -1,0 +1,4 @@
+frontend/src/**/*.ts text eol=lf
+frontend/src/**/*.tsx text eol=lf
+frontend/src/**/*.css text eol=lf
+frontend/tests/**/*.ts text eol=lf

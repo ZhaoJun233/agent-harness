@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
@@ -49,7 +50,7 @@ async def post_workspace(body: SwitchWorkspaceRequest, runtime: RuntimeDep) -> W
 
 @router.get("/presets", response_model=list[CliPresetStatus])
 async def get_presets() -> list[CliPresetStatus]:
-    return list_cli_presets()
+    return await asyncio.to_thread(list_cli_presets)
 
 
 @router.get("/worktrees/{worktree_id}/diff", response_model=WorktreeDiffResponse)
@@ -78,19 +79,20 @@ async def post_worktree_merge(
 ) -> MergeResult:
     board: BoardDep = runtime.board
     events: EventBusDep = runtime.events
-    busy_tasks = {
-        t.worktree_id
-        for t in await board.list_tasks()
-        if t.status in {TaskStatus.RUNNING, TaskStatus.WAITING_APPROVAL, TaskStatus.VERIFYING}
-        and t.worktree_id
-    }
-    if worktree_id in (orchestrator.active_worktree_ids | busy_tasks):
-        raise HarnessError(
-            ErrorCode.CONFLICT,
-            f"Cannot merge active worktree: {worktree_id}",
-            HTTP_CONFLICT,
-        )
-    result = await worktrees.merge_worktree(worktree_id)
+
+    async def _check_idle() -> None:
+        busy_tasks = {
+            t.worktree_id
+            for t in await board.list_tasks()
+            if t.status in {TaskStatus.RUNNING, TaskStatus.WAITING_APPROVAL, TaskStatus.VERIFYING}
+            and t.worktree_id
+        }
+        if worktree_id in (orchestrator.active_worktree_ids | busy_tasks):
+            raise HarnessError(
+                ErrorCode.CONFLICT, f"Cannot merge active worktree: {worktree_id}", HTTP_CONFLICT
+            )
+
+    result = await worktrees.merge_worktree(worktree_id, precheck=_check_idle)
     if result.merged:
         health = await runtime.health()
         await events.publish(WorkspaceChangedEvent(payload=health.workspace))

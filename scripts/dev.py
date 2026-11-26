@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import shutil
 import signal
 import sys
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
+from http import HTTPStatus
 from pathlib import Path
+from typing import cast
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BACKEND_DIR = REPO_ROOT / "backend"
@@ -22,10 +25,13 @@ DEFAULT_BACKEND_PORT = 18420
 FRONTEND_PORT = 5173
 READY_TIMEOUT_SEC = 30.0
 POLL_INTERVAL_SEC = 0.25
-TERM_GRACE_SEC = 0.25
+TERM_GRACE_SEC = 2.5
+TERM_POLL_SEC = 0.05
 TERMINATE_WAIT_SEC = 3.0
 HTTP_PROBE_TIMEOUT_SEC = 1.0
 HTTP_READ_LIMIT = 4096
+MIN_PORT = 1
+MAX_PORT = 65535
 WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
 
 
@@ -82,9 +88,8 @@ async def _spawn(
     cmd: Sequence[str], cwd: Path, env: Mapping[str, str]
 ) -> asyncio.subprocess.Process:
     if os.name == "nt":
-        flags = WIN_CREATE_NEW_PROCESS_GROUP
         return await asyncio.create_subprocess_exec(
-            *cmd, cwd=str(cwd), env=dict(env), creationflags=flags
+            *cmd, cwd=str(cwd), env=dict(env), creationflags=WIN_CREATE_NEW_PROCESS_GROUP
         )
     return await asyncio.create_subprocess_exec(
         *cmd, cwd=str(cwd), env=dict(env), start_new_session=True
@@ -92,7 +97,7 @@ async def _spawn(
 
 
 async def _terminate_tree(proc: asyncio.subprocess.Process) -> None:
-    if os.name == "nt":
+    if sys.platform == "win32":
         if proc.returncode is not None:
             return
         try:
@@ -107,20 +112,14 @@ async def _terminate_tree(proc: asyncio.subprocess.Process) -> None:
         with suppress(ProcessLookupError, TimeoutError):
             await asyncio.wait_for(proc.wait(), timeout=TERMINATE_WAIT_SEC)
         return
-    getpgid, killpg = getattr(os, "getpgid", None), getattr(os, "killpg", None)
-    if callable(getpgid) and callable(killpg):
-        try:
-            pgid = getpgid(proc.pid)
-        except OSError:
-            pgid = proc.pid
-        with suppress(ProcessLookupError, PermissionError):
-            killpg(pgid, signal.SIGTERM)
-        try:
-            await asyncio.wait_for(proc.wait(), timeout=TERM_GRACE_SEC)
-            return
-        except TimeoutError:
-            with suppress(ProcessLookupError, PermissionError):
-                killpg(pgid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    # start_new_session makes the child's PID the group ID, even after the leader exits.
+    with suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGTERM)
+        deadline = asyncio.get_running_loop().time() + TERM_GRACE_SEC
+        while asyncio.get_running_loop().time() < deadline:
+            os.killpg(proc.pid, 0)
+            await asyncio.sleep(TERM_POLL_SEC)
+        os.killpg(proc.pid, signal.SIGKILL)
     with suppress(ProcessLookupError, TimeoutError):
         await asyncio.wait_for(proc.wait(), timeout=TERMINATE_WAIT_SEC)
 
@@ -137,24 +136,28 @@ async def _is_port_open(host: str, port: int) -> bool:
 
 
 async def _is_backend_healthy(host: str, port: int) -> bool:
+    import httpx
+
     try:
-        conn = asyncio.open_connection(host, port)
-        reader, writer = await asyncio.wait_for(conn, timeout=HTTP_PROBE_TIMEOUT_SEC)
-    except (OSError, TimeoutError):
+        async with (
+            asyncio.timeout(HTTP_PROBE_TIMEOUT_SEC),
+            httpx.AsyncClient(trust_env=False) as client,
+            client.stream("GET", f"http://{host}:{port}/api/health") as response,
+        ):
+            if response.status_code != HTTPStatus.OK:
+                return False
+            body = bytearray()
+            async for chunk in response.aiter_bytes():
+                if len(body) + len(chunk) > HTTP_READ_LIMIT:
+                    return False
+                body.extend(chunk)
+            payload: object = json.loads(body)
+            return (
+                isinstance(payload, dict)
+                and cast(dict[str, object], payload).get("app") == "agent-harness"
+            )
+    except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
         return False
-    try:
-        req = f"GET /api/health HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n"
-        writer.write(req.encode("ascii"))
-        await writer.drain()
-        raw = await asyncio.wait_for(reader.read(HTTP_READ_LIMIT), timeout=HTTP_PROBE_TIMEOUT_SEC)
-        text = raw.decode("utf-8", errors="replace")
-        return " 200 " in text.splitlines()[0] and '"agent-harness"' in text
-    except (OSError, TimeoutError, IndexError):
-        return False
-    finally:
-        writer.close()
-        with suppress(OSError):
-            await writer.wait_closed()
 
 
 async def _wait_for_ports(
@@ -170,19 +173,19 @@ async def _wait_for_ports(
         if be_ok and await _is_port_open(DEFAULT_HOST, FRONTEND_PORT):
             return
         await asyncio.sleep(POLL_INTERVAL_SEC)
-    raise RuntimeError(
-        f"Timed out waiting for {host}:{backend_port} and {DEFAULT_HOST}:{FRONTEND_PORT}"
-    )
+    raise RuntimeError(f"Timed out waiting for {host}:{backend_port} and :{FRONTEND_PORT}")
 
 
 async def _prepare_dev_env(args: argparse.Namespace) -> dict[str, str]:
+    if not MIN_PORT <= args.port <= MAX_PORT:
+        raise RuntimeError(f"Port must be between {MIN_PORT} and {MAX_PORT}: {args.port}")
     if not args.web_only and args.port != DEFAULT_BACKEND_PORT:
         raise RuntimeError("Custom --port is only supported with --web-only (Tauri CSP pins 18420)")
     env = _build_env()
-    if await _is_port_open(args.host, args.port):
-        raise RuntimeError(f"Backend port {args.host}:{args.port} is already in use")
-    if await _is_port_open(DEFAULT_HOST, FRONTEND_PORT):
-        raise RuntimeError(f"Frontend port {DEFAULT_HOST}:{FRONTEND_PORT} is already in use")
+    for port_num, name in ((args.port, "Backend"), (FRONTEND_PORT, "Frontend")):
+        host_chk = args.host if name == "Backend" else DEFAULT_HOST
+        if await _is_port_open(host_chk, port_num):
+            raise RuntimeError(f"{name} port {host_chk}:{port_num} is already in use")
     if not args.web_only:
         triple = await _detect_host_triple(env)
         await asyncio.to_thread(ensure_sidecar_placeholder, BINARIES_DIR, triple)
@@ -191,16 +194,8 @@ async def _prepare_dev_env(args: argparse.Namespace) -> dict[str, str]:
 
 async def _run_dev(args: argparse.Namespace) -> int:
     env = await _prepare_dev_env(args)
-    be_cmd = [
-        sys.executable,
-        str(BACKEND_DIR / "main.py"),
-        "--host",
-        args.host,
-        "--port",
-        str(args.port),
-        "--parent-pid",
-        str(os.getpid()),
-    ]
+    be_cmd = [sys.executable, str(BACKEND_DIR / "main.py"), "--host", args.host]
+    be_cmd += ["--port", str(args.port), "--parent-pid", str(os.getpid())]
     if args.workspace:
         be_cmd.extend(["--workspace", args.workspace])
     fe_env = {**env, "VITE_HARNESS_API_URL": f"http://{args.host}:{args.port}"}
@@ -238,7 +233,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Start Agent Harness dev environment")
     parser.add_argument("--web-only", action="store_true", help="Run without Tauri")
     parser.add_argument("--workspace", default=None, help="Initial workspace path")
-    parser.add_argument("--host", default=DEFAULT_HOST)
+    parser.add_argument("--host", choices=(DEFAULT_HOST, "localhost"), default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_BACKEND_PORT)
     with suppress(KeyboardInterrupt, asyncio.CancelledError):
         return asyncio.run(_run_dev(parser.parse_args()))

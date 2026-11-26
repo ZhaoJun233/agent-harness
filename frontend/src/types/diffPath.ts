@@ -28,6 +28,23 @@ function decodeEscapedToken(
   return { byte: ch.charCodeAt(0) & 0xff, next: index + 1 };
 }
 
+function consumeGitPathToken(
+  inner: string,
+  index: number,
+  bytes: number[],
+  encoder: TextEncoder,
+): number {
+  if (inner[index] === "\\" && index + 1 < inner.length) {
+    const decoded = decodeEscapedToken(inner, index + 1);
+    bytes.push(decoded.byte);
+    return decoded.next;
+  }
+  const cp = inner.codePointAt(index);
+  if (cp === undefined) return index + 1;
+  bytes.push(...encoder.encode(String.fromCodePoint(cp)));
+  return index + (cp > 0xffff ? 2 : 1);
+}
+
 export function unquoteGitPath(raw: string): string {
   const trimmed = raw.replace(/\t+$/, "");
   if (trimmed.length < 2 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) {
@@ -38,15 +55,7 @@ export function unquoteGitPath(raw: string): string {
   const encoder = new TextEncoder();
   let i = 0;
   while (i < inner.length) {
-    const ch = inner[i];
-    if (ch === "\\" && i + 1 < inner.length) {
-      const decoded = decodeEscapedToken(inner, i + 1);
-      bytes.push(decoded.byte);
-      i = decoded.next;
-    } else if (ch !== undefined) {
-      bytes.push(...encoder.encode(ch));
-      i += 1;
-    }
+    i = consumeGitPathToken(inner, i, bytes, encoder);
   }
   return new TextDecoder("utf-8").decode(new Uint8Array(bytes));
 }
@@ -95,4 +104,74 @@ export function extractBlockStatus(headLines: readonly string[]): DiffFileStat["
   if (headLines.some((ln) => ln.startsWith("deleted file mode"))) return "deleted";
   if (headLines.some((ln) => ln.startsWith("rename from "))) return "renamed";
   return "modified";
+}
+
+export interface DiffDrawerTarget {
+  readonly key: string;
+  readonly worktreeId: string | null;
+  readonly taskId: string | null;
+  readonly title: string;
+}
+
+export type DrawerTab = "diff" | "log";
+export type DrawerFeedback = { readonly ok: boolean; readonly text: string };
+export type DrawerSyncDecision =
+  | "reset"
+  | "load_new"
+  | "clear_worktree"
+  | "clear_task"
+  | "reload_worktree"
+  | "noop";
+
+export function decideDrawerSyncAction(
+  openKey: string | null,
+  targetKey: string | null,
+  prevWorktreeId: string | null,
+  nextWorktreeId: string | null,
+  prevTaskId: string | null = null,
+  nextTaskId: string | null = null,
+): DrawerSyncDecision {
+  if (targetKey === null) return "reset";
+  if (openKey !== targetKey) return "load_new";
+  if (prevWorktreeId !== nextWorktreeId) {
+    return nextWorktreeId === null ? "clear_worktree" : "reload_worktree";
+  }
+  if (prevTaskId !== nextTaskId) {
+    return nextTaskId === null ? "clear_task" : "reload_worktree";
+  }
+  return "noop";
+}
+
+export function summarizeSettledResults<TDiff, TLog>(
+  diffResult: PromiseSettledResult<TDiff | null>,
+  logResult: PromiseSettledResult<TLog | null>,
+  onDiff: (val: TDiff) => {
+    readonly baseCommit: string | null;
+    readonly files: readonly import("./diff").ParsedDiffFile[];
+  },
+  onLog: (val: TLog) => string,
+  errMsg: (reason: unknown, fallback: string) => string,
+): {
+  readonly baseCommit: string | null;
+  readonly files: readonly import("./diff").ParsedDiffFile[];
+  readonly log: string;
+  readonly errorText: string | null;
+} {
+  const errors: string[] = [];
+  let baseCommit: string | null = null;
+  let files: readonly import("./diff").ParsedDiffFile[] = [];
+  let log = "";
+  if (diffResult.status === "fulfilled" && diffResult.value) {
+    const parsed = onDiff(diffResult.value);
+    baseCommit = parsed.baseCommit;
+    files = parsed.files;
+  } else if (diffResult.status === "rejected") {
+    errors.push(`Diff: ${errMsg(diffResult.reason, "加载变更失败")}`);
+  }
+  if (logResult.status === "fulfilled" && logResult.value) {
+    log = onLog(logResult.value);
+  } else if (logResult.status === "rejected") {
+    errors.push(`日志: ${errMsg(logResult.reason, "加载日志失败")}`);
+  }
+  return { baseCommit, files, log, errorText: errors.length > 0 ? errors.join("；") : null };
 }

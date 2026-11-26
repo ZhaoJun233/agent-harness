@@ -27,6 +27,8 @@ def test_policy_rule_classifications(tmp_path: Path) -> None:
         'curl -sS -X POST http://127.0.0.1:18420/api/policy/check -d "{}"', wt, ws, wt
     )
     assert safe_loopback.risk_level == RiskLevel.SAFE
+    other_port = evaluate_command("curl -d test http://127.0.0.1:18420", wt, ws, wt, 18421)
+    assert other_port.risk_level == RiskLevel.REQUIRES_APPROVAL
 
     escape_parent = evaluate_command("cat ../../secret.txt", wt, ws, wt)
     assert escape_parent.risk_level == RiskLevel.REQUIRES_APPROVAL

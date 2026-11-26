@@ -190,7 +190,8 @@ class PtyRunner:
         on_verifying: Callable[[], Awaitable[bool | None]] | None = None,
         on_spawned: Callable[[int | None], Awaitable[None]] | None = None,
     ) -> PtyRunResult:
-        self._killed = False
+        if self._killed:
+            return PtyRunResult(main_exit_code=1, killed=True)
         self._running = True
         try:
             main_code, main_to, main_out = await self._run_main_pty(spec, on_output, on_spawned)

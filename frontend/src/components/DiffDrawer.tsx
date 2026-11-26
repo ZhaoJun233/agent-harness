@@ -63,6 +63,19 @@ interface DiffDrawerProps {
   readonly onMutated: () => Promise<void>;
 }
 
+function formatDrawerSubtitle(
+  activeWorktreeId: string | null,
+  taskId: string | null,
+  baseCommit: string | null,
+): string {
+  const scope = activeWorktreeId
+    ? `Worktree: ${activeWorktreeId}`
+    : taskId
+      ? "无隔离区（仅日志）"
+      : "无隔离区";
+  return baseCommit ? `${scope} · Base ${baseCommit.slice(0, 7)}` : scope;
+}
+
 export function DiffDrawer({ target, onClose, onMutated }: DiffDrawerProps) {
   const {
     activeWorktreeId,
@@ -93,8 +106,7 @@ export function DiffDrawer({ target, onClose, onMutated }: DiffDrawerProps) {
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-slate-100">{target.title}</h2>
             <p className="mt-0.5 font-mono text-[11px] text-slate-400">
-              {activeWorktreeId ? `Worktree: ${activeWorktreeId}` : "无隔离区（仅日志）"}
-              {baseCommit ? ` · Base ${baseCommit.slice(0, 7)}` : ""}
+              {formatDrawerSubtitle(activeWorktreeId, target.taskId, baseCommit)}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -169,7 +181,7 @@ export function DiffDrawer({ target, onClose, onMutated }: DiffDrawerProps) {
           <div className="flex items-center justify-end gap-2.5 border-t border-slate-800 px-5 py-3">
             <button
               type="button"
-              disabled={actionBusy}
+              disabled={loading || actionBusy}
               onClick={() => void removeWorktree()}
               className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
             >
@@ -177,7 +189,7 @@ export function DiffDrawer({ target, onClose, onMutated }: DiffDrawerProps) {
             </button>
             <button
               type="button"
-              disabled={actionBusy}
+              disabled={loading || actionBusy}
               onClick={() => void mergeWorktree()}
               className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
             >

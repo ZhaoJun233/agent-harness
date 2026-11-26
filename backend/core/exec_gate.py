@@ -2,20 +2,43 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Literal
 
+from pydantic import BaseModel, ConfigDict
+
 from core.events import EventBus
 from core.git_ops import is_branch_merged_into_head, resolve_dependency_base
+from core.local_endpoint import DEFAULT_PORT
 from core.policy import PolicyProxy, PolicySubject
 from core.policy_rules import evaluate_command
 from core.pty_runner import PtyRunResult
+from core.slot_registry import SlotRegistry
+from core.terminal_hub import TerminalHub
+from core.worktree import WorktreeManager
 from db.blackboard import BlackboardDB
 from models.errors import HTTP_FORBIDDEN, ErrorCode, HarnessError
 from models.requests import StartAgentRequest, TaskPatch
 from models.schemas import AgentStatus, CliPresetId, RiskLevel, TaskSpec, TaskStatus
 from models.ws import TaskUpdatedEvent
+
+DEFAULT_SLOTS = ("agent-1", "agent-2", "agent-3", "agent-4")
+IDLE_POLL_SEC = 0.35
+DEFER_BACKOFF_SEC = 0.25
+
+
+class OrchestratorDeps(BaseModel):
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    db: BlackboardDB
+    worktrees: WorktreeManager
+    hub: TerminalHub
+    policy: PolicyProxy
+    events: EventBus
+    slots: SlotRegistry
+    api_port: int = DEFAULT_PORT
 
 
 async def _evaluate_and_wait(
@@ -80,7 +103,9 @@ async def prepare_manual_start(
 ) -> tuple[str | None, AgentStatus]:
     wt_root = repo_root / ".harness" / "worktrees" / agent_id if req.use_worktree else None
     eval_cwd = wt_root if wt_root is not None else repo_root
-    ensure_verify_cmd_not_blocked(req.verify_cmd, eval_cwd, repo_root, wt_root)
+    await asyncio.to_thread(
+        ensure_verify_cmd_not_blocked, req.verify_cmd, eval_cwd, repo_root, wt_root
+    )
     if req.preset_id != CliPresetId.CUSTOM or not req.custom_cmd:
         return None, AgentStatus.RUNNING
     subject = PolicySubject(
@@ -151,3 +176,9 @@ async def defer_claimed_task(
     reverted = await db.update_task(task.task_id, patch)
     await events.publish(TaskUpdatedEvent(payload=reverted))
     return "deferred"
+
+
+def ensure_custom_cmd_allowed(custom_cmd: str, repo_root: Path, api_port: int) -> None:
+    decision = evaluate_command(custom_cmd, repo_root, repo_root, None, api_port)
+    if decision.risk_level == RiskLevel.BLOCKED:
+        raise HarnessError(ErrorCode.FORBIDDEN, decision.reason, HTTP_FORBIDDEN)

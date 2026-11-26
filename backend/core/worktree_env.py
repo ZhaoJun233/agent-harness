@@ -198,17 +198,17 @@ def _remove_copied_file_sync(target: Path) -> None:
 
 
 def _clear_worktree_links_sync(
-    worktree_path: Path, links: tuple[str, ...], copied: tuple[str, ...]
+    wt_path: Path, links: tuple[str, ...], copied: tuple[str, ...], sweep_all: bool
 ) -> None:
     for rel in links:
         if _is_safe_rel_entry(rel):
-            unlink_pointer_sync(worktree_path / rel)
+            unlink_pointer_sync(wt_path / rel)
     for rel in copied:
         if _is_safe_rel_entry(rel):
-            _remove_copied_file_sync(worktree_path / rel)
-    if not worktree_path.is_dir():
+            _remove_copied_file_sync(wt_path / rel)
+    if not sweep_all or not wt_path.is_dir():
         return
-    with os.scandir(worktree_path) as it:
+    with os.scandir(wt_path) as it:
         for entry in it:
             entry_path = Path(entry.path)
             if _is_link_or_junction(entry_path):
@@ -220,11 +220,10 @@ def _ungraft_sync(
 ) -> None:
     has_manifest = os.path.lexists(manifest_file)
     manifest, valid = _read_manifest_sync(manifest_file)
-    if valid:
-        links, copied = manifest.links, manifest.copied_files
-    else:
-        links, copied = _fallback_grafted_sync(repo_root)
-    _clear_worktree_links_sync(worktree_path, links, copied)
+    links, copied = (
+        (manifest.links, manifest.copied_files) if valid else _fallback_grafted_sync(repo_root)
+    )
+    _clear_worktree_links_sync(worktree_path, links, copied, sweep_all=remove_manifest)
     if not has_manifest:
         return
     if remove_manifest:

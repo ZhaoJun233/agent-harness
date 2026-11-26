@@ -158,6 +158,9 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
             else ["exec", "tsc", "--noEmit"]
         )
         steps.append(("tsc", _resolve_cmd("pnpm", tsc_args, env), fe_dir))
+        if (fe_dir / "tsconfig.test.json").is_file():
+            test_tsc = ["exec", "tsc", "-p", "tsconfig.test.json", "--noEmit"]
+            steps.append(("tsc-tests", _resolve_cmd("pnpm", test_tsc, env), fe_dir))
         has_tests = (fe_dir / "tests").is_dir()
         biome_targets = ["src", "tests"] if has_tests else ["src"]
         steps.append(

@@ -131,9 +131,9 @@ describe("protocol schemas", () => {
     expect(
       TerminalClientFrameSchema.safeParse({ type: "resize", cols: 120, rows: 40 }).success,
     ).toBe(true);
-    expect(
-      TerminalClientFrameSchema.safeParse({ type: "resize", cols: 0, rows: 40 }).success,
-    ).toBe(false);
+    expect(TerminalClientFrameSchema.safeParse({ type: "resize", cols: 0, rows: 40 }).success).toBe(
+      false,
+    );
     expect(
       ApprovalRequestSchema.safeParse({
         request_id: "r1",
@@ -155,9 +155,7 @@ describe("protocol schemas", () => {
     expect(SafeIdSchema.safeParse("agent-1").success).toBe(true);
     expect(SafeIdSchema.safeParse("../bad").success).toBe(false);
 
-    expect(
-      CreateTaskRequestSchema.safeParse({ title: "  ", prompt: "ok" }).success,
-    ).toBe(false);
+    expect(CreateTaskRequestSchema.safeParse({ title: "  ", prompt: "ok" }).success).toBe(false);
     expect(
       StartAgentRequestSchema.safeParse({ preset_id: "shell", custom_cmd: "echo hi" }).success,
     ).toBe(false);

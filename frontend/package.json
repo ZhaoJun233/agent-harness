@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "tsc -p tsconfig.app.json --noEmit && vite build",
-    "lint": "biome check src",
-    "format": "biome check --write src",
+    "lint": "biome check src tests",
+    "format": "biome check --write src tests",
     "test": "vitest run",
     "tauri": "tauri"
   },

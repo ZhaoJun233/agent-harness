@@ -207,10 +207,22 @@ class BlackboardDB:
             )
             return await self._require_task(conn, target_id)
 
-    async def update_task(self, task_id: str, patch: TaskPatch) -> TaskSpec:
+    async def update_task(
+        self,
+        task_id: str,
+        patch: TaskPatch,
+        expected_status: TaskStatus | None = None,
+    ) -> TaskSpec:
         assignments, values = _build_patch_sql(patch)
         async with self._immediate_tx() as conn:
-            await self._require_task(conn, task_id)
+            existing = await self._require_task(conn, task_id)
+            if expected_status is not None and existing.status != expected_status:
+                raise HarnessError(
+                    ErrorCode.CONFLICT,
+                    f"Task {task_id} status mismatch: expected {expected_status}, "
+                    f"got {existing.status}",
+                    HTTP_CONFLICT,
+                )
             sql_parts = [*assignments, "updated_at = ?"]
             sql_vals = [*values, _utc_now(), task_id]
             await conn.execute(

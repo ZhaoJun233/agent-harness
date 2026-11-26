@@ -9,4 +9,15 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          xterm: ["@xterm/xterm", "@xterm/addon-fit"],
+          react: ["react", "react-dom"],
+          zod: ["zod"],
+        },
+      },
+    },
+  },
 });

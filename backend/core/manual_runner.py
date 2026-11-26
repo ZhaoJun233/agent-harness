@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from core.exec_gate import gate_verify_command
+from core.exec_gate import gate_verify_command, prepare_manual_start
 from core.policy import PolicyProxy, PolicySubject
 from core.presets import PromptOptions, build_launch_spec
 from core.pty_runner import DEFAULT_COLS, DEFAULT_ROWS, PtyRunner, PtyRunResult, PtyRunSpec
@@ -24,6 +24,7 @@ class ManualSlotContext(BaseModel):
     worktrees: WorktreeManager
     hub: TerminalHub
     policy: PolicyProxy
+    api_port: int
     register_runner: Callable[[str, PtyRunner | None], None]
     emit_slot: Callable[[AgentSlotState], Awaitable[None]]
 
@@ -82,8 +83,12 @@ async def run_manual_slot(
                 )
                 return
         cwd, wt_id, wt_path = await _prepare_manual_cwd(ctx, agent_id, req)
-        launch = build_launch_spec(
-            req.preset_id, agent_id, PromptOptions(custom_cmd=req.custom_cmd)
+        launch = await asyncio.to_thread(
+            build_launch_spec,
+            req.preset_id,
+            agent_id,
+            PromptOptions(custom_cmd=req.custom_cmd),
+            ctx.api_port,
         )
         ctx.register_runner(agent_id, runner)
         dims = ctx.hub.bind_session(
@@ -175,3 +180,25 @@ async def run_manual_slot(
         ctx.hub.bind_session(
             SessionBinding(agent_id=agent_id, workspace_root=ctx.worktrees.repo_root), None
         )
+
+
+async def prepare_and_spawn_manual(
+    ctx: ManualSlotContext,
+    agent_id: str,
+    req: StartAgentRequest,
+    worker_tasks: dict[str, asyncio.Task[None]],
+) -> AgentSlotState:
+    approval_id, init_status = await prepare_manual_start(
+        ctx.policy, ctx.worktrees.repo_root, agent_id, req
+    )
+    slot = AgentSlotState(agent_id=agent_id, status=init_status, preset_id=req.preset_id)
+    try:
+        await ctx.emit_slot(slot)
+        worker_tasks[agent_id] = asyncio.create_task(
+            run_manual_slot(ctx, agent_id, req, approval_id)
+        )
+    except BaseException:
+        if approval_id is not None:
+            await asyncio.shield(ctx.policy.clear_scope(agent_id=agent_id))
+        raise
+    return slot

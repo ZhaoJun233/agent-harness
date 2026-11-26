@@ -21,17 +21,21 @@ function fallbackExecCopy(text: string): boolean {
   return ok;
 }
 
-function copyTextWithFallback(text: string, onDone: () => void): void {
+function copyTextWithFallback(text: string, onDone: () => void, onFallbackFocus: () => void): void {
   if (navigator.clipboard?.writeText) {
     void navigator.clipboard
       .writeText(text)
       .then(onDone)
       .catch(() => {
-        if (fallbackExecCopy(text)) onDone();
+        const copied = fallbackExecCopy(text);
+        onFallbackFocus();
+        if (copied) onDone();
       });
     return;
   }
-  if (fallbackExecCopy(text)) onDone();
+  const copied = fallbackExecCopy(text);
+  onFallbackFocus();
+  if (copied) onDone();
 }
 
 function isPlainCtrlC(event: KeyboardEvent): boolean {
@@ -48,10 +52,15 @@ function isPasteChord(event: KeyboardEvent): boolean {
 
 function copySelection(term: Terminal, isAlive: () => boolean): void {
   if (!term.hasSelection()) return;
-  copyTextWithFallback(term.getSelection(), () => {
-    if (isAlive()) term.clearSelection();
-  });
-  if (!navigator.clipboard?.writeText && isAlive()) term.focus();
+  copyTextWithFallback(
+    term.getSelection(),
+    () => {
+      if (isAlive()) term.clearSelection();
+    },
+    () => {
+      if (isAlive()) term.focus();
+    },
+  );
 }
 
 function handleCopyKey(term: Terminal, event: KeyboardEvent, isAlive: () => boolean): boolean {

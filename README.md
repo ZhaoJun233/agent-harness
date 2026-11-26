@@ -31,6 +31,8 @@ uv run --project backend python scripts/dev.py
 ```bash
 # 方式 A：一键并行拉起前后端（不启动 Tauri 桌面壳）
 uv run --project backend python scripts/dev.py --web-only
+# 自定义后端端口（前端和 CLI Hook 会使用同一端口）
+uv run --project backend python scripts/dev.py --web-only --port 18421
 
 # 方式 B：分终端启动
 # 终端 1：启动 Python 编排后端
@@ -60,12 +62,12 @@ uv run --project backend --group packaging python scripts/build_sidecar.py
 
 ## 5. 外部 CLI Hook 安全网关配置说明
 
-除内置终端行级拦截外，外部 CLI（如 Claude Code `PreToolUse` Hook 或自定义包装脚本）可在执行 Shell 命令前调用本地审批网关 `POST http://127.0.0.1:18420/api/policy/check`：
+除内置终端行级拦截外，外部 CLI（如 Claude Code `PreToolUse` Hook 或自定义包装脚本）可在执行 Shell 命令前调用本地审批网关。内置预设启动的进程从 `HARNESS_API_URL` 取得实际服务地址；默认地址为 `http://127.0.0.1:18420`。
 
 - **必传请求头**：`X-Harness-Client: cli-hook` 与 `Content-Type: application/json`（内置预设拉起子进程时会自动注入相关环境变量）
 - **请求示例**：
   ```bash
-  curl -sS -X POST http://127.0.0.1:18420/api/policy/check \
+  curl -sS -X POST "${HARNESS_API_URL:-http://127.0.0.1:18420}/api/policy/check" \
     -H "Content-Type: application/json" \
     -H "X-Harness-Client: cli-hook" \
     -d '{
