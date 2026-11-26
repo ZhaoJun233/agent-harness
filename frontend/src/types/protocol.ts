@@ -1,0 +1,188 @@
+import { z } from "zod";
+
+export const ErrorCodeSchema = z.enum([
+  "VALIDATION_ERROR",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "CONFLICT",
+  "GIT_ERROR",
+  "PROCESS_ERROR",
+  "INTERNAL_ERROR",
+]);
+export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
+
+export const ErrorResponseSchema = z
+  .object({
+    code: ErrorCodeSchema,
+    message: z.string(),
+  })
+  .readonly();
+export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;
+
+export const TaskStatusSchema = z.enum([
+  "PENDING",
+  "RUNNING",
+  "WAITING_APPROVAL",
+  "VERIFYING",
+  "COMPLETED",
+  "FAILED",
+]);
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+
+export const AgentStatusSchema = z.enum([
+  "IDLE",
+  "RUNNING",
+  "WAITING_APPROVAL",
+  "VERIFYING",
+  "STOPPED",
+  "FAILED",
+]);
+export type AgentStatus = z.infer<typeof AgentStatusSchema>;
+
+export const RiskLevelSchema = z.enum(["SAFE", "REQUIRES_APPROVAL", "BLOCKED"]);
+export type RiskLevel = z.infer<typeof RiskLevelSchema>;
+
+export const CliPresetIdSchema = z.enum(["claude", "codex", "gemini", "shell", "custom"]);
+export type CliPresetId = z.infer<typeof CliPresetIdSchema>;
+
+export const TaskSpecSchema = z
+  .object({
+    task_id: z.string(),
+    title: z.string(),
+    prompt: z.string(),
+    verify_cmd: z.string().nullable(),
+    depends_on: z.array(z.string()).readonly(),
+    status: TaskStatusSchema,
+    assigned_agent_id: z.string().nullable(),
+    worktree_id: z.string().nullable(),
+    worktree_path: z.string().nullable(),
+    base_commit: z.string().nullable(),
+    attempt_count: z.number().int().nonnegative(),
+    summary_result: z.string().nullable(),
+    created_at: z.string(),
+    updated_at: z.string(),
+  })
+  .readonly();
+export type TaskSpec = z.infer<typeof TaskSpecSchema>;
+
+export const WorktreeInfoSchema = z
+  .object({
+    worktree_id: z.string(),
+    branch: z.string(),
+    worktree_path: z.string(),
+    base_commit: z.string(),
+    grafted_paths: z.array(z.string()).readonly(),
+  })
+  .readonly();
+export type WorktreeInfo = z.infer<typeof WorktreeInfoSchema>;
+
+export const DiffFileStatSchema = z
+  .object({
+    path: z.string(),
+    additions: z.number().int().nonnegative(),
+    deletions: z.number().int().nonnegative(),
+    status: z.enum(["modified", "added", "deleted", "renamed"]),
+  })
+  .readonly();
+export type DiffFileStat = z.infer<typeof DiffFileStatSchema>;
+
+export const MergeResultSchema = z
+  .object({
+    worktree_id: z.string(),
+    merged: z.boolean(),
+    target_branch: z.string(),
+    merge_commit: z.string().nullable(),
+    detail: z.string(),
+  })
+  .readonly();
+export type MergeResult = z.infer<typeof MergeResultSchema>;
+
+export const AgentSlotStateSchema = z
+  .object({
+    agent_id: z.string(),
+    status: AgentStatusSchema,
+    pid: z.number().int().nullable(),
+    current_task_id: z.string().nullable(),
+    preset_id: CliPresetIdSchema,
+    worktree_id: z.string().nullable(),
+    worktree_path: z.string().nullable(),
+    last_error: z.string().nullable(),
+  })
+  .readonly();
+export type AgentSlotState = z.infer<typeof AgentSlotStateSchema>;
+
+export const ApprovalRequestSchema = z
+  .object({
+    request_id: z.string(),
+    agent_id: z.string(),
+    task_id: z.string().nullable(),
+    action_type: z.string(),
+    command: z.string(),
+    cwd: z.string(),
+    reason: z.string(),
+    approved: z.boolean().nullable(),
+    allow_task_similar: z.boolean(),
+    created_at: z.string(),
+  })
+  .readonly();
+export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
+
+export const WorkspaceInfoSchema = z
+  .object({
+    repo_root: z.string(),
+    branch: z.string().nullable(),
+    head_commit: z.string().nullable(),
+    is_git_repo: z.boolean(),
+    recent_workspaces: z.array(z.string()).readonly(),
+  })
+  .readonly();
+export type WorkspaceInfo = z.infer<typeof WorkspaceInfoSchema>;
+
+export const DirectoryEntrySchema = z
+  .object({
+    name: z.string(),
+    path: z.string(),
+    is_git_repo: z.boolean(),
+  })
+  .readonly();
+export type DirectoryEntry = z.infer<typeof DirectoryEntrySchema>;
+
+export const CliPresetStatusSchema = z
+  .object({
+    preset_id: CliPresetIdSchema,
+    label: z.string(),
+    executable: z.string(),
+    available: z.boolean(),
+    resolved_path: z.string().nullable(),
+  })
+  .readonly();
+export type CliPresetStatus = z.infer<typeof CliPresetStatusSchema>;
+
+export const WsEventSchema = z
+  .discriminatedUnion("type", [
+    z.object({ type: z.literal("agent_status"), payload: AgentSlotStateSchema }),
+    z.object({ type: z.literal("task_updated"), payload: TaskSpecSchema }),
+    z.object({
+      type: z.literal("task_deleted"),
+      payload: z.object({ task_id: z.string() }).readonly(),
+    }),
+    z.object({ type: z.literal("approval_required"), payload: ApprovalRequestSchema }),
+    z.object({ type: z.literal("approval_resolved"), payload: ApprovalRequestSchema }),
+    z.object({ type: z.literal("workspace_changed"), payload: WorkspaceInfoSchema }),
+  ])
+  .readonly();
+export type WsEvent = z.infer<typeof WsEventSchema>;
+
+export const TerminalClientFrameSchema = z
+  .discriminatedUnion("type", [
+    z.object({ type: z.literal("input"), data: z.string() }),
+    z.object({
+      type: z.literal("resize"),
+      cols: z.number().int().min(1).max(1000),
+      rows: z.number().int().min(1).max(1000),
+    }),
+  ])
+  .readonly();
+export type TerminalClientFrame = z.infer<typeof TerminalClientFrameSchema>;
+
+export type WsConnectionState = "connecting" | "open" | "reconnecting" | "closed";
