@@ -5,6 +5,7 @@ import {
   type DiffDrawerTarget,
   type DrawerFeedback,
   type DrawerSyncDecision,
+  type DrawerSyncSnapshot,
   type DrawerTab,
   decideDrawerSyncAction,
   summarizeSettledResults,
@@ -14,6 +15,7 @@ export {
   type DiffDrawerTarget,
   type DrawerFeedback,
   type DrawerSyncDecision,
+  type DrawerSyncSnapshot,
   type DrawerTab,
   decideDrawerSyncAction,
 };
@@ -145,14 +147,17 @@ export function useWorktreeDiff(target: DiffDrawerTarget | null, onMutated: () =
 
   useEffect(() => {
     const prevTaskId = syncedTaskIdRef.current;
-    const action = decideDrawerSyncAction(
-      openKeyRef.current,
-      targetKey,
-      syncedWtRef.current,
-      targetWorktreeId,
-      prevTaskId,
-      targetTaskId,
-    );
+    const prev: DrawerSyncSnapshot = {
+      key: openKeyRef.current,
+      worktreeId: syncedWtRef.current,
+      taskId: prevTaskId,
+    };
+    const next: DrawerSyncSnapshot = {
+      key: targetKey,
+      worktreeId: targetWorktreeId,
+      taskId: targetTaskId,
+    };
+    const action = decideDrawerSyncAction(prev, next);
     openKeyRef.current = targetKey;
     syncedWtRef.current = targetWorktreeId;
     syncedTaskIdRef.current = targetTaskId;

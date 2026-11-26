@@ -64,6 +64,7 @@ export const TaskSpecSchema = z
     worktree_id: z.string().nullable(),
     worktree_path: z.string().nullable(),
     base_commit: z.string().nullable(),
+    snapshot_commit: z.string().nullable().optional().default(null),
     attempt_count: z.number().int().nonnegative(),
     summary_result: z.string().nullable(),
     created_at: z.string(),

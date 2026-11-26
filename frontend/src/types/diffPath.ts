@@ -123,21 +123,23 @@ export type DrawerSyncDecision =
   | "reload_worktree"
   | "noop";
 
+export interface DrawerSyncSnapshot {
+  readonly key: string | null;
+  readonly worktreeId: string | null;
+  readonly taskId: string | null;
+}
+
 export function decideDrawerSyncAction(
-  openKey: string | null,
-  targetKey: string | null,
-  prevWorktreeId: string | null,
-  nextWorktreeId: string | null,
-  prevTaskId: string | null = null,
-  nextTaskId: string | null = null,
+  prev: DrawerSyncSnapshot,
+  next: DrawerSyncSnapshot,
 ): DrawerSyncDecision {
-  if (targetKey === null) return "reset";
-  if (openKey !== targetKey) return "load_new";
-  if (prevWorktreeId !== nextWorktreeId) {
-    return nextWorktreeId === null ? "clear_worktree" : "reload_worktree";
+  if (next.key === null) return "reset";
+  if (prev.key !== next.key) return "load_new";
+  if (prev.worktreeId !== next.worktreeId) {
+    return next.worktreeId === null ? "clear_worktree" : "reload_worktree";
   }
-  if (prevTaskId !== nextTaskId) {
-    return nextTaskId === null ? "clear_task" : "reload_worktree";
+  if (prev.taskId !== next.taskId) {
+    return next.taskId === null ? "clear_task" : "reload_worktree";
   }
   return "noop";
 }

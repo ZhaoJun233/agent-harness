@@ -52,7 +52,7 @@ class TaskExecContext(BaseModel):
     hub: TerminalHub
     policy: PolicyProxy
     api_port: int
-    register_runner: Callable[[str, PtyRunner | None], None]
+    register_runner: Callable[[str, PtyRunner | None, PtyRunner | None], None]
     update_slot: Callable[[AgentSlotState], Awaitable[None]]
 
 
@@ -98,7 +98,7 @@ async def _run_round(
         ctx.api_port,
     )
     runner = PtyRunner()
-    ctx.register_runner(agent_id, runner)
+    ctx.register_runner(agent_id, runner, None)
     dims = ctx.hub.bind_session(
         SessionBinding(
             agent_id=agent_id,
@@ -164,22 +164,26 @@ async def _run_round(
     try:
         return await runner.run(spec, _on_output, _on_verifying, _on_spawned)
     finally:
-        ctx.register_runner(agent_id, None)
+        ctx.register_runner(agent_id, None, runner)
         ctx.hub.bind_session(
-            SessionBinding(agent_id=agent_id, workspace_root=ctx.worktrees.repo_root), None
+            SessionBinding(agent_id=agent_id, workspace_root=ctx.worktrees.repo_root), None, runner
         )
 
 
 async def _finalize_task(
     ctx: TaskExecContext, task: TaskSpec, wt: WorktreeInfo | None, detail: str, ok: bool
 ) -> TaskExecOutcome:
+    snap_sha: str | None = None
     if ok and wt is not None:
         msg = f"chore(harness): complete task {task.task_id}"
-        await create_snapshot_commit(Path(wt.worktree_path), msg, wt.grafted_paths)
+        snap_sha = await create_snapshot_commit(Path(wt.worktree_path), msg, wt.grafted_paths)
     status = TaskStatus.COMPLETED if ok else TaskStatus.FAILED
-    updated = await ctx.db.update_task(
-        task.task_id, TaskPatch(status=status, summary_result=detail)
+    patch = (
+        TaskPatch(status=status, snapshot_commit=snap_sha, summary_result=detail)
+        if ok
+        else TaskPatch(status=status, summary_result=detail)
     )
+    updated = await ctx.db.update_task(task.task_id, patch)
     await ctx.events.publish(TaskUpdatedEvent(payload=updated))
     return "completed" if ok else "failed"
 
@@ -213,6 +217,8 @@ async def execute_claimed_task(
     ctx: TaskExecContext, agent_id: str, task: TaskSpec, config: OrchestratorConfig
 ) -> TaskExecOutcome:
     settled = False
+    wt: WorktreeInfo | None = None
+    wt_persisted = False
     try:
         try:
             base_ref = await resolve_task_base_ref(ctx.db, ctx.worktrees.repo_root, task.depends_on)
@@ -222,21 +228,20 @@ async def execute_claimed_task(
                 return await defer_claimed_task(ctx.db, ctx.events, task)
             return await _finalize_task(ctx, task, None, exc.message, False)
         wt = await ctx.worktrees.create_worktree(task.task_id, base_ref=base_ref)
-        await _emit_slot(
-            ctx,
-            agent_id,
-            AgentStatus.RUNNING,
-            (config.preset_id, task.task_id, wt.worktree_path, None),
-        )
         patch = TaskPatch(
             worktree_id=wt.worktree_id, worktree_path=wt.worktree_path, base_commit=wt.base_commit
         )
         active = await ctx.db.update_task(task.task_id, patch)
+        wt_persisted = True
         await ctx.events.publish(TaskUpdatedEvent(payload=active))
+        meta = (config.preset_id, task.task_id, wt.worktree_path, None)
+        await _emit_slot(ctx, agent_id, AgentStatus.RUNNING, meta)
         outcome = await _execute_rounds(ctx, agent_id, active, wt, config)
         settled = True
         return outcome
     except BaseException as exc:
+        if wt is not None and not wt_persisted:
+            await asyncio.shield(ctx.worktrees.remove_worktree(wt.worktree_id))
         if not settled:
             await asyncio.shield(_finalize_task(ctx, task, None, str(exc) or "Cancelled", False))
         raise

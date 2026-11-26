@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import ctypes
 import errno
@@ -16,10 +15,8 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 
 from api.listener import bind_listener
 from api.routes_agents import hook_router as agents_hook_router
@@ -27,24 +24,17 @@ from api.routes_agents import router as agents_router
 from api.routes_tasks import router as tasks_router
 from api.routes_workspace import public_router as workspace_public_router
 from api.routes_workspace import router as workspace_router
-from api.security import CORS_ORIGIN_REGEX
+from api.security import ALLOWED_ORIGINS
+from api.watchdog import parse_args as _parse_args
+from api.watchdog import register_exception_handlers
 from api.ws import router as ws_router
-from core.local_endpoint import DEFAULT_HOST, DEFAULT_PORT
+from core.local_endpoint import DEFAULT_PORT
 from core.runtime import WorkspaceRuntime
-from models.errors import (
-    HTTP_BAD_REQUEST,
-    HTTP_INTERNAL_ERROR,
-    ErrorCode,
-    ErrorResponse,
-    HarnessError,
-)
 
 WATCHDOG_POLL_SEC = 0.25
 BIND_RETRY_TIMEOUT_SEC = 3.0
 BIND_RETRY_INTERVAL_SEC = 0.15
 GRACEFUL_SHUTDOWN_SEC = 2
-MIN_PORT = 1
-MAX_PORT = 65535
 WIN_SYNCHRONIZE = 0x00100000
 WIN_WAIT_TIMEOUT = 0x00000102
 WIN_ERROR_ACCESS_DENIED = 5
@@ -60,13 +50,18 @@ def _is_dir_writable_sync(path: Path) -> bool:
         return False
 
 
-def _default_user_workspace() -> Path:
+def _default_user_data_dir() -> Path:
     if sys.platform == "win32":
         local_app = os.environ.get("LOCALAPPDATA", "").strip()
         base = Path(local_app) / "AgentHarness" if local_app else Path.home() / ".agent-harness"
     else:
         base = Path.home() / ".agent-harness"
-    workspace = base / "workspace"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def _default_user_workspace() -> Path:
+    workspace = _default_user_data_dir() / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
     return workspace
 
@@ -118,31 +113,17 @@ def is_parent_alive_sync(parent_pid: int) -> bool:
         return True
 
 
-def _register_exception_handlers(app: FastAPI) -> None:
-    @app.exception_handler(HarnessError)
-    async def _harness_error_handler(_request: Request, exc: HarnessError) -> JSONResponse:
-        body = ErrorResponse(code=exc.code, message=exc.message)
-        return JSONResponse(status_code=exc.status_code, content=body.model_dump())
-
-    @app.exception_handler(RequestValidationError)
-    async def _validation_error_handler(
-        _request: Request, exc: RequestValidationError
-    ) -> JSONResponse:
-        body = ErrorResponse(code=ErrorCode.VALIDATION_ERROR, message=str(exc))
-        return JSONResponse(status_code=HTTP_BAD_REQUEST, content=body.model_dump())
-
-    @app.exception_handler(Exception)
-    async def _fallback_error_handler(_request: Request, _exc: Exception) -> JSONResponse:
-        body = ErrorResponse(code=ErrorCode.INTERNAL_ERROR, message="Internal server error")
-        return JSONResponse(status_code=HTTP_INTERNAL_ERROR, content=body.model_dump())
-
-
-def create_app(initial_workspace: Path | None = None, api_port: int = DEFAULT_PORT) -> FastAPI:
+def create_app(
+    initial_workspace: Path | None = None,
+    api_port: int = DEFAULT_PORT,
+    parent_pid: int | None = None,
+    recent_store_path: Path | None = None,
+) -> FastAPI:
     workspace = initial_workspace or Path.cwd()
 
     @asynccontextmanager
     async def _lifespan(app_instance: FastAPI) -> AsyncGenerator[None, None]:
-        runtime = WorkspaceRuntime(workspace, api_port)
+        runtime = WorkspaceRuntime(workspace, api_port, parent_pid, recent_store_path)
         app_instance.state.runtime = runtime
         await runtime.startup()
         try:
@@ -153,12 +134,12 @@ def create_app(initial_workspace: Path | None = None, api_port: int = DEFAULT_PO
     app = FastAPI(title="Agent Harness Backend", version="0.1.0", lifespan=_lifespan)
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=CORS_ORIGIN_REGEX,
+        allow_origins=sorted(ALLOWED_ORIGINS),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["Content-Type", "X-Harness-Client"],
     )
-    _register_exception_handlers(app)
+    register_exception_handlers(app)
     app.include_router(workspace_public_router)
     app.include_router(workspace_router)
     app.include_router(tasks_router)
@@ -212,39 +193,22 @@ async def _serve_with_watchdog(
             await watchdog_task
 
 
-def _parse_port(raw: str) -> int:
-    try:
-        port = int(raw)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"Invalid port: {raw}") from exc
-    if not MIN_PORT <= port <= MAX_PORT:
-        raise argparse.ArgumentTypeError(f"Port must be between {MIN_PORT} and {MAX_PORT}")
-    return port
-
-
-def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Agent Harness Backend Server")
-    parser.add_argument("--host", choices=(DEFAULT_HOST, "localhost"), default=DEFAULT_HOST)
-    parser.add_argument("--port", type=_parse_port, default=DEFAULT_PORT)
-    parser.add_argument("--workspace", default=None)
-    parser.add_argument("--parent-pid", type=int, default=None)
-    return parser.parse_args()
-
-
-async def _run_backend(args: argparse.Namespace) -> None:
+async def _run_backend() -> None:
+    args = _parse_args()
     listener = await _reserve_listener(args.host, args.port, args.parent_pid)
     if listener is None:
         return
     with listener:
         workspace = await asyncio.to_thread(resolve_initial_workspace, args.workspace)
+        recent_path = await asyncio.to_thread(
+            lambda: _default_user_data_dir() / "recent_workspaces.json"
+        )
+        app = create_app(workspace, listener.getsockname()[1], args.parent_pid, recent_path)
         config = uvicorn.Config(
-            create_app(workspace, listener.getsockname()[1]),
-            host=args.host,
-            port=args.port,
-            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SEC,
+            app, host=args.host, port=args.port, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SEC
         )
         await _serve_with_watchdog(config, args.parent_pid, listener)
 
 
 if __name__ == "__main__":
-    asyncio.run(_run_backend(_parse_args()))
+    asyncio.run(_run_backend())

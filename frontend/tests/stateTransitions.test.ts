@@ -7,6 +7,7 @@ import {
 } from "../src/hooks/useWorkbenchLayout";
 import { decideDrawerSyncAction } from "../src/hooks/useWorktreeDiff";
 import type { AgentSlotState, TaskSpec } from "../src/types/protocol";
+import { StartOrchestratorRequestSchema } from "../src/types/requests";
 
 function makeTask(id: string): TaskSpec {
   return {
@@ -20,6 +21,7 @@ function makeTask(id: string): TaskSpec {
     worktree_id: null,
     worktree_path: null,
     base_commit: null,
+    snapshot_commit: null,
     attempt_count: 0,
     summary_result: null,
     created_at: "2026-01-01T00:00:00Z",
@@ -48,21 +50,29 @@ describe("stateTransitions", () => {
   });
 
   it("preserves feedback and actionBusy when worktree or task transitions on same target", () => {
-    expect(decideDrawerSyncAction("task:t1", null, "wt-1", null)).toBe("reset");
-    expect(decideDrawerSyncAction(null, "task:t1", null, "wt-1")).toBe("load_new");
-    expect(decideDrawerSyncAction("task:t1", "task:t1", "wt-1", null, "t1", "t1")).toBe(
+    const s = (key: string | null, worktreeId: string | null, taskId: string | null = null) => ({
+      key,
+      worktreeId,
+      taskId,
+    });
+    expect(decideDrawerSyncAction(s("task:t1", "wt-1"), s(null, null))).toBe("reset");
+    expect(decideDrawerSyncAction(s(null, null), s("task:t1", "wt-1"))).toBe("load_new");
+    expect(decideDrawerSyncAction(s("task:t1", "wt-1", "t1"), s("task:t1", null, "t1"))).toBe(
       "clear_worktree",
     );
-    expect(decideDrawerSyncAction("task:t1", "task:t1", null, "wt-2", "t1", "t1")).toBe(
+    expect(decideDrawerSyncAction(s("task:t1", null, "t1"), s("task:t1", "wt-2", "t1"))).toBe(
       "reload_worktree",
     );
-    expect(decideDrawerSyncAction("agent:a1", "agent:a1", "wt-1", "wt-1", "t1", null)).toBe(
+    expect(decideDrawerSyncAction(s("agent:a1", "wt-1", "t1"), s("agent:a1", "wt-1", null))).toBe(
       "clear_task",
     );
-    expect(decideDrawerSyncAction("agent:a1", "agent:a1", null, null, null, "t2")).toBe(
+    expect(decideDrawerSyncAction(s("agent:a1", null, null), s("agent:a1", null, "t2"))).toBe(
       "reload_worktree",
     );
-    expect(decideDrawerSyncAction("task:t1", "task:t1", "wt-1", "wt-1", "t1", "t1")).toBe("noop");
+    expect(decideDrawerSyncAction(s("task:t1", "wt-1", "t1"), s("task:t1", "wt-1", "t1"))).toBe(
+      "noop",
+    );
+    expect(StartOrchestratorRequestSchema.safeParse({ preset_id: "shell" }).success).toBe(false);
   });
 
   it("appends unseen tasks in ASC order and computes visible slots", () => {

@@ -39,6 +39,7 @@ class TaskPatch(BaseModel):
     worktree_id: SafeIdStr | None = None
     worktree_path: str | None = None
     base_commit: str | None = None
+    snapshot_commit: str | None = None
     attempt_count: int | None = Field(default=None, ge=0)
     summary_result: str | None = None
 
@@ -50,6 +51,7 @@ class HealthResponse(BaseModel):
     app: Literal["agent-harness"] = "agent-harness"
     workspace: WorkspaceInfo
     active_agents: int = 0
+    parent_pid: int | None = None
 
 
 class DirectoryBrowseResponse(BaseModel):

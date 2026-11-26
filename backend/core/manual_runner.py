@@ -25,12 +25,12 @@ class ManualSlotContext(BaseModel):
     hub: TerminalHub
     policy: PolicyProxy
     api_port: int
-    register_runner: Callable[[str, PtyRunner | None], None]
+    register_runner: Callable[[str, PtyRunner | None, PtyRunner | None], None]
     emit_slot: Callable[[AgentSlotState], Awaitable[None]]
 
 
 def _manual_succeeded(res: PtyRunResult, has_verify: bool) -> bool:
-    if res.timed_out or res.killed or res.main_exit_code != 0:
+    if res.timed_out or res.killed or res.verify_denied or res.main_exit_code != 0:
         return False
     return res.verify_exit_code == 0 if has_verify else True
 
@@ -90,7 +90,7 @@ async def run_manual_slot(
             PromptOptions(custom_cmd=req.custom_cmd),
             ctx.api_port,
         )
-        ctx.register_runner(agent_id, runner)
+        ctx.register_runner(agent_id, runner, None)
         dims = ctx.hub.bind_session(
             SessionBinding(
                 agent_id=agent_id,
@@ -176,10 +176,26 @@ async def run_manual_slot(
         )
     finally:
         await asyncio.shield(ctx.policy.clear_scope(agent_id=agent_id))
-        ctx.register_runner(agent_id, None)
+        ctx.register_runner(agent_id, None, runner)
         ctx.hub.bind_session(
-            SessionBinding(agent_id=agent_id, workspace_root=ctx.worktrees.repo_root), None
+            SessionBinding(agent_id=agent_id, workspace_root=ctx.worktrees.repo_root), None, runner
         )
+
+
+def make_manual_ctx(
+    deps: tuple[WorktreeManager, TerminalHub, PolicyProxy, int],
+    register_runner: Callable[[str, PtyRunner | None, PtyRunner | None], None],
+    emit_slot: Callable[[AgentSlotState], Awaitable[None]],
+) -> ManualSlotContext:
+    worktrees, hub, policy, api_port = deps
+    return ManualSlotContext(
+        worktrees=worktrees,
+        hub=hub,
+        policy=policy,
+        api_port=api_port,
+        register_runner=register_runner,
+        emit_slot=emit_slot,
+    )
 
 
 async def prepare_and_spawn_manual(

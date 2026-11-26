@@ -17,8 +17,9 @@ function validateCustomCmdRule(
   presetId: CliPresetId | undefined,
   customCmd: string | null | undefined,
   ctx: z.RefinementCtx,
+  defaultPreset: CliPresetId = "shell",
 ): void {
-  const effectivePreset = presetId ?? "shell";
+  const effectivePreset = presetId ?? defaultPreset;
   const hasCustom = Boolean(customCmd && customCmd.trim().length > 0);
   if (effectivePreset === "custom" && !hasCustom) {
     ctx.addIssue({
@@ -42,6 +43,7 @@ export const HealthResponseSchema = z
     app: z.literal("agent-harness"),
     workspace: WorkspaceInfoSchema,
     active_agents: z.number().int().nonnegative(),
+    parent_pid: z.number().int().nullable().optional().default(null),
   })
   .readonly();
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
@@ -137,7 +139,14 @@ export const StartOrchestratorRequestSchema = z
     verify_timeout_sec: z.number().positive().max(86400).optional(),
   })
   .superRefine((data, ctx) => {
-    validateCustomCmdRule(data.preset_id, data.custom_cmd, ctx);
+    validateCustomCmdRule(data.preset_id, data.custom_cmd, ctx, "claude");
+    if ((data.preset_id ?? "claude") === "shell") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["preset_id"],
+        message: "Interactive 'shell' preset is for manual terminals only",
+      });
+    }
     if (data.agent_ids && new Set(data.agent_ids).size !== data.agent_ids.length) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

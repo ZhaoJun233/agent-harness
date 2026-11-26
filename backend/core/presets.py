@@ -154,9 +154,11 @@ def _resolve_custom_argv(custom_cmd: str) -> tuple[str, ...]:
 
 def _resolve_shell_argv(opts: PromptOptions) -> tuple[str, ...]:
     if opts.prompt_file is not None:
-        if os.name == "nt":
-            return (os.environ.get("COMSPEC", "cmd.exe"), "/c", "type", str(opts.prompt_file))
-        return ("/bin/cat", str(opts.prompt_file))
+        raise HarnessError(
+            ErrorCode.VALIDATION_ERROR,
+            "Interactive 'shell' preset cannot execute queued task prompts; "
+            "use an AI CLI preset or custom command",
+        )
     _, shell_path = _probe_shell_executable(_clean_probe_env().get("PATH"))
     return (shell_path or ("cmd.exe" if os.name == "nt" else "/bin/sh"),)
 

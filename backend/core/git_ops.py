@@ -11,7 +11,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from core.worktree_env import is_private_env_name, unlink_pointer_sync
-from models.errors import HTTP_CONFLICT, HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
+from models.errors import HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
 
 PIPE = asyncio.subprocess.PIPE
 REMOVE_MAX_RETRIES = 5
@@ -159,50 +159,22 @@ async def is_branch_merged_into_head(repo_root: Path, branch: str) -> bool:
     ref_code, _, _ = await run_git(
         repo_root, ("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"), check=False
     )
-    if ref_code != 0:
-        return True
-    return await _is_ancestor(repo_root, branch, "HEAD")
+    return True if ref_code != 0 else await is_commit_ancestor(repo_root, branch, "HEAD")
 
 
-async def _is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
+async def is_commit_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
     code, _, _ = await run_git(
         repo_root, ("merge-base", "--is-ancestor", ancestor, descendant), check=False
     )
     return code == 0
 
 
-async def _collect_required_refs(
-    repo_root: Path, parent_worktree_ids: Sequence[str | None]
-) -> list[str]:
-    refs: list[str] = []
-    for wt_id in dict.fromkeys(parent_worktree_ids):
-        if not wt_id:
-            refs.append("HEAD")
-            continue
-        branch = f"harness/{wt_id}"
-        code, _, _ = await run_git(
-            repo_root, ("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"), check=False
-        )
-        refs.append(branch if code == 0 else "HEAD")
-    return list(dict.fromkeys(refs))
-
-
 async def resolve_dependency_base(
     repo_root: Path, parent_worktree_ids: Sequence[str | None]
 ) -> str | None:
-    required_refs = await _collect_required_refs(repo_root, parent_worktree_ids)
-    if not required_refs or all([await _is_ancestor(repo_root, r, "HEAD") for r in required_refs]):
-        return None
-    for candidate in required_refs:
-        if candidate != "HEAD" and all(
-            [await _is_ancestor(repo_root, r, candidate) for r in required_refs]
-        ):
-            return candidate
-    raise HarnessError(
-        ErrorCode.CONFLICT,
-        f"Incompatible unmerged parent branches: {', '.join(required_refs)}",
-        HTTP_CONFLICT,
-    )
+    from core.worktree_guards import resolve_dependency_base as _resolve_dep_base
+
+    return await _resolve_dep_base(repo_root, parent_worktree_ids)
 
 
 def _on_rm_error(func: object, path: str, exc: BaseException) -> None:

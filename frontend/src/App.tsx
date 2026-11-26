@@ -28,12 +28,23 @@ export function App() {
   });
 
   const [selectedPreset, setSelectedPreset] = useState<CliPresetId>("shell");
+  const userPickedPresetRef = useRef(false);
   const [customCmd, setCustomCmd] = useState("");
   const [paneCount, setPaneCount] = useState(2);
   const [autoFix, setAutoFix] = useState(true);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [taskFormMode, setTaskFormMode] = useState<TaskFormMode | null>(null);
   const [inspectorRef, setInspectorRef] = useState<InspectorRef | null>(null);
+
+  useEffect(() => {
+    if (userPickedPresetRef.current || state.presets.length === 0) return;
+    const preferred = state.presets.find(
+      (item) =>
+        item.available &&
+        (item.preset_id === "claude" || item.preset_id === "codex" || item.preset_id === "gemini"),
+    );
+    if (preferred) setSelectedPreset(preferred.preset_id);
+  }, [state.presets]);
 
   const prevRepoRef = useRef<string | null>(null);
   const currentRepo = state.workspace?.repo_root ?? null;
@@ -95,7 +106,10 @@ export function App() {
         wsStatus={state.wsStatus}
         hasAnyBusy={actions.hasAnyBusy}
         stoppingOrchestrator={actions.isBusy("orchestrator-stop")}
-        onSelectPreset={setSelectedPreset}
+        onSelectPreset={(id) => {
+          userPickedPresetRef.current = true;
+          setSelectedPreset(id);
+        }}
         onCustomCmdChange={setCustomCmd}
         onPaneCountChange={(next) => setPaneCount(Math.max(next, minPaneCount))}
         onAutoFixChange={setAutoFix}

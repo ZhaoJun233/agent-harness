@@ -65,6 +65,7 @@ class TaskSpec(BaseModel):
     worktree_id: str | None = None
     worktree_path: str | None = None
     base_commit: str | None = None
+    snapshot_commit: str | None = None
     attempt_count: int = 0
     summary_result: str | None = None
     created_at: str
@@ -162,7 +163,7 @@ class OrchestratorConfig(BaseModel):
     agent_ids: tuple[AgentIdStr, ...] = Field(
         default=("agent-1", "agent-2"), min_length=1, max_length=4
     )
-    preset_id: CliPresetId = CliPresetId.SHELL
+    preset_id: CliPresetId = CliPresetId.CLAUDE
     custom_cmd: str | None = None
     auto_fix: bool = True
     task_timeout_sec: float = Field(default=900.0, gt=0, le=MAX_TIMEOUT_SEC, allow_inf_nan=False)
@@ -172,6 +173,11 @@ class OrchestratorConfig(BaseModel):
     def _validate_config(self) -> OrchestratorConfig:
         if len(set(self.agent_ids)) != len(self.agent_ids):
             raise ValueError("agent_ids must contain unique slot identifiers")
+        if self.preset_id == CliPresetId.SHELL:
+            raise ValueError(
+                "Interactive 'shell' preset is for manual terminals only; "
+                "use claude, codex, gemini, or custom for automated orchestration"
+            )
         has_custom = bool(self.custom_cmd and self.custom_cmd.strip())
         if self.preset_id == CliPresetId.CUSTOM and not has_custom:
             raise ValueError("custom_cmd is required when preset_id is 'custom'")

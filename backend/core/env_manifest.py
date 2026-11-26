@@ -1,0 +1,63 @@
+"""Worktree 环境嫁接清单（.harness/env-links/*.json）原子读写纯函数。"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+PUBLIC_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist")
+
+
+class EnvManifest(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    worktree_id: str = ""
+    base_commit: str = ""
+    links: tuple[str, ...] = ()
+    copied_files: tuple[str, ...] = ()
+    branch_owned: bool = False
+
+
+def is_private_env_name(name: str) -> bool:
+    is_env = name == ".env" or name.startswith(".env.")
+    return is_env and not name.lower().endswith(PUBLIC_ENV_SUFFIXES)
+
+
+def manifest_path(repo_root: Path, worktree_id: str) -> Path:
+    return repo_root / ".harness" / "env-links" / f"{worktree_id}.json"
+
+
+def is_safe_rel_entry(rel: str) -> bool:
+    return (
+        bool(rel)
+        and rel not in {".", ".."}
+        and "/" not in rel
+        and "\\" not in rel
+        and Path(rel).name == rel
+    )
+
+
+def write_manifest_sync(manifest_file: Path, manifest: EnvManifest) -> None:
+    manifest_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp_file = manifest_file.with_suffix(".json.tmp")
+    tmp_file.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
+    os.replace(tmp_file, manifest_file)
+
+
+def read_manifest_sync(manifest_file: Path) -> tuple[EnvManifest, bool]:
+    if not manifest_file.is_file():
+        return EnvManifest(), False
+    try:
+        return EnvManifest.model_validate_json(manifest_file.read_text(encoding="utf-8")), True
+    except (OSError, ValueError):
+        return EnvManifest(), False
+
+
+async def has_owned_branch_manifest(repo_root: Path, worktree_id: str) -> bool:
+    manifest, valid = await asyncio.to_thread(
+        read_manifest_sync, manifest_path(repo_root, worktree_id)
+    )
+    return valid and manifest.branch_owned

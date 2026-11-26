@@ -5,18 +5,15 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 
-from core.exec_gate import (
-    DEFAULT_SLOTS as DEFAULT_SLOTS,
-)
+from core.exec_gate import DEFAULT_SLOTS as DEFAULT_SLOTS
 from core.exec_gate import (
     DEFER_BACKOFF_SEC,
     IDLE_POLL_SEC,
-    ensure_custom_cmd_allowed,
+    cancel_and_drain_sessions,
+    validate_orchestrator_custom_cmd,
 )
-from core.exec_gate import (
-    OrchestratorDeps as OrchestratorDeps,
-)
-from core.manual_runner import ManualSlotContext, prepare_and_spawn_manual
+from core.exec_gate import OrchestratorDeps as OrchestratorDeps
+from core.manual_runner import make_manual_ctx, prepare_and_spawn_manual
 from core.pty_runner import PtyRunner
 from core.task_executor import TaskExecContext, TaskExecOutcome, execute_claimed_task
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
@@ -45,6 +42,7 @@ class Orchestrator:
         self._worker_tasks: dict[str, asyncio.Task[None]] = {}
         self._active_execs: dict[str, asyncio.Task[TaskExecOutcome]] = {}
         self._runners: dict[str, PtyRunner] = {}
+        self._stopping_agents: set[str] = set()
         self._running = False
         self._closed = False
         self._config = OrchestratorConfig()
@@ -71,8 +69,12 @@ class Orchestrator:
     def live_runner_ids(self) -> frozenset[str]:
         return frozenset(aid for aid, runner in self._runners.items() if runner.is_running)
 
-    def _register_runner(self, agent_id: str, runner: PtyRunner | None) -> None:
+    def _register_runner(
+        self, agent_id: str, runner: PtyRunner | None, expected: PtyRunner | None = None
+    ) -> None:
         if runner is None:
+            if expected is not None and self._runners.get(agent_id) is not expected:
+                return
             self._runners.pop(agent_id, None)
         else:
             self._runners[agent_id] = runner
@@ -121,8 +123,8 @@ class Orchestrator:
         )
         await self._slots.update_slot(idle)
 
-    async def _worker_loop(self, agent_id: str, config: OrchestratorConfig) -> None:
-        ctx = TaskExecContext(
+    def _make_exec_ctx(self) -> TaskExecContext:
+        return TaskExecContext(
             db=self._db,
             worktrees=self._worktrees,
             events=self._events,
@@ -132,6 +134,9 @@ class Orchestrator:
             update_slot=self._slots.update_slot,
             api_port=self._api_port,
         )
+
+    async def _worker_loop(self, agent_id: str, config: OrchestratorConfig) -> None:
+        ctx = self._make_exec_ctx()
         skip_ids: list[str] = []
         try:
             while self._running:
@@ -156,13 +161,9 @@ class Orchestrator:
         async with self._lock:
             if self._closed or self.has_active_work:
                 raise _conflict("Workspace closing or active session running")
-            if config.preset_id == CliPresetId.CUSTOM and config.custom_cmd:
-                await asyncio.to_thread(
-                    ensure_custom_cmd_allowed,
-                    config.custom_cmd,
-                    self._worktrees.repo_root,
-                    self._api_port,
-                )
+            await validate_orchestrator_custom_cmd(
+                config, self._worktrees.repo_root, self._api_port
+            )
             self._config, self._running = config, True
             for sid in config.agent_ids:
                 if self._slots.get_slot(sid) is None:
@@ -176,18 +177,10 @@ class Orchestrator:
 
     async def stop_orchestrator(self, close: bool = False) -> OrchestratorStateResponse:
         async with self._lock:
-            self._running = False
-            self._closed = self._closed or close
+            self._running, self._closed = False, self._closed or close
             w_tasks = [t for t in self._worker_tasks.values() if not t.done()]
             e_tasks = [t for t in self._active_execs.values() if not t.done()]
-            for t in (*w_tasks, *e_tasks):
-                t.cancel()
-            for r in list(self._runners.values()):
-                await r.kill()
-            if w_tasks:
-                await asyncio.gather(*w_tasks, return_exceptions=True)
-            if e_tasks:
-                await asyncio.gather(*e_tasks, return_exceptions=True)
+            await cancel_and_drain_sessions(w_tasks, e_tasks, list(self._runners.values()))
             self._worker_tasks.clear()
             self._active_execs.clear()
             await self._policy.clear_scope()
@@ -204,17 +197,14 @@ class Orchestrator:
             if self._closed or self._running:
                 raise _conflict("Stop orchestrator before starting manual agents")
             cur = self._worker_tasks.get(agent_id)
-            if cur is not None and not cur.done():
-                raise _conflict(f"Agent {agent_id} already has an active session")
+            if agent_id in self._stopping_agents or (cur is not None and not cur.done()):
+                raise _conflict(f"Agent {agent_id} already has an active or stopping session")
             if any(t.task_id == agent_id for t in await self._db.list_tasks()):
                 raise _conflict(f"Agent ID collides with existing task: {agent_id}")
-            ctx = ManualSlotContext(
-                worktrees=self._worktrees,
-                hub=self._hub,
-                policy=self._policy,
-                register_runner=self._register_runner,
-                emit_slot=self._slots.update_slot,
-                api_port=self._api_port,
+            ctx = make_manual_ctx(
+                (self._worktrees, self._hub, self._policy, self._api_port),
+                self._register_runner,
+                self._slots.update_slot,
             )
             return await prepare_and_spawn_manual(ctx, agent_id, req, self._worker_tasks)
 
@@ -223,22 +213,38 @@ class Orchestrator:
             is_orch = self._running and agent_id in self._config.agent_ids
             runner = self._runners.get(agent_id)
             target = (
-                self._active_execs.get(agent_id)
-                if is_orch
-                else self._worker_tasks.pop(agent_id, None)
+                self._active_execs.get(agent_id) if is_orch else self._worker_tasks.get(agent_id)
             )
+            if not is_orch and (target is not None or runner is not None):
+                self._stopping_agents.add(agent_id)
             killed = target is not None and not target.done()
             if killed and target is not None:
                 target.cancel()
-        if runner is not None:
-            await runner.kill()
-            killed = True
-        if target is not None:
-            with suppress(asyncio.CancelledError):
-                await target
-        await self._policy.clear_scope(agent_id=agent_id)
-        if not is_orch and self._slots.get_slot(agent_id) is not None:
+        try:
+            if runner is not None:
+                await runner.kill()
+                killed = True
+            if target is not None:
+                with suppress(asyncio.CancelledError):
+                    await target
+        finally:
+            async with self._lock:
+                await self._finalize_kill_unlocked(agent_id, is_orch, target)
+        return KillAgentResponse(agent_id=agent_id, killed=killed)
+
+    async def _finalize_kill_unlocked(
+        self,
+        agent_id: str,
+        is_orch: bool,
+        target: asyncio.Task[TaskExecOutcome] | asyncio.Task[None] | None,
+    ) -> None:
+        self._stopping_agents.discard(agent_id)
+        if not is_orch and self._worker_tasks.get(agent_id) is target:
+            self._worker_tasks.pop(agent_id, None)
+        if is_orch or agent_id not in self._worker_tasks:
+            await self._policy.clear_scope(agent_id=agent_id)
+        slot_exists = self._slots.get_slot(agent_id) is not None
+        if not is_orch and agent_id not in self._worker_tasks and slot_exists:
             await self._slots.update_slot(
                 AgentSlotState(agent_id=agent_id, status=AgentStatus.STOPPED)
             )
-        return KillAgentResponse(agent_id=agent_id, killed=killed)

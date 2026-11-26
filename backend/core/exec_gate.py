@@ -14,14 +14,22 @@ from core.git_ops import is_branch_merged_into_head, resolve_dependency_base
 from core.local_endpoint import DEFAULT_PORT
 from core.policy import PolicyProxy, PolicySubject
 from core.policy_rules import evaluate_command
-from core.pty_runner import PtyRunResult
+from core.pty_runner import PtyRunner, PtyRunResult
 from core.slot_registry import SlotRegistry
 from core.terminal_hub import TerminalHub
 from core.worktree import WorktreeManager
+from core.worktree_guards import validate_parent_inheritable
 from db.blackboard import BlackboardDB
 from models.errors import HTTP_FORBIDDEN, ErrorCode, HarnessError
 from models.requests import StartAgentRequest, TaskPatch
-from models.schemas import AgentStatus, CliPresetId, RiskLevel, TaskSpec, TaskStatus
+from models.schemas import (
+    AgentStatus,
+    CliPresetId,
+    OrchestratorConfig,
+    RiskLevel,
+    TaskSpec,
+    TaskStatus,
+)
 from models.ws import TaskUpdatedEvent
 
 DEFAULT_SLOTS = ("agent-1", "agent-2", "agent-3", "agent-4")
@@ -120,7 +128,7 @@ async def prepare_manual_start(
 
 
 def round_succeeded(res: PtyRunResult, has_verify: bool) -> bool:
-    if res.timed_out or res.killed or res.main_exit_code != 0:
+    if res.timed_out or res.killed or res.verify_denied or res.main_exit_code != 0:
         return False
     return res.verify_exit_code == 0 if has_verify else True
 
@@ -131,6 +139,7 @@ def needs_autofix(res: PtyRunResult, round_num: int, auto_fix: bool) -> bool:
         and auto_fix
         and not res.timed_out
         and not res.killed
+        and not res.verify_denied
         and res.main_exit_code == 0
         and res.verify_exit_code not in (None, 0)
     )
@@ -161,7 +170,20 @@ async def resolve_task_base_ref(
     if not deps:
         return None
     by_id = {item.task_id: item for item in await db.list_tasks()}
-    parent_wt_ids = [by_id[d].worktree_id if d in by_id else None for d in deps]
+    parent_wt_ids: list[str | None] = []
+    for dep_id in deps:
+        parent = by_id.get(dep_id)
+        if parent is None:
+            parent_wt_ids.append(None)
+            continue
+        try:
+            ref = await validate_parent_inheritable(repo_root, parent)
+        except HarnessError as exc:
+            raise HarnessError(ErrorCode.VALIDATION_ERROR, exc.message) from exc
+        if ref and ref.startswith("harness/"):
+            parent_wt_ids.append(ref.removeprefix("harness/"))
+        else:
+            parent_wt_ids.append(None)
     return await resolve_dependency_base(repo_root, parent_wt_ids)
 
 
@@ -182,3 +204,25 @@ def ensure_custom_cmd_allowed(custom_cmd: str, repo_root: Path, api_port: int) -
     decision = evaluate_command(custom_cmd, repo_root, repo_root, None, api_port)
     if decision.risk_level == RiskLevel.BLOCKED:
         raise HarnessError(ErrorCode.FORBIDDEN, decision.reason, HTTP_FORBIDDEN)
+
+
+async def validate_orchestrator_custom_cmd(
+    config: OrchestratorConfig, repo_root: Path, api_port: int
+) -> None:
+    if config.preset_id == CliPresetId.CUSTOM and config.custom_cmd:
+        await asyncio.to_thread(ensure_custom_cmd_allowed, config.custom_cmd, repo_root, api_port)
+
+
+async def cancel_and_drain_sessions(
+    w_tasks: Sequence[asyncio.Task[object]],
+    e_tasks: Sequence[asyncio.Task[object]],
+    runners: Sequence[PtyRunner],
+) -> None:
+    for task in (*w_tasks, *e_tasks):
+        task.cancel()
+    for runner in runners:
+        await runner.kill()
+    if w_tasks:
+        await asyncio.gather(*w_tasks, return_exceptions=True)
+    if e_tasks:
+        await asyncio.gather(*e_tasks, return_exceptions=True)

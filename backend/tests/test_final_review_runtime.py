@@ -161,6 +161,13 @@ async def test_orchestrator_closed_blocks_manual_start_and_delete_emits_event(
         monkeypatch.setattr(wt, "remove_worktree", _boom)
         with pytest.raises(OSError):
             await board.delete_task(task.task_id)
+        assert len(await board.list_tasks()) == 1
+        assert not any("task_deleted" in item for item in published)
+
+        monkeypatch.undo()
+        deleted = await board.delete_task(task.task_id)
+        assert deleted.deleted is True
+        assert await board.list_tasks() == []
         assert any("task_deleted" in item for item in published)
 
         policy = PolicyProxy(events)

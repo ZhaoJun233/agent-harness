@@ -9,6 +9,7 @@ import type {
   WorkspaceInfo,
   WsEvent,
 } from "../types/protocol";
+import { replayAgentEvents, replayEventsOnSnapshot } from "./snapshotSync";
 import { type CloseGuardState, useCloseGuard } from "./useCloseGuard";
 import { type BootPhase, useHealthBootstrap } from "./useHealthBootstrap";
 import { isSlotBusy, upsertAgent, upsertApproval, upsertTask } from "./useWorkbenchLayout";
@@ -54,6 +55,8 @@ export function useHarnessState(): HarnessStateResult {
   const repoRootRef = useRef<string | null>(null);
   const refreshSeqRef = useRef(0);
   const inFlightRefreshRef = useRef<Promise<void> | null>(null);
+  const inFlightEventsRef = useRef<WsEvent[] | null>(null);
+  const inFlightAgentEventsRef = useRef<AgentSlotState[] | null>(null);
   const orchestratorRunningRef = useRef(false);
   orchestratorRunningRef.current = orchestratorRunning;
 
@@ -76,52 +79,60 @@ export function useHarnessState(): HarnessStateResult {
     setOrchestratorRunning(false);
   }, []);
 
-  const fetchSnapshot = useCallback(
-    () =>
-      Promise.all([
-        api.checkHealth(),
-        api.listPresets(),
-        api.listTasks(),
-        api.getAgents(),
-        api.listApprovals(),
-      ]),
-    [api],
-  );
-
   const refreshAll = useCallback((): Promise<void> => {
     const seq = ++refreshSeqRef.current;
-    const task = fetchSnapshot()
+    inFlightEventsRef.current = [];
+    const task = Promise.all([
+      api.checkHealth(),
+      api.listPresets(),
+      api.listTasks(),
+      api.getAgents(),
+      api.listApprovals(),
+    ])
       .then(([health, presetList, taskList, agentSnap, approvalList]) => {
         if (seq !== refreshSeqRef.current) return;
+        const buffered = inFlightEventsRef.current ?? [];
+        inFlightEventsRef.current = null;
+        const merged = replayEventsOnSnapshot(
+          { tasks: taskList, agents: agentSnap.agents, approvals: approvalList },
+          buffered,
+        );
         repoRootRef.current = health.workspace.repo_root;
         setWorkspace(health.workspace);
         setPresets(presetList);
-        setTasks(taskList);
-        setAgents(agentSnap.agents);
+        setTasks(merged.tasks);
+        setAgents(merged.agents);
         setOrchestratorRunning(agentSnap.orchestrator_running);
         setAutoFixEnabled(agentSnap.auto_fix_enabled);
-        setApprovals(approvalList);
+        setApprovals(merged.approvals);
       })
       .catch((err) => {
         if (seq === refreshSeqRef.current) reportError(err);
       })
       .finally(() => {
-        if (seq === refreshSeqRef.current) inFlightRefreshRef.current = null;
+        if (seq === refreshSeqRef.current) {
+          inFlightRefreshRef.current = null;
+          inFlightEventsRef.current = null;
+        }
       });
     inFlightRefreshRef.current = task;
     return task;
-  }, [fetchSnapshot, reportError]);
+  }, [api, reportError]);
 
   const syncAgentSnapshot = useCallback(async (): Promise<void> => {
     const seq = refreshSeqRef.current;
+    inFlightAgentEventsRef.current = [];
     try {
       const snap = await api.getAgents();
       if (seq !== refreshSeqRef.current) return;
-      setAgents(snap.agents);
+      const buffered = inFlightAgentEventsRef.current ?? [];
+      setAgents(replayAgentEvents(snap.agents, buffered));
       setOrchestratorRunning(snap.orchestrator_running);
       setAutoFixEnabled(snap.auto_fix_enabled);
     } catch {
       // 忽略瞬时同步失败，下次事件或重连自动拉齐
+    } finally {
+      inFlightAgentEventsRef.current = null;
     }
   }, [api]);
 
@@ -154,8 +165,14 @@ export function useHarnessState(): HarnessStateResult {
 
   const applyEvent = useCallback(
     (event: WsEvent): void => {
+      if (event.type !== "workspace_changed" && inFlightEventsRef.current !== null) {
+        inFlightEventsRef.current.push(event);
+      }
       switch (event.type) {
         case "agent_status":
+          if (inFlightAgentEventsRef.current !== null) {
+            inFlightAgentEventsRef.current.push(event.payload);
+          }
           setAgents((prev) => upsertAgent(prev, event.payload));
           if (orchestratorRunningRef.current && event.payload.status === "FAILED") {
             void syncAgentSnapshot();

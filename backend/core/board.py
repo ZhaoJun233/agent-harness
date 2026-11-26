@@ -10,7 +10,8 @@ from core.events import EventBus
 from core.policy_rules import evaluate_command
 from core.task_logger import delete_task_log, read_clean_task_log
 from core.worktree import WorktreeManager
-from db.blackboard import BlackboardDB
+from core.worktree_guards import validate_parent_inheritable
+from db.blackboard import ACTIVE_STATUSES, BlackboardDB
 from models.errors import HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.requests import (
     CreateTaskRequest,
@@ -53,6 +54,12 @@ class TaskBoardService:
 
     async def create_task(self, req: CreateTaskRequest) -> TaskSpec:
         await asyncio.to_thread(_validate_verify_cmd, req.verify_cmd, self._worktrees.repo_root)
+        if req.depends_on:
+            by_id = {t.task_id: t for t in await self._db.list_tasks()}
+            for dep_id in req.depends_on:
+                parent = by_id.get(dep_id)
+                if parent is not None and parent.status == TaskStatus.COMPLETED:
+                    await validate_parent_inheritable(self._worktrees.repo_root, parent)
         created = await self._db.create_task(req)
         await self._events.publish(TaskUpdatedEvent(payload=created))
         return created
@@ -97,6 +104,7 @@ class TaskBoardService:
                 worktree_id=None,
                 worktree_path=None,
                 base_commit=None,
+                snapshot_commit=None,
                 summary_result=None,
             )
             updated = await self._db.update_task(task_id, patch)
@@ -107,7 +115,29 @@ class TaskBoardService:
         self, task_id: str, active_worktree_ids: frozenset[str] = frozenset()
     ) -> DeleteTaskResponse:
         async with self._op_lock:
-            existing = await self._get_task_or_404(task_id)
+            all_tasks = await self._db.list_tasks()
+            existing = next((t for t in all_tasks if t.task_id == task_id), None)
+            if existing is None:
+                msg = f"Task not found: {task_id}"
+                raise HarnessError(ErrorCode.NOT_FOUND, msg, HTTP_NOT_FOUND)
+            if existing.status in ACTIVE_STATUSES:
+                raise HarnessError(
+                    ErrorCode.CONFLICT, f"Cannot delete active task {task_id}", HTTP_CONFLICT
+                )
+            dep_child = next(
+                (
+                    t.task_id
+                    for t in all_tasks
+                    if t.status != TaskStatus.COMPLETED and task_id in t.depends_on
+                ),
+                None,
+            )
+            if dep_child is not None:
+                raise HarnessError(
+                    ErrorCode.CONFLICT,
+                    f"Task {task_id} is required by unfinished task {dep_child}",
+                    HTTP_CONFLICT,
+                )
             busy = active_worktree_ids | (
                 self._get_active_worktrees() if self._get_active_worktrees else frozenset[str]()
             )
@@ -117,14 +147,17 @@ class TaskBoardService:
                     f"Task {task_id} worktree is currently active",
                     HTTP_CONFLICT,
                 )
+            if existing.worktree_id:
+                await self._worktrees.remove_worktree(existing.worktree_id)
+                cleared = await self._db.update_task(
+                    task_id, TaskPatch(worktree_id=None, worktree_path=None)
+                )
+                await self._events.publish(TaskUpdatedEvent(payload=cleared))
+            await delete_task_log(self._worktrees.repo_root, task_id)
             await self._db.delete_task(task_id)
-            try:
-                await delete_task_log(self._worktrees.repo_root, task_id)
-                if existing.worktree_id:
-                    await self._worktrees.remove_worktree(existing.worktree_id)
-            finally:
-                payload = TaskDeletedPayload(task_id=task_id)
-                await asyncio.shield(self._events.publish(TaskDeletedEvent(payload=payload)))
+            await asyncio.shield(
+                self._events.publish(TaskDeletedEvent(payload=TaskDeletedPayload(task_id=task_id)))
+            )
         return DeleteTaskResponse(task_id=task_id, deleted=True)
 
     async def get_task_log(self, task_id: str) -> TaskLogResponse:

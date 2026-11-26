@@ -51,17 +51,18 @@ function buildRecentOptions(workspace: WorkspaceInfo | null): readonly string[] 
   return items;
 }
 
+function canStartOrchestrator(props: ToolbarProps): boolean {
+  if (props.hasActiveWork || props.hasAnyBusy || !props.workspace?.is_git_repo) return false;
+  if (props.selectedPreset === "shell" || !props.selectedPresetAvailable) return false;
+  return props.selectedPreset !== "custom" || props.customCmd.trim().length > 0;
+}
+
 export function Toolbar(props: ToolbarProps) {
   const { workspace, presets, selectedPreset, customCmd, paneCount, autoFix } = props;
   const wsBadge = WS_BADGE_MAP[props.wsStatus];
   const recentOptions = buildRecentOptions(workspace);
   const workspaceSwitchDisabled = props.hasActiveWork || props.hasAnyBusy;
-  const startDisabled =
-    props.hasActiveWork ||
-    props.hasAnyBusy ||
-    !props.selectedPresetAvailable ||
-    (selectedPreset === "custom" && customCmd.trim().length === 0) ||
-    !workspace?.is_git_repo;
+  const startDisabled = !canStartOrchestrator(props);
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/80 px-4 py-2.5">
@@ -204,6 +205,11 @@ export function Toolbar(props: ToolbarProps) {
           <button
             type="button"
             disabled={startDisabled}
+            title={
+              selectedPreset === "shell"
+                ? "Shell 预设仅用于单工位手动终端；自动排单请选择 Claude / Codex / Gemini 或自定义命令"
+                : undefined
+            }
             onClick={props.onStartAll}
             className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
           >

@@ -44,8 +44,11 @@ import {
   ApiError,
   type ClientErrorCode,
   classifyHealthFailure,
+  fetchOrNetworkError,
   hasHarnessFingerprint,
   parseErrorResponse,
+  readJsonBodyOrThrow,
+  throwClassifiedResponseError,
   withTimeoutSignal,
 } from "./apiErrors";
 
@@ -59,7 +62,7 @@ async function requestJson<T>(
   baseUrl: string,
   path: string,
   init: RequestInit,
-  schema: z.ZodType<T>,
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
   timeoutMs?: number,
 ): Promise<T> {
   const headers = new Headers(init.headers);
@@ -68,34 +71,42 @@ async function requestJson<T>(
     headers.set("Content-Type", "application/json");
   }
   const { signal, cleanup } = withTimeoutSignal(timeoutMs, init.signal);
-  let response: Response;
   try {
-    response = await fetch(`${baseUrl}${path}`, { ...init, headers, signal });
-  } catch {
-    throw new ApiError(0, "NETWORK_ERROR", "无法连接到本地 Harness 后端服务");
+    const response = await fetchOrNetworkError(
+      `${baseUrl}${path}`,
+      { ...init, headers, signal },
+      "无法连接到本地 Harness 后端服务",
+    );
+    if (!response.ok) {
+      try {
+        throw await parseErrorResponse(response, signal);
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        throw new ApiError(0, "NETWORK_ERROR", "读取后端错误响应超时或已取消");
+      }
+    }
+    const json = await readJsonBodyOrThrow(
+      response,
+      signal,
+      "SCHEMA_ERROR",
+      "后端返回非 JSON 响应",
+    );
+    const parsed = schema.safeParse(json);
+    if (!parsed.success)
+      throw new ApiError(response.status, "SCHEMA_ERROR", "后端响应结构不符合协议约定");
+    return parsed.data;
   } finally {
     cleanup();
   }
-  if (!response.ok) throw await parseErrorResponse(response);
-  let json: unknown;
-  try {
-    json = await response.json();
-  } catch {
-    throw new ApiError(response.status, "SCHEMA_ERROR", "后端返回非 JSON 响应");
-  }
-  const parsed = schema.safeParse(json);
-  if (!parsed.success)
-    throw new ApiError(response.status, "SCHEMA_ERROR", "后端响应结构不符合协议约定");
-  return parsed.data;
 }
 
 export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
   const base = baseUrl.replace(/\/+$/, "");
-  const get = <T>(path: string, schema: z.ZodType<T>): Promise<T> =>
+  const get = <T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<T> =>
     requestJson(base, path, { method: "GET" }, schema);
   const post = <T>(
     path: string,
-    schema: z.ZodType<T>,
+    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
     body?: unknown,
     timeoutMs?: number,
   ): Promise<T> =>
@@ -106,36 +117,42 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
       schema,
       timeoutMs,
     );
-  const del = <T>(path: string, schema: z.ZodType<T>): Promise<T> =>
+  const del = <T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<T> =>
     requestJson(base, path, { method: "DELETE" }, schema);
 
   const checkHealth = async (externalSignal?: AbortSignal): Promise<HealthResponse> => {
     const { signal, cleanup } = withTimeoutSignal(HEALTH_TIMEOUT_MS, externalSignal);
-    let response: Response;
     try {
-      response = await fetch(`${base}/api/health`, { signal });
-    } catch {
-      throw new ApiError(0, "NETWORK_ERROR", "本地后端尚未就绪");
+      const response = await fetchOrNetworkError(
+        `${base}/api/health`,
+        { signal },
+        "本地后端尚未就绪",
+      );
+      if (!response.ok) {
+        await throwClassifiedResponseError(
+          response,
+          signal,
+          classifyHealthFailure,
+          "读取健康检查响应超时或已取消",
+        );
+      }
+      const raw = await readJsonBodyOrThrow(
+        response,
+        signal,
+        "PORT_CONFLICT",
+        "端口返回非 JSON 响应，疑似端口冲突",
+      );
+      const parsed = HealthResponseSchema.safeParse(raw);
+      if (!parsed.success) {
+        if (hasHarnessFingerprint(raw)) {
+          throw new ApiError(response.status, "SCHEMA_ERROR", "后端健康检查响应与前端协议不兼容");
+        }
+        throw new ApiError(response.status, "PORT_CONFLICT", "目标服务缺少 agent-harness 身份指纹");
+      }
+      return parsed.data;
     } finally {
       cleanup();
     }
-    if (!response.ok) {
-      throw await classifyHealthFailure(response);
-    }
-    let raw: unknown;
-    try {
-      raw = await response.json();
-    } catch {
-      throw new ApiError(response.status, "PORT_CONFLICT", "端口返回非 JSON 响应，疑似端口冲突");
-    }
-    const parsed = HealthResponseSchema.safeParse(raw);
-    if (!parsed.success) {
-      if (hasHarnessFingerprint(raw)) {
-        throw new ApiError(response.status, "SCHEMA_ERROR", "后端健康检查响应与前端协议不兼容");
-      }
-      throw new ApiError(response.status, "PORT_CONFLICT", "目标服务缺少 agent-harness 身份指纹");
-    }
-    return parsed.data;
   };
 
   return {

@@ -35,6 +35,7 @@ class PtyRunResult(BaseModel):
 
     main_exit_code: int
     verify_exit_code: int | None = None
+    verify_denied: bool = False
     timed_out: bool = False
     killed: bool = False
     main_output: str = ""
@@ -209,6 +210,7 @@ class PtyRunner:
                 return PtyRunResult(
                     main_exit_code=main_code,
                     verify_exit_code=126,
+                    verify_denied=True,
                     timed_out=False,
                     killed=self._killed,
                     main_output=main_out,

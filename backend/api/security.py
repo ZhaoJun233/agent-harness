@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import Annotated
 
 from fastapi import Header, WebSocket, status
@@ -11,22 +10,19 @@ from models.errors import HTTP_FORBIDDEN, ErrorCode, HarnessError
 
 DESKTOP_CLIENT_HEADER = "desktop-ui"
 ALLOWED_HOOK_CLIENT_HEADERS = frozenset({"desktop-ui", "cli-hook"})
-FIXED_ALLOWED_ORIGINS = frozenset(
-    {"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"}
-)
-LOOPBACK_ORIGIN_RE = re.compile(r"^https?://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$")
-CORS_ORIGIN_REGEX = (
-    r"^(?:https?://(?:localhost|127\.0\.0\.1)(?::\d{1,5})?|"
-    r"tauri://localhost|https?://tauri\.localhost)$"
+ALLOWED_ORIGINS = frozenset(
+    {
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+    }
 )
 
 
 def is_allowed_origin(origin: str | None) -> bool:
-    if not origin or origin.lower() == "null":
-        return False
-    if origin in FIXED_ALLOWED_ORIGINS:
-        return True
-    return bool(LOOPBACK_ORIGIN_RE.fullmatch(origin))
+    return bool(origin) and origin in ALLOWED_ORIGINS
 
 
 async def verify_client_header(

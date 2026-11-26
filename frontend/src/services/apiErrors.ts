@@ -14,27 +14,87 @@ export class ApiError extends Error {
   }
 }
 
-async function readApiErrorBody(response: Response): Promise<ApiError | null> {
+export async function awaitWithSignal<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | null,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+  return await new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+export async function fetchOrNetworkError(
+  url: string,
+  init: RequestInit,
+  networkMsg: string,
+): Promise<Response> {
   try {
-    const parsed = ErrorResponseSchema.safeParse(await response.json());
+    return await fetch(url, init);
+  } catch {
+    throw new ApiError(0, "NETWORK_ERROR", networkMsg);
+  }
+}
+
+export async function readJsonBodyOrThrow(
+  response: Response,
+  signal: AbortSignal | null,
+  nonJsonCode: ClientErrorCode,
+  nonJsonMsg: string,
+): Promise<unknown> {
+  try {
+    return await awaitWithSignal(response.json(), signal);
+  } catch {
+    if (signal?.aborted) {
+      throw new ApiError(0, "NETWORK_ERROR", "读取后端响应超时或已取消");
+    }
+    throw new ApiError(response.status, nonJsonCode, nonJsonMsg);
+  }
+}
+
+async function readApiErrorBody(
+  response: Response,
+  signal: AbortSignal | null = null,
+): Promise<ApiError | null> {
+  try {
+    const parsed = ErrorResponseSchema.safeParse(await awaitWithSignal(response.json(), signal));
     if (parsed.success) {
       return new ApiError(response.status, parsed.data.code, parsed.data.message);
     }
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw err;
     // 非 JSON 响应继续按状态码分流
   }
   return null;
 }
 
-export async function parseErrorResponse(response: Response): Promise<ApiError> {
+export async function parseErrorResponse(
+  response: Response,
+  signal: AbortSignal | null = null,
+): Promise<ApiError> {
   return (
-    (await readApiErrorBody(response)) ??
+    (await readApiErrorBody(response, signal)) ??
     new ApiError(response.status, "INTERNAL_ERROR", `HTTP ${response.status}`)
   );
 }
 
-export async function classifyHealthFailure(response: Response): Promise<ApiError> {
-  const bodyError = await readApiErrorBody(response);
+export async function classifyHealthFailure(
+  response: Response,
+  signal: AbortSignal | null = null,
+): Promise<ApiError> {
+  const bodyError = await readApiErrorBody(response, signal);
   if (bodyError) return bodyError;
   if (response.status >= 500) {
     return new ApiError(
@@ -48,6 +108,20 @@ export async function classifyHealthFailure(response: Response): Promise<ApiErro
     "PORT_CONFLICT",
     `端口已被其他服务占用（HTTP ${response.status}）`,
   );
+}
+
+export async function throwClassifiedResponseError(
+  response: Response,
+  signal: AbortSignal | null,
+  classifier: (res: Response, sig: AbortSignal | null) => Promise<ApiError>,
+  timeoutMsg: string,
+): Promise<never> {
+  try {
+    throw await classifier(response, signal);
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError(0, "NETWORK_ERROR", timeoutMsg);
+  }
 }
 
 export function hasHarnessFingerprint(raw: unknown): boolean {

@@ -168,6 +168,9 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
         )
         if has_tests:
             steps.append(("vitest", _resolve_cmd("pnpm", ["test"], env), fe_dir))
+        steps.append(
+            ("ts-budgets", _resolve_cmd("node", ["scripts/check_ts_budgets.mjs"], env), REPO_ROOT)
+        )
         steps.append(("vite-build", _resolve_cmd("pnpm", ["exec", "vite", "build"], env), fe_dir))
     tauri_dir = REPO_ROOT / "src-tauri"
     if (tauri_dir / "Cargo.toml").is_file():

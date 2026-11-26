@@ -52,9 +52,18 @@ class TerminalHub:
         self._history_len.pop(agent_id, None)
 
     def bind_session(
-        self, binding: SessionBinding, runner: PtyRunner | None
+        self,
+        binding: SessionBinding,
+        runner: PtyRunner | None,
+        expected_runner: PtyRunner | None = None,
     ) -> tuple[int, int] | None:
         agent_id = binding.agent_id
+        if (
+            runner is None
+            and expected_runner is not None
+            and self._runners.get(agent_id) is not expected_runner
+        ):
+            return None
         pending_task = self._pending_gates.pop(agent_id, None)
         if pending_task is not None and not pending_task.done():
             pending_task.cancel()

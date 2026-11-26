@@ -4,16 +4,47 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import json
+import functools
+import importlib.util
 import os
 import shutil
 import signal
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
-from http import HTTPStatus
 from pathlib import Path
-from typing import cast
+from types import ModuleType
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from win_job import WinJobObject
+
+
+@functools.cache
+def _load_sibling(name: str) -> ModuleType:
+    path = Path(__file__).resolve().parent / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"_dev_{name}", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+async def _is_port_open(host: str, port: int) -> bool:
+    fn = cast(Callable[[str, int], Awaitable[bool]], _load_sibling("dev_probe").is_port_open)
+    return await fn(host, port)
+
+
+async def _is_backend_healthy(host: str, port: int) -> bool:
+    fn = cast(Callable[[str, int], Awaitable[bool]], _load_sibling("dev_probe").is_backend_healthy)
+    return await fn(host, port)
+
+
+def _attach_win_job(pid: int) -> WinJobObject | None:
+    fn = cast(Callable[[int], "WinJobObject | None"], _load_sibling("win_job").attach_win_job)
+    return fn(pid)
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BACKEND_DIR = REPO_ROOT / "backend"
@@ -28,10 +59,9 @@ POLL_INTERVAL_SEC = 0.25
 TERM_GRACE_SEC = 2.5
 TERM_POLL_SEC = 0.05
 TERMINATE_WAIT_SEC = 3.0
-HTTP_PROBE_TIMEOUT_SEC = 1.0
-HTTP_READ_LIMIT = 4096
 MIN_PORT = 1
 MAX_PORT = 65535
+WIN_CREATE_NO_WINDOW = 0x08000000
 WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
 
 
@@ -86,33 +116,37 @@ async def _detect_host_triple(env: Mapping[str, str]) -> str:
 
 async def _spawn(
     cmd: Sequence[str], cwd: Path, env: Mapping[str, str]
-) -> asyncio.subprocess.Process:
+) -> tuple[asyncio.subprocess.Process, WinJobObject | None]:
     if os.name == "nt":
-        return await asyncio.create_subprocess_exec(
-            *cmd, cwd=str(cwd), env=dict(env), creationflags=WIN_CREATE_NEW_PROCESS_GROUP
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, cwd=str(cwd), env=dict(env), creationflags=WIN_CREATE_NO_WINDOW
         )
-    return await asyncio.create_subprocess_exec(
+        return proc, await asyncio.to_thread(_attach_win_job, proc.pid)
+    proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=str(cwd), env=dict(env), start_new_session=True
     )
+    return proc, None
 
 
-async def _terminate_tree(proc: asyncio.subprocess.Process) -> None:
+async def _terminate_tree(
+    proc: asyncio.subprocess.Process, job: WinJobObject | None = None
+) -> None:
     if sys.platform == "win32":
-        if proc.returncode is not None:
-            return
-        try:
-            devnull = asyncio.subprocess.DEVNULL
-            killer = await asyncio.create_subprocess_exec(
-                "taskkill", "/F", "/T", "/PID", str(proc.pid), stdout=devnull, stderr=devnull
-            )
-            await asyncio.shield(killer.wait())
-        except OSError:
-            with suppress(ProcessLookupError):
-                proc.kill()
+        if job is not None:
+            await asyncio.to_thread(job.terminate_and_close)
+        if proc.returncode is None:
+            try:
+                devnull = asyncio.subprocess.DEVNULL
+                killer = await asyncio.create_subprocess_exec(
+                    "taskkill", "/F", "/T", "/PID", str(proc.pid), stdout=devnull, stderr=devnull
+                )
+                await asyncio.shield(killer.wait())
+            except OSError:
+                with suppress(ProcessLookupError):
+                    proc.kill()
         with suppress(ProcessLookupError, TimeoutError):
             await asyncio.wait_for(proc.wait(), timeout=TERMINATE_WAIT_SEC)
         return
-    # start_new_session makes the child's PID the group ID, even after the leader exits.
     with suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGTERM)
         deadline = asyncio.get_running_loop().time() + TERM_GRACE_SEC
@@ -122,42 +156,6 @@ async def _terminate_tree(proc: asyncio.subprocess.Process) -> None:
         os.killpg(proc.pid, signal.SIGKILL)
     with suppress(ProcessLookupError, TimeoutError):
         await asyncio.wait_for(proc.wait(), timeout=TERMINATE_WAIT_SEC)
-
-
-async def _is_port_open(host: str, port: int) -> bool:
-    try:
-        _, writer = await asyncio.open_connection(host, port)
-    except OSError:
-        return False
-    writer.close()
-    with suppress(OSError):
-        await writer.wait_closed()
-    return True
-
-
-async def _is_backend_healthy(host: str, port: int) -> bool:
-    import httpx
-
-    try:
-        async with (
-            asyncio.timeout(HTTP_PROBE_TIMEOUT_SEC),
-            httpx.AsyncClient(trust_env=False) as client,
-            client.stream("GET", f"http://{host}:{port}/api/health") as response,
-        ):
-            if response.status_code != HTTPStatus.OK:
-                return False
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                if len(body) + len(chunk) > HTTP_READ_LIMIT:
-                    return False
-                body.extend(chunk)
-            payload: object = json.loads(body)
-            return (
-                isinstance(payload, dict)
-                and cast(dict[str, object], payload).get("app") == "agent-harness"
-            )
-    except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
-        return False
 
 
 async def _wait_for_ports(
@@ -199,24 +197,25 @@ async def _run_dev(args: argparse.Namespace) -> int:
     if args.workspace:
         be_cmd.extend(["--workspace", args.workspace])
     fe_env = {**env, "VITE_HARNESS_API_URL": f"http://{args.host}:{args.port}"}
-    procs: list[asyncio.subprocess.Process] = []
+    managed: list[tuple[asyncio.subprocess.Process, WinJobObject | None]] = []
     loop, task = asyncio.get_running_loop(), asyncio.current_task()
     if os.name != "nt" and task is not None:
         with suppress(NotImplementedError):
             loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
-        procs.append(await _spawn(be_cmd, REPO_ROOT, env))
-        procs.append(await _spawn([_resolve_bin("pnpm", env), "dev"], FRONTEND_DIR, fe_env))
-        await _wait_for_ports(procs, args.host, args.port)
+        managed.append(await _spawn(be_cmd, REPO_ROOT, env))
+        managed.append(await _spawn([_resolve_bin("pnpm", env), "dev"], FRONTEND_DIR, fe_env))
+        await _wait_for_ports([p for p, _ in managed], args.host, args.port)
         print(f"[OK] Backend http://{args.host}:{args.port} & Frontend ready.", flush=True)
         if not args.web_only:
             tauri_bin = shutil.which("tauri", path=env.get("PATH"))
             tauri_cmd = (
                 [tauri_bin, "dev"] if tauri_bin else [_resolve_bin("cargo", env), "tauri", "dev"]
             )
-            procs.append(await _spawn(tauri_cmd, REPO_ROOT, env))
+            managed.append(await _spawn(tauri_cmd, REPO_ROOT, env))
         done, pending = await asyncio.wait(
-            [asyncio.create_task(p.wait()) for p in procs], return_when=asyncio.FIRST_COMPLETED
+            [asyncio.create_task(p.wait()) for p, _ in managed],
+            return_when=asyncio.FIRST_COMPLETED,
         )
         for pending_task in pending:
             pending_task.cancel()
@@ -224,9 +223,9 @@ async def _run_dev(args: argparse.Namespace) -> int:
                 await pending_task
         return int(next(iter(done)).result())
     finally:
-        for proc in reversed(procs):
+        for proc, job in reversed(managed):
             with suppress(Exception):
-                await _terminate_tree(proc)
+                await _terminate_tree(proc, job)
 
 
 def main() -> int:
