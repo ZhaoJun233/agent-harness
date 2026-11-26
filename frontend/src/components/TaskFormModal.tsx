@@ -72,11 +72,12 @@ export function TaskFormModal({
       });
       return;
     }
+    const liveIds = new Set(existingTasks.map((item) => item.task_id));
     void onSubmitCreate({
       title: title.trim(),
       prompt: prompt.trim(),
       verify_cmd: trimmedVerify.length > 0 ? trimmedVerify : null,
-      depends_on: dependsOn,
+      depends_on: dependsOn.filter((id) => liveIds.has(id)),
     });
   };
 

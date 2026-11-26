@@ -74,6 +74,39 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
   return new ApiError(response.status, "INTERNAL_ERROR", `HTTP ${response.status}`);
 }
 
+async function classifyHealthFailure(response: Response): Promise<ApiError> {
+  try {
+    const raw: unknown = await response.json();
+    const parsed = ErrorResponseSchema.safeParse(raw);
+    if (parsed.success) {
+      return new ApiError(response.status, parsed.data.code, parsed.data.message);
+    }
+  } catch {
+    // 非 JSON 响应继续按状态码分流
+  }
+  if (response.status >= 500) {
+    return new ApiError(
+      response.status,
+      "INTERNAL_ERROR",
+      `本地后端返回临时错误（HTTP ${response.status}）`,
+    );
+  }
+  return new ApiError(
+    response.status,
+    "PORT_CONFLICT",
+    `端口已被其他服务占用（HTTP ${response.status}）`,
+  );
+}
+
+function hasHarnessFingerprint(raw: unknown): boolean {
+  return (
+    typeof raw === "object" &&
+    raw !== null &&
+    "app" in raw &&
+    (raw as { readonly app?: unknown }).app === "agent-harness"
+  );
+}
+
 async function requestJson<T>(
   baseUrl: string,
   path: string,
@@ -94,7 +127,12 @@ async function requestJson<T>(
   if (!response.ok) {
     throw await parseErrorResponse(response);
   }
-  const json: unknown = await response.json();
+  let json: unknown;
+  try {
+    json = await response.json();
+  } catch {
+    throw new ApiError(response.status, "SCHEMA_ERROR", "后端返回非 JSON 响应");
+  }
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
     throw new ApiError(response.status, "SCHEMA_ERROR", "后端响应结构不符合协议约定");
@@ -106,8 +144,13 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
   const base = baseUrl.replace(/\/+$/, "");
   const get = <T>(path: string, schema: z.ZodType<T>): Promise<T> =>
     requestJson(base, path, { method: "GET" }, schema);
-  const post = <T>(path: string, body: unknown, schema: z.ZodType<T>): Promise<T> =>
-    requestJson(base, path, { method: "POST", body: JSON.stringify(body) }, schema);
+  const post = <T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> =>
+    requestJson(
+      base,
+      path,
+      body === undefined ? { method: "POST" } : { method: "POST", body: JSON.stringify(body) },
+      schema,
+    );
   const del = <T>(path: string, schema: z.ZodType<T>): Promise<T> =>
     requestJson(base, path, { method: "DELETE" }, schema);
 
@@ -119,11 +162,7 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
       throw new ApiError(0, "NETWORK_ERROR", "本地后端尚未就绪");
     }
     if (!response.ok) {
-      throw new ApiError(
-        response.status,
-        "PORT_CONFLICT",
-        `端口已被其他服务占用（HTTP ${response.status}）`,
-      );
+      throw await classifyHealthFailure(response);
     }
     let raw: unknown;
     try {
@@ -133,6 +172,9 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
     }
     const parsed = HealthResponseSchema.safeParse(raw);
     if (!parsed.success) {
+      if (hasHarnessFingerprint(raw)) {
+        throw new ApiError(response.status, "SCHEMA_ERROR", "后端健康检查响应与前端协议不兼容");
+      }
       throw new ApiError(response.status, "PORT_CONFLICT", "目标服务缺少 agent-harness 身份指纹");
     }
     return parsed.data;
@@ -146,14 +188,14 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
       return get(`/api/workspace/browse${qs}`, DirectoryBrowseResponseSchema);
     },
     switchWorkspace: (repoRoot: string): Promise<WorkspaceInfo> =>
-      post("/api/workspace", { repo_root: repoRoot }, WorkspaceInfoSchema),
+      post("/api/workspace", WorkspaceInfoSchema, { repo_root: repoRoot }),
     listPresets: (): Promise<readonly CliPresetStatus[]> =>
       get("/api/presets", PresetListResponseSchema),
     listTasks: (): Promise<readonly TaskSpec[]> => get("/api/tasks", TaskListResponseSchema),
     createTask: (body: CreateTaskRequest): Promise<TaskSpec> =>
-      post("/api/tasks", body, TaskSpecSchema),
+      post("/api/tasks", TaskSpecSchema, body),
     retryTask: (taskId: string, body: RetryTaskRequest): Promise<TaskSpec> =>
-      post(`/api/tasks/${encodeURIComponent(taskId)}/retry`, body, TaskSpecSchema),
+      post(`/api/tasks/${encodeURIComponent(taskId)}/retry`, TaskSpecSchema, body),
     deleteTask: (taskId: string): Promise<DeleteTaskResponse> =>
       del(`/api/tasks/${encodeURIComponent(taskId)}`, DeleteTaskResponseSchema),
     getTaskLog: (taskId: string): Promise<TaskLogResponse> =>
@@ -161,23 +203,23 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
     getAgents: (): Promise<AgentsSnapshotResponse> =>
       get("/api/agents", AgentsSnapshotResponseSchema),
     startAgent: (agentId: string, body: StartAgentRequest): Promise<AgentSlotState> =>
-      post(`/api/agents/${encodeURIComponent(agentId)}/start`, body, AgentSlotStateSchema),
+      post(`/api/agents/${encodeURIComponent(agentId)}/start`, AgentSlotStateSchema, body),
     killAgent: (agentId: string): Promise<KillAgentResponse> =>
-      post(`/api/agents/${encodeURIComponent(agentId)}/kill`, {}, KillAgentResponseSchema),
+      post(`/api/agents/${encodeURIComponent(agentId)}/kill`, KillAgentResponseSchema),
     startOrchestrator: (body: StartOrchestratorRequest): Promise<OrchestratorStateResponse> =>
-      post("/api/orchestrator/start", body, OrchestratorStateResponseSchema),
+      post("/api/orchestrator/start", OrchestratorStateResponseSchema, body),
     stopOrchestrator: (): Promise<OrchestratorStateResponse> =>
-      post("/api/orchestrator/stop", {}, OrchestratorStateResponseSchema),
+      post("/api/orchestrator/stop", OrchestratorStateResponseSchema),
     getWorktreeDiff: (worktreeId: string): Promise<WorktreeDiffResponse> =>
       get(`/api/worktrees/${encodeURIComponent(worktreeId)}/diff`, WorktreeDiffResponseSchema),
     mergeWorktree: (worktreeId: string): Promise<MergeResult> =>
-      post(`/api/worktrees/${encodeURIComponent(worktreeId)}/merge`, {}, MergeResultSchema),
+      post(`/api/worktrees/${encodeURIComponent(worktreeId)}/merge`, MergeResultSchema),
     removeWorktree: (worktreeId: string): Promise<RemoveWorktreeResponse> =>
       del(`/api/worktrees/${encodeURIComponent(worktreeId)}`, RemoveWorktreeResponseSchema),
     listApprovals: (): Promise<readonly ApprovalRequest[]> =>
       get("/api/approvals", ApprovalListResponseSchema),
     resolveApproval: (requestId: string, body: ResolveApprovalRequest): Promise<ApprovalRequest> =>
-      post(`/api/approvals/${encodeURIComponent(requestId)}`, body, ApprovalRequestSchema),
+      post(`/api/approvals/${encodeURIComponent(requestId)}`, ApprovalRequestSchema, body),
   } as const;
 }
 

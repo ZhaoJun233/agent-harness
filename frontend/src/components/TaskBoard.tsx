@@ -4,7 +4,7 @@ import { TaskCard } from "./TaskCard";
 
 interface TaskBoardProps {
   readonly tasks: readonly TaskSpec[];
-  readonly busyKey: string | null;
+  readonly busyKeys: ReadonlySet<string>;
   readonly onNewTask: () => void;
   readonly onDeleteTask: (taskId: string) => void;
   readonly onRetryTask: (task: TaskSpec) => void;
@@ -23,7 +23,7 @@ function matchesFilter(task: TaskSpec, filter: FilterKind): boolean {
 
 export function TaskBoard({
   tasks,
-  busyKey,
+  busyKeys,
   onNewTask,
   onDeleteTask,
   onRetryTask,
@@ -74,7 +74,7 @@ export function TaskBoard({
           <TaskCard
             key={task.task_id}
             task={task}
-            busy={busyKey === `delete-${task.task_id}` || busyKey === `retry-${task.task_id}`}
+            busy={busyKeys.has(`delete-${task.task_id}`) || busyKeys.has(`retry-${task.task_id}`)}
             onDelete={onDeleteTask}
             onRetry={onRetryTask}
             onInspect={onInspectTask}

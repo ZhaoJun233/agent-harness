@@ -14,14 +14,23 @@ export interface CloseGuardState {
 export function useCloseGuard(
   hasActiveWork: boolean,
   onForceStop: () => Promise<void>,
+  onError?: (err: unknown) => void,
 ): CloseGuardState {
   const activeRef = useRef(hasActiveWork);
   activeRef.current = hasActiveWork;
   const forceStopRef = useRef(onForceStop);
   forceStopRef.current = onForceStop;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
 
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const [forceClosing, setForceClosing] = useState(false);
+
+  useEffect(() => {
+    if (!hasActiveWork && !forceClosing) {
+      setCloseConfirmOpen(false);
+    }
+  }, [forceClosing, hasActiveWork]);
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
@@ -43,7 +52,7 @@ export function useCloseGuard(
     void import("@tauri-apps/api/window")
       .then(({ getCurrentWindow }) =>
         getCurrentWindow().onCloseRequested((event) => {
-          if (!activeRef.current) return;
+          if (disposed || !activeRef.current) return;
           event.preventDefault();
           setCloseConfirmOpen(true);
         }),
@@ -75,16 +84,18 @@ export function useCloseGuard(
     setForceClosing(true);
     try {
       await forceStopRef.current();
-    } catch {
-      // 尽力停止后强制销毁窗口
+    } catch (err) {
+      onErrorRef.current?.(err);
     }
     if (isTauriRuntime()) {
       try {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         await getCurrentWindow().destroy();
         return;
-      } catch {
-        // 忽略窗口销毁失败
+      } catch (err) {
+        onErrorRef.current?.(err);
+        setForceClosing(false);
+        return;
       }
     }
     setForceClosing(false);

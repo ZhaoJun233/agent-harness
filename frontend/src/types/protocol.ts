@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+export const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+export const SafeIdSchema = z.string().regex(SAFE_ID_RE, "Invalid identifier format");
+export const NonBlankStrSchema = z
+  .string()
+  .min(1)
+  .refine((value) => value.trim().length > 0, "Value must not be empty or whitespace-only");
+
 export const ErrorCodeSchema = z.enum([
   "VALIDATION_ERROR",
   "FORBIDDEN",

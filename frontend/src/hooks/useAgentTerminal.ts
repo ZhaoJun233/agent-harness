@@ -1,32 +1,73 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createTerminalSocket, type WsConnectionState } from "../services/wsClient";
+import { createTerminalSocket } from "../services/wsClient";
+import type { WsConnectionState } from "../types/protocol";
 
-function isCopyShortcut(event: KeyboardEvent): boolean {
-  return (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "c";
+function fallbackExecCopy(text: string): boolean {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(area);
+  return ok;
 }
 
-function isPasteShortcut(event: KeyboardEvent): boolean {
+function copyTextWithFallback(text: string, onDone: () => void): void {
+  if (navigator.clipboard?.writeText) {
+    void navigator.clipboard
+      .writeText(text)
+      .then(onDone)
+      .catch(() => {
+        if (fallbackExecCopy(text)) onDone();
+      });
+    return;
+  }
+  if (fallbackExecCopy(text)) onDone();
+}
+
+function isPlainCtrlC(event: KeyboardEvent): boolean {
+  return event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey;
+}
+
+function isDedicatedCopyChord(event: KeyboardEvent): boolean {
+  return ((event.ctrlKey && event.shiftKey) || event.metaKey) && !event.altKey;
+}
+
+function isPasteChord(event: KeyboardEvent): boolean {
   return (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "v";
 }
 
-function handleCopyShortcut(term: Terminal, event: KeyboardEvent): boolean {
-  if (!term.hasSelection()) return true;
-  const selected = term.getSelection();
-  term.clearSelection();
-  event.preventDefault();
-  if (selected && navigator.clipboard) {
-    void navigator.clipboard.writeText(selected).catch(() => {});
+function handleCopyKey(term: Terminal, event: KeyboardEvent): boolean {
+  if (isDedicatedCopyChord(event)) {
+    event.preventDefault();
+    if (term.hasSelection()) {
+      copyTextWithFallback(term.getSelection(), () => term.clearSelection());
+    }
+    return false;
   }
-  return false;
+  if (isPlainCtrlC(event)) {
+    if (!term.hasSelection()) return true;
+    event.preventDefault();
+    copyTextWithFallback(term.getSelection(), () => term.clearSelection());
+    return false;
+  }
+  return true;
 }
 
 function attachSmartKeyHandler(term: Terminal): void {
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
-    if (isCopyShortcut(event)) return handleCopyShortcut(term, event);
-    if (isPasteShortcut(event)) {
+    if (event.key.toLowerCase() === "c") return handleCopyKey(term, event);
+    if (isPasteChord(event)) {
       // 交由浏览器原生 paste 事件触发 xterm 括号粘贴，避免双重发送
       return false;
     }
@@ -61,15 +102,35 @@ export function useAgentTerminal(agentId: string) {
     term.open(container);
     termRef.current = term;
 
+    let rafId: number | null = null;
+    let lastCols = 0;
+    let lastRows = 0;
+
+    const fitAndSend = (forceSend: boolean): void => {
+      if (container.clientWidth === 0 || container.clientHeight === 0) return;
+      try {
+        fitAddon.fit();
+      } catch {
+        return;
+      }
+      if (forceSend || term.cols !== lastCols || term.rows !== lastRows) {
+        lastCols = term.cols;
+        lastRows = term.rows;
+        socket.sendResize(term.cols, term.rows);
+      }
+    };
+
     const socket = createTerminalSocket({
       agentId,
       onData: (chunk) => {
         term.write(chunk);
       },
       onStatusChange: setWsStatus,
-      onOpen: () => {
-        fitAddon.fit();
-        socket.sendResize(term.cols, term.rows);
+      onOpen: (isReconnect) => {
+        if (isReconnect) {
+          term.reset();
+        }
+        fitAndSend(true);
       },
     });
 
@@ -77,17 +138,20 @@ export function useAgentTerminal(agentId: string) {
       socket.sendInput(data);
     });
 
-    const syncFit = (): void => {
-      if (container.clientWidth === 0 || container.clientHeight === 0) return;
-      fitAddon.fit();
-      socket.sendResize(term.cols, term.rows);
+    const scheduleFit = (): void => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        fitAndSend(false);
+      });
     };
 
-    syncFit();
-    const observer = new ResizeObserver(syncFit);
+    scheduleFit();
+    const observer = new ResizeObserver(scheduleFit);
     observer.observe(container);
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       inputDisp.dispose();
       socket.dispose();

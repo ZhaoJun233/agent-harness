@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DirectoryBrowseResponse } from "../types/requests";
 
 interface WorkspacePickerModalProps {
   readonly open: boolean;
   readonly initialPath?: string;
+  readonly switching: boolean;
   readonly onBrowse: (path?: string) => Promise<DirectoryBrowseResponse | null>;
   readonly onSelect: (repoRoot: string) => Promise<void>;
   readonly onClose: () => void;
@@ -12,6 +13,7 @@ interface WorkspacePickerModalProps {
 export function WorkspacePickerModal({
   open,
   initialPath,
+  switching,
   onBrowse,
   onSelect,
   onClose,
@@ -19,11 +21,15 @@ export function WorkspacePickerModal({
   const [data, setData] = useState<DirectoryBrowseResponse | null>(null);
   const [pathInput, setPathInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const reqSeqRef = useRef(0);
+  const wasOpenRef = useRef(false);
 
   const loadPath = useCallback(
     async (target?: string): Promise<void> => {
+      const seq = ++reqSeqRef.current;
       setLoading(true);
       const res = await onBrowse(target);
+      if (seq !== reqSeqRef.current) return;
       setLoading(false);
       if (res) {
         setData(res);
@@ -34,8 +40,13 @@ export function WorkspacePickerModal({
   );
 
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
       void loadPath(initialPath);
+    } else if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      reqSeqRef.current += 1;
+      setLoading(false);
     }
   }, [initialPath, loadPath, open]);
 
@@ -48,8 +59,9 @@ export function WorkspacePickerModal({
           <h2 className="text-sm font-semibold text-slate-100">选择工作区目录</h2>
           <button
             type="button"
+            disabled={switching}
             onClick={onClose}
-            className="rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
           >
             关闭
           </button>
@@ -63,8 +75,9 @@ export function WorkspacePickerModal({
                 <button
                   key={drive}
                   type="button"
+                  disabled={loading || switching}
                   onClick={() => void loadPath(drive)}
-                  className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs text-slate-200 hover:border-sky-500"
+                  className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs text-slate-200 hover:border-sky-500 disabled:opacity-40"
                 >
                   {drive}
                 </button>
@@ -81,7 +94,7 @@ export function WorkspacePickerModal({
           >
             <button
               type="button"
-              disabled={!data?.parent_path || loading}
+              disabled={!data?.parent_path || loading || switching}
               onClick={() => {
                 if (data?.parent_path) void loadPath(data.parent_path);
               }}
@@ -93,13 +106,14 @@ export function WorkspacePickerModal({
               type="text"
               aria-label="目录路径"
               value={pathInput}
+              disabled={switching}
               onChange={(e) => setPathInput(e.target.value)}
-              className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+              className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none disabled:opacity-50"
             />
             <button
               type="submit"
-              disabled={loading}
-              className="rounded-lg bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-600"
+              disabled={loading || switching}
+              className="rounded-lg bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-600 disabled:opacity-40"
             >
               跳转
             </button>
@@ -115,8 +129,9 @@ export function WorkspacePickerModal({
                 <button
                   key={entry.path}
                   type="button"
+                  disabled={switching}
                   onClick={() => void loadPath(entry.path)}
-                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs text-slate-200 transition hover:bg-slate-800"
+                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs text-slate-200 transition hover:bg-slate-800 disabled:opacity-50"
                 >
                   <span className="truncate font-mono">{entry.name}</span>
                   {entry.is_git_repo && (
@@ -137,13 +152,13 @@ export function WorkspacePickerModal({
           <span className="truncate text-xs text-slate-400">{data?.current_path ?? ""}</span>
           <button
             type="button"
-            disabled={!data || loading}
+            disabled={!data || loading || switching}
             onClick={() => {
               if (data) void onSelect(data.current_path);
             }}
             className="ml-3 shrink-0 rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
           >
-            选择当前目录
+            {switching ? "切换中..." : "选择当前目录"}
           </button>
         </div>
       </div>

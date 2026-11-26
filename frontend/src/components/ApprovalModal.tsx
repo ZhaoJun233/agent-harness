@@ -56,7 +56,7 @@ export function ApprovalModal({ queue, busy, onResolve }: ApprovalModalProps) {
         >
           <input
             type="checkbox"
-            disabled={!canAllowSimilar}
+            disabled={!canAllowSimilar || busy}
             checked={effectiveSimilar}
             onChange={(e) =>
               setSimilarChoice({ requestId: current.request_id, allow: e.target.checked })

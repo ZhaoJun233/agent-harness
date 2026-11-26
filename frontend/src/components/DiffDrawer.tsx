@@ -36,9 +36,9 @@ function DiffDrawerBody({
       <aside className="w-64 shrink-0 overflow-y-auto border-r border-slate-800 bg-slate-950/60 p-2.5">
         {parsedFiles.map((file) => (
           <button
-            key={file.path}
+            key={file.id}
             type="button"
-            onClick={() => onJumpToFile(file.path)}
+            onClick={() => onJumpToFile(file.id)}
             className="mb-1 flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-300 hover:bg-slate-800"
           >
             <span className="truncate font-mono text-[11px]">{file.path}</span>
@@ -101,8 +101,8 @@ export function DiffDrawer({ target, onClose, onMutated }: DiffDrawerProps) {
             <button
               type="button"
               onClick={reload}
-              disabled={loading}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-slate-200 hover:bg-slate-700"
+              disabled={loading || actionBusy}
+              className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40"
             >
               刷新
             </button>

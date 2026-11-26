@@ -10,8 +10,9 @@ import type {
   WsEvent,
 } from "../types/protocol";
 import { type CloseGuardState, useCloseGuard } from "./useCloseGuard";
+import { type BootPhase, useHealthBootstrap } from "./useHealthBootstrap";
 
-export type BootPhase = "connecting" | "port_conflict" | "ready";
+export type { BootPhase };
 
 function upsertTask(tasks: readonly TaskSpec[], next: TaskSpec): readonly TaskSpec[] {
   const idx = tasks.findIndex((item) => item.task_id === next.task_id);
@@ -37,7 +38,7 @@ function upsertApproval(
   return approvals.map((item) => (item.request_id === next.request_id ? next : item));
 }
 
-function isSlotBusy(slot: AgentSlotState): boolean {
+export function isSlotBusy(slot: AgentSlotState): boolean {
   return (
     slot.status === "RUNNING" || slot.status === "WAITING_APPROVAL" || slot.status === "VERIFYING"
   );
@@ -60,15 +61,13 @@ export interface HarnessStateResult {
   readonly closeGuard: CloseGuardState;
   readonly retryBootstrap: () => void;
   readonly refreshAll: () => Promise<void>;
+  readonly applySwitchedWorkspace: (info: WorkspaceInfo) => void;
   readonly reportError: (err: unknown) => void;
   readonly dismissError: () => void;
 }
 
 export function useHarnessState(): HarnessStateResult {
   const api = useMemo(() => createApiClient(), []);
-  const [bootPhase, setBootPhase] = useState<BootPhase>("connecting");
-  const [bootAttempt, setBootAttempt] = useState(0);
-  const [bootMessage, setBootMessage] = useState("正在连接本地 Harness 引擎...");
   const [wsStatus, setWsStatus] = useState<WsConnectionState>("closed");
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [presets, setPresets] = useState<readonly CliPresetStatus[]>([]);
@@ -78,7 +77,11 @@ export function useHarnessState(): HarnessStateResult {
   const [autoFixEnabled, setAutoFixEnabled] = useState(true);
   const [approvals, setApprovals] = useState<readonly ApprovalRequest[]>([]);
   const [bannerError, setBannerError] = useState<string | null>(null);
+
   const repoRootRef = useRef<string | null>(null);
+  const refreshSeqRef = useRef(0);
+  const orchestratorRunningRef = useRef(false);
+  orchestratorRunningRef.current = orchestratorRunning;
 
   const reportError = useCallback((err: unknown): void => {
     if (err instanceof ApiError) {
@@ -93,6 +96,7 @@ export function useHarnessState(): HarnessStateResult {
   }, []);
 
   const refreshAll = useCallback(async (): Promise<void> => {
+    const seq = ++refreshSeqRef.current;
     try {
       const [health, presetList, taskList, agentSnap, approvalList] = await Promise.all([
         api.checkHealth(),
@@ -101,6 +105,7 @@ export function useHarnessState(): HarnessStateResult {
         api.getAgents(),
         api.listApprovals(),
       ]);
+      if (seq !== refreshSeqRef.current) return;
       repoRootRef.current = health.workspace.repo_root;
       setWorkspace(health.workspace);
       setPresets(presetList);
@@ -110,58 +115,49 @@ export function useHarnessState(): HarnessStateResult {
       setAutoFixEnabled(agentSnap.auto_fix_enabled);
       setApprovals(approvalList);
     } catch (err) {
-      reportError(err);
+      if (seq === refreshSeqRef.current) {
+        reportError(err);
+      }
     }
   }, [api, reportError]);
 
-  const retryBootstrap = useCallback((): void => {
-    setBootPhase("connecting");
-    setBootAttempt((prev) => prev + 1);
-    setBootMessage("正在重新探测本地 Harness 引擎...");
+  const syncAgentSnapshot = useCallback(async (): Promise<void> => {
+    const seq = refreshSeqRef.current;
+    try {
+      const snap = await api.getAgents();
+      if (seq !== refreshSeqRef.current) return;
+      setAgents(snap.agents);
+      setOrchestratorRunning(snap.orchestrator_running);
+      setAutoFixEnabled(snap.auto_fix_enabled);
+    } catch {
+      // 忽略瞬时同步失败，下次事件或重连自动拉齐
+    }
+  }, [api]);
+
+  const handleBootstrapReady = useCallback((ws: WorkspaceInfo): void => {
+    repoRootRef.current = ws.repo_root;
+    setWorkspace(ws);
   }, []);
 
-  useEffect(() => {
-    if (bootPhase === "ready") return;
-    let cancelled = false;
-    let timer: number | null = null;
+  const bootstrap = useHealthBootstrap(api, handleBootstrapReady);
 
-    const handleProbeError = (err: unknown): void => {
-      if (cancelled) return;
-      if (err instanceof ApiError && err.code === "PORT_CONFLICT") {
-        setBootPhase("port_conflict");
-        setBootMessage(err.message);
-        return;
-      }
-      setBootAttempt((prev) => prev + 1);
-      timer = window.setTimeout(() => {
-        void probe();
-      }, 800);
-    };
-
-    const probe = async (): Promise<void> => {
-      try {
-        const health = await api.checkHealth();
-        if (cancelled) return;
-        repoRootRef.current = health.workspace.repo_root;
-        setWorkspace(health.workspace);
-        setBootPhase("ready");
-      } catch (err) {
-        handleProbeError(err);
-      }
-    };
-
-    void probe();
-    return () => {
-      cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
-    };
-  }, [api, bootPhase]);
+  const applySwitchedWorkspace = useCallback(
+    (info: WorkspaceInfo): void => {
+      repoRootRef.current = info.repo_root;
+      setWorkspace(info);
+      void refreshAll();
+    },
+    [refreshAll],
+  );
 
   const applyEvent = useCallback(
     (event: WsEvent): void => {
       switch (event.type) {
         case "agent_status":
           setAgents((prev) => upsertAgent(prev, event.payload));
+          if (orchestratorRunningRef.current && event.payload.status === "FAILED") {
+            void syncAgentSnapshot();
+          }
           break;
         case "task_updated":
           setTasks((prev) => upsertTask(prev, event.payload));
@@ -188,11 +184,11 @@ export function useHarnessState(): HarnessStateResult {
         }
       }
     },
-    [refreshAll],
+    [refreshAll, syncAgentSnapshot],
   );
 
   useEffect(() => {
-    if (bootPhase !== "ready") return;
+    if (bootstrap.bootPhase !== "ready") return;
     void refreshAll();
     const handle = createEventsSocket({
       baseUrl: api.baseUrl,
@@ -205,18 +201,16 @@ export function useHarnessState(): HarnessStateResult {
     return () => {
       handle.dispose();
     };
-  }, [api.baseUrl, applyEvent, bootPhase, refreshAll]);
+  }, [api.baseUrl, applyEvent, bootstrap.bootPhase, refreshAll]);
 
   const hasActiveWork = orchestratorRunning || agents.some(isSlotBusy);
   const forceStopAll = useCallback(async (): Promise<void> => {
     await api.stopOrchestrator();
   }, [api]);
-  const closeGuard = useCloseGuard(hasActiveWork, forceStopAll);
+  const closeGuard = useCloseGuard(hasActiveWork, forceStopAll, reportError);
 
   return {
-    bootPhase,
-    bootAttempt,
-    bootMessage,
+    ...bootstrap,
     wsStatus,
     workspace,
     presets,
@@ -228,8 +222,8 @@ export function useHarnessState(): HarnessStateResult {
     hasActiveWork,
     bannerError,
     closeGuard,
-    retryBootstrap,
     refreshAll,
+    applySwitchedWorkspace,
     reportError,
     dismissError,
   };

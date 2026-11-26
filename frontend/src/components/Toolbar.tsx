@@ -9,13 +9,16 @@ interface ToolbarProps {
   readonly workspace: WorkspaceInfo | null;
   readonly presets: readonly CliPresetStatus[];
   readonly selectedPreset: CliPresetId;
+  readonly selectedPresetAvailable: boolean;
   readonly customCmd: string;
   readonly paneCount: number;
+  readonly minPaneCount: number;
   readonly autoFix: boolean;
   readonly orchestratorRunning: boolean;
   readonly hasActiveWork: boolean;
   readonly wsStatus: WsConnectionState;
-  readonly busyKey: string | null;
+  readonly hasAnyBusy: boolean;
+  readonly stoppingOrchestrator: boolean;
   readonly onSelectPreset: (id: CliPresetId) => void;
   readonly onCustomCmdChange: (cmd: string) => void;
   readonly onPaneCountChange: (count: number) => void;
@@ -39,19 +42,34 @@ function repoDisplayName(repoRoot: string): string {
   return parts[parts.length - 1] || repoRoot;
 }
 
+function buildRecentOptions(workspace: WorkspaceInfo | null): readonly string[] {
+  if (!workspace) return [];
+  const items = [...workspace.recent_workspaces];
+  if (!items.includes(workspace.repo_root)) {
+    items.unshift(workspace.repo_root);
+  }
+  return items;
+}
+
 export function Toolbar(props: ToolbarProps) {
   const { workspace, presets, selectedPreset, customCmd, paneCount, autoFix } = props;
   const wsBadge = WS_BADGE_MAP[props.wsStatus];
-  const recentList = workspace?.recent_workspaces ?? [];
+  const recentOptions = buildRecentOptions(workspace);
+  const workspaceSwitchDisabled = props.hasActiveWork || props.hasAnyBusy;
   const startDisabled =
-    props.busyKey !== null ||
+    props.hasActiveWork ||
+    props.hasAnyBusy ||
+    !props.selectedPresetAvailable ||
     (selectedPreset === "custom" && customCmd.trim().length === 0) ||
     !workspace?.is_git_repo;
 
   return (
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/80 px-4 py-2.5">
       <div className="flex flex-wrap items-center gap-2.5">
-        <div className="flex items-center gap-2 rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5">
+        <div
+          title={workspace?.repo_root}
+          className="flex items-center gap-2 rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5"
+        >
           <span className="text-xs font-semibold text-sky-400">
             {workspace ? repoDisplayName(workspace.repo_root) : "未选择"}
           </span>
@@ -66,18 +84,20 @@ export function Toolbar(props: ToolbarProps) {
           )}
         </div>
 
-        {recentList.length > 0 && (
+        {recentOptions.length > 0 && (
           <select
             aria-label="最近项目"
-            disabled={props.hasActiveWork}
+            disabled={workspaceSwitchDisabled}
             value={workspace?.repo_root ?? ""}
             onChange={(e) => {
-              if (e.target.value) props.onSwitchWorkspace(e.target.value);
+              if (e.target.value && e.target.value !== workspace?.repo_root) {
+                props.onSwitchWorkspace(e.target.value);
+              }
             }}
             className="max-w-44 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200 disabled:opacity-50"
           >
-            {recentList.map((item) => (
-              <option key={item} value={item}>
+            {recentOptions.map((item) => (
+              <option key={item} value={item} title={item}>
                 {repoDisplayName(item)}
               </option>
             ))}
@@ -86,7 +106,7 @@ export function Toolbar(props: ToolbarProps) {
 
         <button
           type="button"
-          disabled={props.hasActiveWork}
+          disabled={workspaceSwitchDisabled}
           onClick={props.onOpenPicker}
           className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -139,13 +159,13 @@ export function Toolbar(props: ToolbarProps) {
             <button
               key={num}
               type="button"
-              disabled={props.orchestratorRunning}
+              disabled={num < props.minPaneCount}
               onClick={() => props.onPaneCountChange(num)}
               className={`rounded-md px-2 py-1 transition ${
                 paneCount === num
                   ? "bg-slate-700 font-medium text-white"
                   : "text-slate-400 hover:text-slate-200"
-              } disabled:opacity-50`}
+              } disabled:cursor-not-allowed disabled:opacity-40`}
             >
               {num}分屏
             </button>
@@ -174,7 +194,7 @@ export function Toolbar(props: ToolbarProps) {
         {props.orchestratorRunning ? (
           <button
             type="button"
-            disabled={props.busyKey === "orchestrator-stop"}
+            disabled={props.stoppingOrchestrator}
             onClick={props.onStopAll}
             className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
           >

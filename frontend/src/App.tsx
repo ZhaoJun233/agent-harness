@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApprovalModal } from "./components/ApprovalModal";
 import { CloseConfirmModal } from "./components/CloseConfirmModal";
 import { DiffDrawer } from "./components/DiffDrawer";
@@ -10,37 +10,21 @@ import { Toolbar } from "./components/Toolbar";
 import { WorkspacePickerModal } from "./components/WorkspacePickerModal";
 import { useHarnessActions } from "./hooks/useHarnessActions";
 import { useHarnessState } from "./hooks/useHarnessState";
-import type { DiffDrawerTarget } from "./hooks/useWorktreeDiff";
-import type { AgentSlotState, CliPresetId, TaskSpec } from "./types/protocol";
-
-const SLOT_IDS = ["agent-1", "agent-2", "agent-3", "agent-4"] as const;
-
-function buildVisibleSlots(
-  agents: readonly AgentSlotState[],
-  paneCount: number,
-  defaultPreset: CliPresetId,
-): readonly AgentSlotState[] {
-  const byId = new Map<string, AgentSlotState>(agents.map((item) => [item.agent_id, item]));
-  return SLOT_IDS.slice(0, paneCount).map(
-    (id) =>
-      byId.get(id) ?? {
-        agent_id: id,
-        status: "IDLE",
-        pid: null,
-        current_task_id: null,
-        preset_id: defaultPreset,
-        worktree_id: null,
-        worktree_path: null,
-        last_error: null,
-      },
-  );
-}
+import {
+  buildVisibleSlots,
+  computeMinPaneCount,
+  type InspectorRef,
+  resolveInspectorTarget,
+  SLOT_IDS,
+} from "./hooks/useWorkbenchLayout";
+import type { CliPresetId } from "./types/protocol";
 
 export function App() {
   const state = useHarnessState();
   const actions = useHarnessActions({
     onError: state.reportError,
     onAfterRefresh: state.refreshAll,
+    onWorkspaceSwitched: state.applySwitchedWorkspace,
   });
 
   const [selectedPreset, setSelectedPreset] = useState<CliPresetId>("shell");
@@ -49,12 +33,32 @@ export function App() {
   const [autoFix, setAutoFix] = useState(true);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [taskFormMode, setTaskFormMode] = useState<TaskFormMode | null>(null);
-  const [diffTarget, setDiffTarget] = useState<DiffDrawerTarget | null>(null);
+  const [inspectorRef, setInspectorRef] = useState<InspectorRef | null>(null);
 
+  const prevRepoRef = useRef<string | null>(null);
+  const currentRepo = state.workspace?.repo_root ?? null;
+  useEffect(() => {
+    if (prevRepoRef.current !== null && prevRepoRef.current !== currentRepo) {
+      setInspectorRef(null);
+      setTaskFormMode(null);
+    }
+    prevRepoRef.current = currentRepo;
+  }, [currentRepo]);
+
+  const minPaneCount = useMemo(() => computeMinPaneCount(state.agents), [state.agents]);
+  const effectivePaneCount = Math.max(paneCount, minPaneCount);
   const visibleSlots = useMemo(
-    () => buildVisibleSlots(state.agents, paneCount, selectedPreset),
-    [paneCount, selectedPreset, state.agents],
+    () => buildVisibleSlots(state.agents, effectivePaneCount, selectedPreset),
+    [effectivePaneCount, selectedPreset, state.agents],
   );
+  const diffTarget = useMemo(
+    () => resolveInspectorTarget(inspectorRef, state.tasks, state.agents),
+    [inspectorRef, state.agents, state.tasks],
+  );
+
+  const selectedPresetInfo = state.presets.find((item) => item.preset_id === selectedPreset);
+  const selectedPresetAvailable = selectedPresetInfo?.available ?? selectedPreset === "custom";
+  const effectiveAutoFix = state.orchestratorRunning ? state.autoFixEnabled : autoFix;
 
   if (state.bootPhase !== "ready") {
     return (
@@ -67,23 +71,12 @@ export function App() {
     );
   }
 
-  const gridClass = paneCount === 1 ? "grid-cols-1" : "grid-cols-2";
-
-  const openTaskInspector = (task: TaskSpec): void => {
-    setDiffTarget({
-      worktreeId: task.worktree_id,
-      taskId: task.task_id,
-      title: `任务审查 · ${task.title}`,
-    });
-  };
-
-  const openAgentInspector = (slot: AgentSlotState): void => {
-    setDiffTarget({
-      worktreeId: slot.worktree_id,
-      taskId: slot.current_task_id,
-      title: `工位审查 · ${slot.agent_id}`,
-    });
-  };
+  const gridClass = visibleSlots.length === 1 ? "grid-cols-1" : "grid-cols-2";
+  const canStartManual =
+    !state.orchestratorRunning &&
+    selectedPresetAvailable &&
+    (selectedPreset !== "custom" || customCmd.trim().length > 0);
+  const approvalBusy = Array.from(actions.busyKeys).some((key) => key.startsWith("approval-"));
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
@@ -91,26 +84,29 @@ export function App() {
         workspace={state.workspace}
         presets={state.presets}
         selectedPreset={selectedPreset}
+        selectedPresetAvailable={selectedPresetAvailable}
         customCmd={customCmd}
-        paneCount={paneCount}
-        autoFix={autoFix}
+        paneCount={effectivePaneCount}
+        minPaneCount={minPaneCount}
+        autoFix={effectiveAutoFix}
         orchestratorRunning={state.orchestratorRunning}
         hasActiveWork={state.hasActiveWork}
         wsStatus={state.wsStatus}
-        busyKey={actions.busyKey}
+        hasAnyBusy={actions.hasAnyBusy}
+        stoppingOrchestrator={actions.isBusy("orchestrator-stop")}
         onSelectPreset={setSelectedPreset}
         onCustomCmdChange={setCustomCmd}
-        onPaneCountChange={setPaneCount}
+        onPaneCountChange={(next) => setPaneCount(Math.max(next, minPaneCount))}
         onAutoFixChange={setAutoFix}
         onSwitchWorkspace={(root) => void actions.switchWorkspace(root)}
         onOpenPicker={() => setPickerOpen(true)}
         onOpenNewTask={() => setTaskFormMode({ kind: "create" })}
         onStartAll={() =>
           void actions.startOrchestrator(
-            SLOT_IDS.slice(0, paneCount),
+            SLOT_IDS.slice(0, effectivePaneCount),
             selectedPreset,
             customCmd,
-            autoFix,
+            effectiveAutoFix,
           )
         }
         onStopAll={() => void actions.stopOrchestrator()}
@@ -132,11 +128,11 @@ export function App() {
       <main className="flex min-h-0 flex-1 overflow-hidden">
         <TaskBoard
           tasks={state.tasks}
-          busyKey={actions.busyKey}
+          busyKeys={actions.busyKeys}
           onNewTask={() => setTaskFormMode({ kind: "create" })}
           onDeleteTask={(id) => void actions.deleteTask(id)}
           onRetryTask={(task) => setTaskFormMode({ kind: "retry", task })}
-          onInspectTask={openTaskInspector}
+          onInspectTask={(task) => setInspectorRef({ kind: "task", taskId: task.task_id })}
         />
 
         <div className={`grid min-h-0 flex-1 gap-2.5 p-2.5 ${gridClass}`}>
@@ -145,13 +141,14 @@ export function App() {
               key={slot.agent_id}
               slot={slot}
               busy={
-                actions.busyKey === `start-${slot.agent_id}` ||
-                actions.busyKey === `kill-${slot.agent_id}`
+                actions.isBusy(`start-${slot.agent_id}`) || actions.isBusy(`kill-${slot.agent_id}`)
               }
-              canStart={selectedPreset !== "custom" || customCmd.trim().length > 0}
+              canStart={canStartManual}
               onStartManual={(id) => void actions.startManualAgent(id, selectedPreset, customCmd)}
               onKill={(id) => void actions.killAgent(id)}
-              onInspect={openAgentInspector}
+              onInspect={(targetSlot) =>
+                setInspectorRef({ kind: "agent", agentId: targetSlot.agent_id })
+              }
             />
           ))}
         </div>
@@ -160,6 +157,7 @@ export function App() {
       <WorkspacePickerModal
         open={pickerOpen}
         initialPath={state.workspace?.repo_root}
+        switching={actions.isBusy("switch-workspace")}
         onBrowse={actions.browseDirectory}
         onSelect={async (root) => {
           const updated = await actions.switchWorkspace(root);
@@ -171,7 +169,10 @@ export function App() {
       <TaskFormModal
         mode={taskFormMode}
         existingTasks={state.tasks}
-        submitting={actions.busyKey !== null}
+        submitting={
+          actions.isBusy("create-task") ||
+          Array.from(actions.busyKeys).some((k) => k.startsWith("retry-"))
+        }
         onSubmitCreate={async (payload) => {
           const created = await actions.createTask(payload);
           if (created) setTaskFormMode(null);
@@ -185,13 +186,13 @@ export function App() {
 
       <DiffDrawer
         target={diffTarget}
-        onClose={() => setDiffTarget(null)}
+        onClose={() => setInspectorRef(null)}
         onMutated={state.refreshAll}
       />
 
       <ApprovalModal
         queue={state.approvals}
-        busy={actions.busyKey?.startsWith("approval-") ?? false}
+        busy={approvalBusy}
         onResolve={async (id, approved, allowSimilar) => {
           await actions.resolveApproval(id, approved, allowSimilar);
         }}

@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   ApprovalRequestSchema,
+  NonBlankStrSchema,
+  SafeIdSchema,
   TerminalClientFrameSchema,
   WsEventSchema,
 } from "../src/types/protocol";
-import { HealthResponseSchema } from "../src/types/requests";
+import {
+  CreateTaskRequestSchema,
+  HealthResponseSchema,
+  StartAgentRequestSchema,
+  StartOrchestratorRequestSchema,
+} from "../src/types/requests";
 
 describe("protocol schemas", () => {
   it("validates HealthResponse fingerprint", () => {
@@ -141,5 +148,30 @@ describe("protocol schemas", () => {
         created_at: "2026-11-26T00:00:00Z",
       }).success,
     ).toBe(true);
+  });
+
+  it("enforces backend-equivalent request validators for custom_cmd, agent_ids, and NonBlankStr", () => {
+    expect(NonBlankStrSchema.safeParse("   ").success).toBe(false);
+    expect(SafeIdSchema.safeParse("agent-1").success).toBe(true);
+    expect(SafeIdSchema.safeParse("../bad").success).toBe(false);
+
+    expect(
+      CreateTaskRequestSchema.safeParse({ title: "  ", prompt: "ok" }).success,
+    ).toBe(false);
+    expect(
+      StartAgentRequestSchema.safeParse({ preset_id: "shell", custom_cmd: "echo hi" }).success,
+    ).toBe(false);
+    expect(
+      StartAgentRequestSchema.safeParse({ preset_id: "custom", custom_cmd: "  " }).success,
+    ).toBe(false);
+    expect(
+      StartAgentRequestSchema.safeParse({ preset_id: "custom", custom_cmd: "python -i" }).success,
+    ).toBe(true);
+    expect(
+      StartOrchestratorRequestSchema.safeParse({
+        agent_ids: ["agent-1", "agent-1"],
+        preset_id: "shell",
+      }).success,
+    ).toBe(false);
   });
 });

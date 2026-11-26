@@ -2,13 +2,39 @@ import { z } from "zod";
 import {
   AgentSlotStateSchema,
   ApprovalRequestSchema,
+  type CliPresetId,
   CliPresetIdSchema,
   CliPresetStatusSchema,
   DiffFileStatSchema,
   DirectoryEntrySchema,
+  NonBlankStrSchema,
+  SafeIdSchema,
   TaskSpecSchema,
   WorkspaceInfoSchema,
 } from "./protocol";
+
+function validateCustomCmdRule(
+  presetId: CliPresetId | undefined,
+  customCmd: string | null | undefined,
+  ctx: z.RefinementCtx,
+): void {
+  const effectivePreset = presetId ?? "shell";
+  const hasCustom = Boolean(customCmd && customCmd.trim().length > 0);
+  if (effectivePreset === "custom" && !hasCustom) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["custom_cmd"],
+      message: "custom_cmd is required when preset_id is 'custom'",
+    });
+  }
+  if (effectivePreset !== "custom" && hasCustom) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["custom_cmd"],
+      message: "custom_cmd is only allowed when preset_id is 'custom'",
+    });
+  }
+}
 
 export const HealthResponseSchema = z
   .object({
@@ -32,24 +58,24 @@ export type DirectoryBrowseResponse = z.infer<typeof DirectoryBrowseResponseSche
 
 export const SwitchWorkspaceRequestSchema = z
   .object({
-    repo_root: z.string().min(1),
+    repo_root: NonBlankStrSchema,
   })
   .readonly();
 export type SwitchWorkspaceRequest = z.infer<typeof SwitchWorkspaceRequestSchema>;
 
 export const CreateTaskRequestSchema = z
   .object({
-    title: z.string().min(1),
-    prompt: z.string().min(1),
+    title: NonBlankStrSchema,
+    prompt: NonBlankStrSchema,
     verify_cmd: z.string().nullish(),
-    depends_on: z.array(z.string()).readonly().optional(),
+    depends_on: z.array(SafeIdSchema).readonly().optional(),
   })
   .readonly();
 export type CreateTaskRequest = z.infer<typeof CreateTaskRequestSchema>;
 
 export const RetryTaskRequestSchema = z
   .object({
-    prompt: z.string().min(1).nullish(),
+    prompt: NonBlankStrSchema.nullish(),
     verify_cmd: z.string().nullish(),
   })
   .readonly();
@@ -87,6 +113,9 @@ export const StartAgentRequestSchema = z
     use_worktree: z.boolean().optional(),
     verify_cmd: z.string().nullish(),
   })
+  .superRefine((data, ctx) => {
+    validateCustomCmdRule(data.preset_id, data.custom_cmd, ctx);
+  })
   .readonly();
 export type StartAgentRequest = z.infer<typeof StartAgentRequestSchema>;
 
@@ -100,12 +129,22 @@ export type KillAgentResponse = z.infer<typeof KillAgentResponseSchema>;
 
 export const StartOrchestratorRequestSchema = z
   .object({
-    agent_ids: z.array(z.string()).min(1).max(4).readonly().optional(),
+    agent_ids: z.array(SafeIdSchema).min(1).max(4).readonly().optional(),
     preset_id: CliPresetIdSchema.optional(),
     custom_cmd: z.string().nullish(),
     auto_fix: z.boolean().optional(),
     task_timeout_sec: z.number().positive().max(86400).optional(),
     verify_timeout_sec: z.number().positive().max(86400).optional(),
+  })
+  .superRefine((data, ctx) => {
+    validateCustomCmdRule(data.preset_id, data.custom_cmd, ctx);
+    if (data.agent_ids && new Set(data.agent_ids).size !== data.agent_ids.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["agent_ids"],
+        message: "agent_ids must contain unique slot identifiers",
+      });
+    }
   })
   .readonly();
 export type StartOrchestratorRequest = z.infer<typeof StartOrchestratorRequestSchema>;

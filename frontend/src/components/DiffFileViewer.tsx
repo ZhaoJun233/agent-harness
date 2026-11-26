@@ -18,8 +18,8 @@ const LINE_PREFIX: Record<DiffLineKind, string> = {
   meta: " ",
 };
 
-export function fileAnchorId(path: string): string {
-  return `diff-file-${encodeURIComponent(path)}`;
+export function fileAnchorId(fileId: string): string {
+  return `diff-${fileId}`;
 }
 
 export function DiffFileViewer({ files }: DiffFileViewerProps) {
@@ -35,15 +35,15 @@ export function DiffFileViewer({ files }: DiffFileViewerProps) {
     <div className="space-y-4 p-4">
       {files.map((file) => (
         <div
-          key={file.path}
-          id={fileAnchorId(file.path)}
+          key={file.id}
+          id={fileAnchorId(file.id)}
           className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950"
         >
           <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-3.5 py-2">
             <span className="truncate font-mono text-xs font-medium text-slate-100">
               {file.path}
             </span>
-            <div className="ml-2 flex shrink-0 items-center gap-2 text-[11px] font-mono">
+            <div className="ml-2 flex shrink-0 items-center gap-2 font-mono text-[11px]">
               <span className="text-emerald-400">+{file.additions}</span>
               <span className="text-rose-400">-{file.deletions}</span>
             </div>
@@ -56,13 +56,13 @@ export function DiffFileViewer({ files }: DiffFileViewerProps) {
           ) : (
             <div className="overflow-x-auto font-mono text-[12px] leading-5">
               {file.hunks.map((hunk) => (
-                <div key={`${file.path}:${hunk.header}`}>
+                <div key={hunk.id}>
                   <div className="border-y border-slate-800/80 bg-slate-900/60 px-3 py-1 text-[11px] text-sky-300">
                     {hunk.header}
                   </div>
                   {hunk.lines.map((line) => (
                     <div
-                      key={`${file.path}:${hunk.header}:${line.kind}:${line.oldLine ?? "n"}-${line.newLine ?? "n"}`}
+                      key={line.id}
                       className={`flex whitespace-pre ${LINE_ROW_CLASS[line.kind]}`}
                     >
                       <span className="w-11 shrink-0 select-none border-r border-slate-800/70 pr-2 text-right text-[11px] text-slate-500">

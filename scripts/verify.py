@@ -161,6 +161,8 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
         steps.append(
             ("biome", _resolve_cmd("pnpm", ["exec", "biome", "check", "src"], env), fe_dir)
         )
+        if (fe_dir / "tests").is_dir():
+            steps.append(("vitest", _resolve_cmd("pnpm", ["test"], env), fe_dir))
     tauri_dir = REPO_ROOT / "src-tauri"
     if (tauri_dir / "Cargo.toml").is_file():
         steps.append(("cargo-check", _resolve_cmd("cargo", ["check"], env), tauri_dir))

@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useState } from "react";
-import { createApiClient } from "../services/apiClient";
-import type { CliPresetId } from "../types/protocol";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { ApiError, createApiClient } from "../services/apiClient";
+import type { CliPresetId, WorkspaceInfo } from "../types/protocol";
 import type {
   CreateTaskRequest,
   DirectoryBrowseResponse,
@@ -10,29 +10,43 @@ import type {
 export interface HarnessActionOptions {
   readonly onError: (err: unknown) => void;
   readonly onAfterRefresh: () => Promise<void>;
+  readonly onWorkspaceSwitched: (info: WorkspaceInfo) => void;
 }
 
 export function useHarnessActions(options: HarnessActionOptions) {
+  const { onError, onAfterRefresh, onWorkspaceSwitched } = options;
   const api = useMemo(() => createApiClient(), []);
-  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const busyCountsRef = useRef<Map<string, number>>(new Map());
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
+
+  const adjustBusy = useCallback((key: string, delta: 1 | -1): void => {
+    const counts = busyCountsRef.current;
+    const nextCount = (counts.get(key) ?? 0) + delta;
+    if (nextCount <= 0) {
+      counts.delete(key);
+    } else {
+      counts.set(key, nextCount);
+    }
+    setBusyKeys(new Set(counts.keys()));
+  }, []);
 
   const runAction = useCallback(
     async <T>(key: string, fn: () => Promise<T>, refresh = true): Promise<T | null> => {
-      setBusyKey(key);
+      adjustBusy(key, 1);
       try {
         const result = await fn();
         if (refresh) {
-          await options.onAfterRefresh();
+          await onAfterRefresh();
         }
         return result;
       } catch (err) {
-        options.onError(err);
+        onError(err);
         return null;
       } finally {
-        setBusyKey(null);
+        adjustBusy(key, -1);
       }
     },
-    [options],
+    [adjustBusy, onAfterRefresh, onError],
   );
 
   const browseDirectory = useCallback(
@@ -40,16 +54,26 @@ export function useHarnessActions(options: HarnessActionOptions) {
       try {
         return await api.browseDirectory(path);
       } catch (err) {
-        options.onError(err);
+        onError(err);
         return null;
       }
     },
-    [api, options],
+    [api, onError],
   );
 
   const switchWorkspace = useCallback(
-    (repoRoot: string) => runAction("switch-workspace", () => api.switchWorkspace(repoRoot)),
-    [api, runAction],
+    async (repoRoot: string): Promise<WorkspaceInfo | null> => {
+      const updated = await runAction(
+        "switch-workspace",
+        () => api.switchWorkspace(repoRoot),
+        false,
+      );
+      if (updated) {
+        onWorkspaceSwitched(updated);
+      }
+      return updated;
+    },
+    [api, onWorkspaceSwitched, runAction],
   );
 
   const createTask = useCallback(
@@ -104,15 +128,33 @@ export function useHarnessActions(options: HarnessActionOptions) {
   );
 
   const resolveApproval = useCallback(
-    (requestId: string, approved: boolean, allowTaskSimilar: boolean) =>
-      runAction(`approval-${requestId}`, () =>
-        api.resolveApproval(requestId, { approved, allow_task_similar: allowTaskSimilar }),
-      ),
-    [api, runAction],
+    async (requestId: string, approved: boolean, allowTaskSimilar: boolean) => {
+      const key = `approval-${requestId}`;
+      adjustBusy(key, 1);
+      try {
+        const result = await api.resolveApproval(requestId, {
+          approved,
+          allow_task_similar: allowTaskSimilar,
+        });
+        await onAfterRefresh();
+        return result;
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "NOT_FOUND") {
+          void onAfterRefresh();
+        }
+        onError(err);
+        return null;
+      } finally {
+        adjustBusy(key, -1);
+      }
+    },
+    [adjustBusy, api, onAfterRefresh, onError],
   );
 
   return {
-    busyKey,
+    busyKeys,
+    hasAnyBusy: busyKeys.size > 0,
+    isBusy: (key: string) => busyKeys.has(key),
     browseDirectory,
     switchWorkspace,
     createTask,
