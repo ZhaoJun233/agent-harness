@@ -52,7 +52,7 @@ RUST_FORBIDDEN_TOKENS = (
     "generate_handler",
     "std::fs",
     "tokio::fs",
-    "std::process",
+    "std::process::Command",
     "tokio::process",
     "std::net",
     "tokio::net",
@@ -61,6 +61,10 @@ RUST_FORBIDDEN_TOKENS = (
     "portable_pty",
     "reqwest",
 )
+RUST_STD_PROCESS_DISALLOWED_RE = re.compile(
+    r"\bstd::process(?:::(?!id\s*\(\s*\))|\b(?!::id\s*\(\s*\)))"
+)
+RUST_MAX_FILE_LINES = 250
 BANNED_CARGO_DEPS = (
     "rusqlite",
     "sqlx",
@@ -172,12 +176,21 @@ def test_tsconfig_strictness() -> None:
 
 
 def test_tauri_zero_business_rust() -> None:
-    cargo_toml = REPO_ROOT / "src-tauri" / "Cargo.toml"
+    tauri_dir = REPO_ROOT / "src-tauri"
+    cargo_toml = tauri_dir / "Cargo.toml"
     if cargo_toml.is_file():
         cargo_text = cargo_toml.read_text(encoding="utf-8")
         for dep in BANNED_CARGO_DEPS:
             assert dep not in cargo_text, f"Cargo.toml contains banned business dependency: {dep}"
-    rust_src = REPO_ROOT / "src-tauri" / "src"
+        cap_path = tauri_dir / "capabilities" / "default.json"
+        assert cap_path.is_file(), "src-tauri/capabilities/default.json is required"
+        cap_text = cap_path.read_text(encoding="utf-8")
+        assert '"core:window:allow-close"' in cap_text
+        assert '"core:window:allow-destroy"' in cap_text
+        conf_path = tauri_dir / "tauri.conf.json"
+        assert conf_path.is_file(), "src-tauri/tauri.conf.json is required"
+        assert '"binaries/agent-harness-backend"' in conf_path.read_text(encoding="utf-8")
+    rust_src = tauri_dir / "src"
     if not rust_src.is_dir():
         return
     rust_files = iter_source_files(rust_src, (".rs",))
@@ -185,5 +198,10 @@ def test_tauri_zero_business_rust() -> None:
     assert rels <= ALLOWED_RUST_REL_PATHS, f"Disallowed Rust files under src-tauri/src: {rels}"
     for path in rust_files:
         content = path.read_text(encoding="utf-8")
+        line_count = len(content.splitlines())
+        assert line_count <= RUST_MAX_FILE_LINES, f"{path.name} exceeds {RUST_MAX_FILE_LINES} lines"
+        assert not RUST_STD_PROCESS_DISALLOWED_RE.search(content), (
+            f"{path.name} uses disallowed std::process item (only std::process::id() is allowed)"
+        )
         for token in RUST_FORBIDDEN_TOKENS:
             assert token not in content, f"{path.name} contains forbidden Rust token: {token}"

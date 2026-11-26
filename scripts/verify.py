@@ -172,7 +172,40 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
     return steps
 
 
+def _touch_placeholder_sync(target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists():
+        target.write_bytes(b"")
+
+
+async def _ensure_tauri_sidecar_placeholder(env: dict[str, str]) -> None:
+    rustc = shutil.which("rustc", path=env.get("PATH"))
+    if rustc is None:
+        return
+    proc = await asyncio.create_subprocess_exec(
+        rustc,
+        "-vV",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=env,
+    )
+    stdout_bytes, _ = await proc.communicate()
+    if proc.returncode != 0:
+        return
+    for line in stdout_bytes.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("host:"):
+            triple = line.split(":", 1)[1].strip()
+            if triple:
+                suffix = ".exe" if "windows" in triple.lower() else ""
+                name = f"agent-harness-backend-{triple}{suffix}"
+                target = REPO_ROOT / "src-tauri" / "binaries" / name
+                await asyncio.to_thread(_touch_placeholder_sync, target)
+            return
+
+
 async def _run_steps(steps: Sequence[tuple[str, list[str], Path]], env: dict[str, str]) -> int:
+    if any(label == "cargo-check" for label, _, _ in steps):
+        await _ensure_tauri_sidecar_placeholder(env)
     for label, cmd, cwd in steps:
         code = await _exec_step(label, cmd, cwd, env)
         if code != 0:

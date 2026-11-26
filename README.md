@@ -26,9 +26,13 @@ uv run --project backend python scripts/dev.py
 
 ## 3. 纯浏览器模式（无需 Rust 环境）
 
-若本机未安装 Rust，可直接通过本地浏览器使用完整工作台功能：
+若本机未安装 Rust，可直接通过本地浏览器使用完整工作台功能（推荐一键启动或分终端启动）：
 
 ```bash
+# 方式 A：一键并行拉起前后端（不启动 Tauri 桌面壳）
+uv run --project backend python scripts/dev.py --web-only
+
+# 方式 B：分终端启动
 # 终端 1：启动 Python 编排后端
 cd backend && uv run uvicorn main:create_app --factory --host 127.0.0.1 --port 18420 --reload
 
