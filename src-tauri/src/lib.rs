@@ -1,7 +1,11 @@
 use std::sync::Mutex;
 use tauri::Manager;
-use tauri_plugin_shell::{process::CommandChild, ShellExt};
+use tauri_plugin_shell::{
+    process::{CommandChild, CommandEvent},
+    ShellExt,
+};
 
+// 持有 CommandChild 维持应用生命周期内的句柄管理，退出时由 --parent-pid 看门狗触发后端优雅关机
 #[allow(dead_code)]
 struct SidecarGuard(Mutex<Option<CommandChild>>);
 
@@ -20,7 +24,21 @@ fn spawn_backend_sidecar(app: &tauri::App) -> Result<CommandChild, Box<dyn std::
         ])
         .spawn()?;
     tauri::async_runtime::spawn(async move {
-        while rx.recv().await.is_some() {}
+        while let Some(event) = rx.recv().await {
+            match event {
+                CommandEvent::Stderr(line) => {
+                    eprintln!("[sidecar stderr] {}", String::from_utf8_lossy(&line));
+                }
+                CommandEvent::Error(err) => {
+                    eprintln!("[sidecar error] {err}");
+                }
+                CommandEvent::Terminated(payload) => {
+                    eprintln!("[sidecar terminated] {:?}", payload);
+                    break;
+                }
+                _ => {}
+            }
+        }
     });
     Ok(child)
 }

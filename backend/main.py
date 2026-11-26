@@ -7,6 +7,7 @@ import asyncio
 import ctypes
 import functools
 import os
+import socket
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
@@ -36,11 +37,55 @@ from models.errors import (
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18420
-WATCHDOG_POLL_SEC = 1.0
+WATCHDOG_POLL_SEC = 0.25
+BIND_RETRY_TIMEOUT_SEC = 3.0
+BIND_RETRY_INTERVAL_SEC = 0.15
 GRACEFUL_SHUTDOWN_SEC = 2
 WIN_SYNCHRONIZE = 0x00100000
 WIN_WAIT_TIMEOUT = 0x00000102
 WIN_ERROR_ACCESS_DENIED = 5
+
+
+def _is_dir_writable_sync(path: Path) -> bool:
+    target = path / ".harness" if (path / ".harness").is_dir() else path
+    probe = target / f".harness_write_probe_{os.getpid()}"
+    try:
+        probe.write_text("", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def _default_user_workspace() -> Path:
+    if sys.platform == "win32":
+        local_app = os.environ.get("LOCALAPPDATA", "").strip()
+        base = Path(local_app) / "AgentHarness" if local_app else Path.home() / ".agent-harness"
+    else:
+        base = Path.home() / ".agent-harness"
+    workspace = base / "workspace"
+    workspace.mkdir(parents=True, exist_ok=True)
+    return workspace
+
+
+def resolve_initial_workspace(explicit: str | None, cwd: Path | None = None) -> Path:
+    if explicit:
+        return Path(explicit)
+    candidate = cwd or Path.cwd()
+    if _is_dir_writable_sync(candidate):
+        return candidate
+    return _default_user_workspace()
+
+
+def _can_bind_sync(host: str, port: int) -> bool:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
 
 
 @functools.cache
@@ -131,8 +176,20 @@ def create_app(initial_workspace: Path | None = None) -> FastAPI:
     return app
 
 
+async def _wait_bind_ready(host: str, port: int, parent_pid: int) -> bool:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + BIND_RETRY_TIMEOUT_SEC
+    while loop.time() < deadline:
+        if not await asyncio.to_thread(is_parent_alive_sync, parent_pid):
+            return False
+        if await asyncio.to_thread(_can_bind_sync, host, port):
+            return True
+        await asyncio.sleep(BIND_RETRY_INTERVAL_SEC)
+    return True
+
+
 async def _serve_with_watchdog(config: uvicorn.Config, parent_pid: int | None) -> None:
-    if parent_pid is not None and not await asyncio.to_thread(is_parent_alive_sync, parent_pid):
+    if parent_pid is not None and not await _wait_bind_ready(config.host, config.port, parent_pid):
         return
     server = uvicorn.Server(config)
 
@@ -169,7 +226,7 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = _parse_args()
-    workspace = Path(args.workspace) if args.workspace else Path.cwd()
+    workspace = resolve_initial_workspace(args.workspace)
     app = create_app(workspace)
     uv_config = uvicorn.Config(
         app,

@@ -16,6 +16,7 @@ from models.errors import ErrorCode, HarnessError
 
 PUBLIC_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist")
 UNGRAFT_MAX_RETRIES = 4
+WIN_CREATE_NO_WINDOW = 0x08000000
 
 
 class _EnvManifest(BaseModel):
@@ -28,9 +29,8 @@ class _EnvManifest(BaseModel):
 
 
 def is_private_env_name(name: str) -> bool:
-    if not (name == ".env" or name.startswith(".env.")):
-        return False
-    return not name.lower().endswith(PUBLIC_ENV_SUFFIXES)
+    is_env = name == ".env" or name.startswith(".env.")
+    return is_env and not name.lower().endswith(PUBLIC_ENV_SUFFIXES)
 
 
 def _manifest_path(repo_root: Path, worktree_id: str) -> Path:
@@ -117,36 +117,36 @@ def _fallback_grafted_sync(repo_root: Path) -> tuple[tuple[str, ...], tuple[str,
 async def _link_node_modules(repo_root: Path, worktree_path: Path) -> bool:
     src = repo_root / "node_modules"
     dst = worktree_path / "node_modules"
-    needs_link = await asyncio.to_thread(
+    if not await asyncio.to_thread(
         lambda: src.is_dir() and not dst.exists() and not _is_link_or_junction(dst)
-    )
-    if not needs_link:
+    ):
         return False
     resolved_src = await asyncio.to_thread(src.resolve)
-    if os.name == "nt":
-        comspec = os.environ.get("COMSPEC", "cmd.exe")
-        proc = await asyncio.create_subprocess_exec(
-            comspec,
-            "/c",
-            "mklink",
-            "/J",
-            str(dst),
-            str(resolved_src),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            _, stderr = await proc.communicate()
-        except BaseException:
-            with suppress(ProcessLookupError):
-                proc.kill()
-            await asyncio.shield(proc.wait())
-            raise
-        if proc.returncode != 0:
-            detail = stderr.decode("utf-8", errors="replace").strip()
-            raise HarnessError(ErrorCode.PROCESS_ERROR, f"Failed to create Junction: {detail}")
-    else:
+    if os.name != "nt":
         await asyncio.to_thread(os.symlink, str(resolved_src), str(dst), True)
+        return True
+    comspec = os.environ.get("COMSPEC", "cmd.exe")
+    proc = await asyncio.create_subprocess_exec(
+        comspec,
+        "/c",
+        "mklink",
+        "/J",
+        str(dst),
+        str(resolved_src),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        creationflags=WIN_CREATE_NO_WINDOW,
+    )
+    try:
+        _, stderr = await proc.communicate()
+    except BaseException:
+        with suppress(ProcessLookupError):
+            proc.kill()
+        await asyncio.shield(proc.wait())
+        raise
+    if proc.returncode != 0:
+        detail = stderr.decode("utf-8", errors="replace").strip()
+        raise HarnessError(ErrorCode.PROCESS_ERROR, f"Failed to create Junction: {detail}")
     return True
 
 
@@ -220,9 +220,10 @@ def _ungraft_sync(
 ) -> None:
     has_manifest = os.path.lexists(manifest_file)
     manifest, valid = _read_manifest_sync(manifest_file)
-    links, copied = (
-        (manifest.links, manifest.copied_files) if valid else _fallback_grafted_sync(repo_root)
-    )
+    if valid:
+        links, copied = manifest.links, manifest.copied_files
+    else:
+        links, copied = _fallback_grafted_sync(repo_root)
     _clear_worktree_links_sync(worktree_path, links, copied)
     if not has_manifest:
         return
@@ -239,9 +240,8 @@ async def ungraft_worktree_env(
     manifest_file = _manifest_path(repo_root, worktree_id)
     for attempt in range(UNGRAFT_MAX_RETRIES):
         try:
-            await asyncio.to_thread(
-                _ungraft_sync, repo_root, manifest_file, worktree_path, remove_manifest
-            )
+            args = (repo_root, manifest_file, worktree_path, remove_manifest)
+            await asyncio.to_thread(_ungraft_sync, *args)
             return
         except OSError:
             if attempt + 1 == UNGRAFT_MAX_RETRIES:

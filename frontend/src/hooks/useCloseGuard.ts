@@ -11,6 +11,46 @@ export interface CloseGuardState {
   readonly confirmForceClose: () => Promise<void>;
 }
 
+export function shouldInterceptCloseRequest(
+  disposed: boolean,
+  hasActiveWork: boolean,
+  forceClosing: boolean,
+): boolean {
+  return !disposed && (hasActiveWork || forceClosing);
+}
+
+export interface ForceCloseDeps {
+  readonly isBusy: () => boolean;
+  readonly setBusy: (busy: boolean) => void;
+  readonly stopWork: () => Promise<void>;
+  readonly destroyWindow: (() => Promise<void>) | null;
+  readonly onError?: (err: unknown) => void;
+  readonly onResetModal: () => void;
+}
+
+export async function runForceCloseFlow(deps: ForceCloseDeps): Promise<boolean> {
+  if (deps.isBusy()) return false;
+  deps.setBusy(true);
+  try {
+    await deps.stopWork();
+  } catch (err) {
+    deps.onError?.(err);
+  }
+  if (deps.destroyWindow) {
+    try {
+      await deps.destroyWindow();
+      return true;
+    } catch (err) {
+      deps.onError?.(err);
+      deps.setBusy(false);
+      return false;
+    }
+  }
+  deps.setBusy(false);
+  deps.onResetModal();
+  return true;
+}
+
 export function useCloseGuard(
   hasActiveWork: boolean,
   onForceStop: () => Promise<void>,
@@ -22,6 +62,7 @@ export function useCloseGuard(
   forceStopRef.current = onForceStop;
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const forceClosingRef = useRef(false);
 
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const [forceClosing, setForceClosing] = useState(false);
@@ -52,7 +93,9 @@ export function useCloseGuard(
     void import("@tauri-apps/api/window")
       .then(({ getCurrentWindow }) =>
         getCurrentWindow().onCloseRequested((event) => {
-          if (disposed || !activeRef.current) return;
+          if (!shouldInterceptCloseRequest(disposed, activeRef.current, forceClosingRef.current)) {
+            return;
+          }
           event.preventDefault();
           setCloseConfirmOpen(true);
         }),
@@ -75,31 +118,28 @@ export function useCloseGuard(
   }, []);
 
   const cancelClose = useCallback((): void => {
-    if (!forceClosing) {
+    if (!forceClosingRef.current) {
       setCloseConfirmOpen(false);
     }
-  }, [forceClosing]);
+  }, []);
 
   const confirmForceClose = useCallback(async (): Promise<void> => {
-    setForceClosing(true);
-    try {
-      await forceStopRef.current();
-    } catch (err) {
-      onErrorRef.current?.(err);
-    }
-    if (isTauriRuntime()) {
-      try {
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        await getCurrentWindow().destroy();
-        return;
-      } catch (err) {
-        onErrorRef.current?.(err);
-        setForceClosing(false);
-        return;
-      }
-    }
-    setForceClosing(false);
-    setCloseConfirmOpen(false);
+    await runForceCloseFlow({
+      isBusy: () => forceClosingRef.current,
+      setBusy: (busy) => {
+        forceClosingRef.current = busy;
+        setForceClosing(busy);
+      },
+      stopWork: () => forceStopRef.current(),
+      destroyWindow: isTauriRuntime()
+        ? async () => {
+            const { getCurrentWindow } = await import("@tauri-apps/api/window");
+            await getCurrentWindow().destroy();
+          }
+        : null,
+      onError: (err) => onErrorRef.current?.(err),
+      onResetModal: () => setCloseConfirmOpen(false),
+    });
   }, []);
 
   return { closeConfirmOpen, forceClosing, cancelClose, confirmForceClose };

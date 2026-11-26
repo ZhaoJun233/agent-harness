@@ -20,6 +20,7 @@ else:
 
 SIGTERM_GRACE_SEC = 0.25
 WINPTY_KEEPALIVE_TOKEN = "0011Ignore"
+WIN_CREATE_NO_WINDOW = 0x08000000
 
 
 def _pty_io_errors() -> tuple[type[BaseException], ...]:
@@ -82,6 +83,7 @@ async def terminate_process_tree(pid: int | None) -> None:
             str(pid),
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
+            creationflags=WIN_CREATE_NO_WINDOW,
         )
         await asyncio.shield(proc.wait())
         return

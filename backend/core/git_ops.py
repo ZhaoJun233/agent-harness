@@ -16,6 +16,7 @@ from models.errors import HTTP_CONFLICT, HTTP_INTERNAL_ERROR, ErrorCode, Harness
 PIPE = asyncio.subprocess.PIPE
 REMOVE_MAX_RETRIES = 5
 REV_PARSE_LINES = 2
+WIN_CREATE_NO_WINDOW = 0x08000000
 
 
 def _git_env() -> dict[str, str]:
@@ -27,9 +28,19 @@ def _git_env() -> dict[str, str]:
 async def run_git(cwd: Path, args: Sequence[str], check: bool = True) -> tuple[int, str, str]:
     cmd = ("git", "-c", "core.quotepath=false", *args)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, cwd=str(cwd), stdout=PIPE, stderr=PIPE, env=_git_env()
-        )
+        if os.name == "nt":
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(cwd),
+                stdout=PIPE,
+                stderr=PIPE,
+                env=_git_env(),
+                creationflags=WIN_CREATE_NO_WINDOW,
+            )
+        else:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, cwd=str(cwd), stdout=PIPE, stderr=PIPE, env=_git_env()
+            )
     except OSError as exc:
         if check:
             raise HarnessError(ErrorCode.GIT_ERROR, str(exc), HTTP_INTERNAL_ERROR) from exc

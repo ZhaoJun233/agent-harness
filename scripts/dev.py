@@ -1,4 +1,4 @@
-"""跨平台开发启动器：注入 Cargo 路径、生成 Sidecar 占位并并行拉起前后端与 Tauri 窗口。"""
+"""跨平台开发启动器：端口预检、Sidecar 占位、并行拉起服务与信号树清理。"""
 
 from __future__ import annotations
 
@@ -23,26 +23,23 @@ FRONTEND_PORT = 5173
 READY_TIMEOUT_SEC = 30.0
 POLL_INTERVAL_SEC = 0.25
 TERM_GRACE_SEC = 0.25
+TERMINATE_WAIT_SEC = 3.0
+HTTP_PROBE_TIMEOUT_SEC = 1.0
+HTTP_READ_LIMIT = 4096
 WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
 
 
 def parse_host_triple(rustc_stdout: str) -> str:
     for line in rustc_stdout.splitlines():
-        if line.startswith("host:"):
-            triple = line.split(":", 1)[1].strip()
-            if triple:
-                return triple
+        if line.startswith("host:") and (triple := line.split(":", 1)[1].strip()):
+            return triple
     raise RuntimeError("Failed to parse host triple from `rustc -vV` output")
-
-
-def sidecar_filename(triple: str) -> str:
-    suffix = ".exe" if "windows" in triple.lower() else ""
-    return f"{SIDECAR_BASENAME}-{triple}{suffix}"
 
 
 def ensure_sidecar_placeholder(binaries_dir: Path, triple: str) -> Path:
     binaries_dir.mkdir(parents=True, exist_ok=True)
-    target = binaries_dir / sidecar_filename(triple)
+    suffix = ".exe" if "windows" in triple.lower() else ""
+    target = binaries_dir / f"{SIDECAR_BASENAME}-{triple}{suffix}"
     if not target.exists():
         target.write_bytes(b"")
         if os.name != "nt":
@@ -52,12 +49,11 @@ def ensure_sidecar_placeholder(binaries_dir: Path, triple: str) -> Path:
 
 def _build_env() -> dict[str, str]:
     env = os.environ.copy()
-    extra_bins = [
-        str(Path(sys.executable).resolve().parent),
-        str(FRONTEND_DIR / "node_modules" / ".bin"),
-        str(Path.home() / ".cargo" / "bin"),
-    ]
-    env["PATH"] = os.pathsep.join([*extra_bins, env.get("PATH", "")])
+    py_dir = str(Path(sys.executable).resolve().parent)
+    fe_dir = str(FRONTEND_DIR / "node_modules/.bin")
+    env["PATH"] = os.pathsep.join(
+        [py_dir, fe_dir, str(Path.home() / ".cargo/bin"), env.get("PATH", "")]
+    )
     return env
 
 
@@ -69,67 +65,64 @@ def _resolve_bin(binary: str, env: Mapping[str, str]) -> str:
 
 
 async def _detect_host_triple(env: Mapping[str, str]) -> str:
-    rustc = _resolve_bin("rustc", env)
     proc = await asyncio.create_subprocess_exec(
-        rustc,
+        _resolve_bin("rustc", env),
         "-vV",
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=dict(env),
     )
-    stdout_bytes, stderr_bytes = await proc.communicate()
+    out, err = await proc.communicate()
     if proc.returncode != 0:
-        err = stderr_bytes.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"`rustc -vV` failed: {err}")
-    return parse_host_triple(stdout_bytes.decode("utf-8", errors="replace"))
+        raise RuntimeError(f"`rustc -vV` failed: {err.decode('utf-8', errors='replace').strip()}")
+    return parse_host_triple(out.decode("utf-8", errors="replace"))
 
 
-async def _spawn_process(
+async def _spawn(
     cmd: Sequence[str], cwd: Path, env: Mapping[str, str]
 ) -> asyncio.subprocess.Process:
     if os.name == "nt":
+        flags = WIN_CREATE_NEW_PROCESS_GROUP
         return await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=str(cwd),
-            env=dict(env),
-            creationflags=WIN_CREATE_NEW_PROCESS_GROUP,
+            *cmd, cwd=str(cwd), env=dict(env), creationflags=flags
         )
     return await asyncio.create_subprocess_exec(
-        *cmd,
-        cwd=str(cwd),
-        env=dict(env),
-        start_new_session=True,
+        *cmd, cwd=str(cwd), env=dict(env), start_new_session=True
     )
 
 
 async def _terminate_tree(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is not None:
-        return
     if os.name == "nt":
-        killer = await asyncio.create_subprocess_exec(
-            "taskkill",
-            "/F",
-            "/T",
-            "/PID",
-            str(proc.pid),
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        await asyncio.shield(killer.wait())
-        with suppress(ProcessLookupError):
-            await proc.wait()
+        if proc.returncode is not None:
+            return
+        try:
+            devnull = asyncio.subprocess.DEVNULL
+            killer = await asyncio.create_subprocess_exec(
+                "taskkill", "/F", "/T", "/PID", str(proc.pid), stdout=devnull, stderr=devnull
+            )
+            await asyncio.shield(killer.wait())
+        except OSError:
+            with suppress(ProcessLookupError):
+                proc.kill()
+        with suppress(ProcessLookupError, TimeoutError):
+            await asyncio.wait_for(proc.wait(), timeout=TERMINATE_WAIT_SEC)
         return
-    getpgid = getattr(os, "getpgid", None)
-    killpg = getattr(os, "killpg", None)
+    getpgid, killpg = getattr(os, "getpgid", None), getattr(os, "killpg", None)
     if callable(getpgid) and callable(killpg):
-        with suppress(OSError):
+        try:
             pgid = getpgid(proc.pid)
+        except OSError:
+            pgid = proc.pid
+        with suppress(ProcessLookupError, PermissionError):
             killpg(pgid, signal.SIGTERM)
-            await asyncio.sleep(TERM_GRACE_SEC)
-            sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
-            killpg(pgid, sigkill)
-    with suppress(ProcessLookupError):
-        await proc.wait()
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=TERM_GRACE_SEC)
+            return
+        except TimeoutError:
+            with suppress(ProcessLookupError, PermissionError):
+                killpg(pgid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    with suppress(ProcessLookupError, TimeoutError):
+        await asyncio.wait_for(proc.wait(), timeout=TERMINATE_WAIT_SEC)
 
 
 async def _is_port_open(host: str, port: int) -> bool:
@@ -143,9 +136,29 @@ async def _is_port_open(host: str, port: int) -> bool:
     return True
 
 
+async def _is_backend_healthy(host: str, port: int) -> bool:
+    try:
+        conn = asyncio.open_connection(host, port)
+        reader, writer = await asyncio.wait_for(conn, timeout=HTTP_PROBE_TIMEOUT_SEC)
+    except (OSError, TimeoutError):
+        return False
+    try:
+        req = f"GET /api/health HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n"
+        writer.write(req.encode("ascii"))
+        await writer.drain()
+        raw = await asyncio.wait_for(reader.read(HTTP_READ_LIMIT), timeout=HTTP_PROBE_TIMEOUT_SEC)
+        text = raw.decode("utf-8", errors="replace")
+        return " 200 " in text.splitlines()[0] and '"agent-harness"' in text
+    except (OSError, TimeoutError, IndexError):
+        return False
+    finally:
+        writer.close()
+        with suppress(OSError):
+            await writer.wait_closed()
+
+
 async def _wait_for_ports(
-    procs: Sequence[asyncio.subprocess.Process],
-    targets: Sequence[tuple[str, int]],
+    procs: Sequence[asyncio.subprocess.Process], host: str, backend_port: int
 ) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + READY_TIMEOUT_SEC
@@ -153,28 +166,32 @@ async def _wait_for_ports(
         for proc in procs:
             if proc.returncode is not None:
                 raise RuntimeError(f"Service process exited early with code {proc.returncode}")
-        ready = [await _is_port_open(host, port) for host, port in targets]
-        if all(ready):
+        be_ok = await _is_backend_healthy(host, backend_port)
+        if be_ok and await _is_port_open(DEFAULT_HOST, FRONTEND_PORT):
             return
         await asyncio.sleep(POLL_INTERVAL_SEC)
-    raise RuntimeError(f"Timed out waiting for services: {list(targets)}")
+    raise RuntimeError(
+        f"Timed out waiting for {host}:{backend_port} and {DEFAULT_HOST}:{FRONTEND_PORT}"
+    )
 
 
-def _resolve_tauri_cmd(env: Mapping[str, str]) -> list[str]:
-    tauri_bin = shutil.which("tauri", path=env.get("PATH"))
-    if tauri_bin is not None:
-        return [tauri_bin, "dev"]
-    cargo_bin = _resolve_bin("cargo", env)
-    return [cargo_bin, "tauri", "dev"]
-
-
-async def _run_dev(args: argparse.Namespace) -> int:
+async def _prepare_dev_env(args: argparse.Namespace) -> dict[str, str]:
+    if not args.web_only and args.port != DEFAULT_BACKEND_PORT:
+        raise RuntimeError("Custom --port is only supported with --web-only (Tauri CSP pins 18420)")
     env = _build_env()
+    if await _is_port_open(args.host, args.port):
+        raise RuntimeError(f"Backend port {args.host}:{args.port} is already in use")
+    if await _is_port_open(DEFAULT_HOST, FRONTEND_PORT):
+        raise RuntimeError(f"Frontend port {DEFAULT_HOST}:{FRONTEND_PORT} is already in use")
     if not args.web_only:
         triple = await _detect_host_triple(env)
         await asyncio.to_thread(ensure_sidecar_placeholder, BINARIES_DIR, triple)
+    return env
 
-    backend_cmd = [
+
+async def _run_dev(args: argparse.Namespace) -> int:
+    env = await _prepare_dev_env(args)
+    be_cmd = [
         sys.executable,
         str(BACKEND_DIR / "main.py"),
         "--host",
@@ -185,48 +202,46 @@ async def _run_dev(args: argparse.Namespace) -> int:
         str(os.getpid()),
     ]
     if args.workspace:
-        backend_cmd.extend(["--workspace", args.workspace])
-    frontend_cmd = [_resolve_bin("pnpm", env), "dev"]
-
+        be_cmd.extend(["--workspace", args.workspace])
+    fe_env = {**env, "VITE_HARNESS_API_URL": f"http://{args.host}:{args.port}"}
     procs: list[asyncio.subprocess.Process] = []
+    loop, task = asyncio.get_running_loop(), asyncio.current_task()
+    if os.name != "nt" and task is not None:
+        with suppress(NotImplementedError):
+            loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
-        backend_proc = await _spawn_process(backend_cmd, REPO_ROOT, env)
-        procs.append(backend_proc)
-        frontend_proc = await _spawn_process(frontend_cmd, FRONTEND_DIR, env)
-        procs.append(frontend_proc)
-        await _wait_for_ports(procs, [(args.host, args.port), (DEFAULT_HOST, FRONTEND_PORT)])
-        print(
-            f"[OK] Backend http://{args.host}:{args.port} "
-            f"& Frontend http://{DEFAULT_HOST}:{FRONTEND_PORT} ready.",
-            flush=True,
-        )
+        procs.append(await _spawn(be_cmd, REPO_ROOT, env))
+        procs.append(await _spawn([_resolve_bin("pnpm", env), "dev"], FRONTEND_DIR, fe_env))
+        await _wait_for_ports(procs, args.host, args.port)
+        print(f"[OK] Backend http://{args.host}:{args.port} & Frontend ready.", flush=True)
         if not args.web_only:
-            tauri_proc = await _spawn_process(_resolve_tauri_cmd(env), REPO_ROOT, env)
-            procs.append(tauri_proc)
-        wait_tasks = [asyncio.create_task(proc.wait()) for proc in procs]
-        done, pending = await asyncio.wait(wait_tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in pending:
-            task.cancel()
+            tauri_bin = shutil.which("tauri", path=env.get("PATH"))
+            tauri_cmd = (
+                [tauri_bin, "dev"] if tauri_bin else [_resolve_bin("cargo", env), "tauri", "dev"]
+            )
+            procs.append(await _spawn(tauri_cmd, REPO_ROOT, env))
+        done, pending = await asyncio.wait(
+            [asyncio.create_task(p.wait()) for p in procs], return_when=asyncio.FIRST_COMPLETED
+        )
+        for pending_task in pending:
+            pending_task.cancel()
             with suppress(asyncio.CancelledError):
-                await task
-        first_code = next(iter(done)).result()
-        return int(first_code)
+                await pending_task
+        return int(next(iter(done)).result())
     finally:
         for proc in reversed(procs):
-            await _terminate_tree(proc)
+            with suppress(Exception):
+                await _terminate_tree(proc)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Start Agent Harness dev environment")
-    parser.add_argument(
-        "--web-only", action="store_true", help="Run backend + frontend without Tauri"
-    )
+    parser.add_argument("--web-only", action="store_true", help="Run without Tauri")
     parser.add_argument("--workspace", default=None, help="Initial workspace path")
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_BACKEND_PORT)
-    args = parser.parse_args()
-    with suppress(KeyboardInterrupt):
-        return asyncio.run(_run_dev(args))
+    with suppress(KeyboardInterrupt, asyncio.CancelledError):
+        return asyncio.run(_run_dev(parser.parse_args()))
     return 0
 
 

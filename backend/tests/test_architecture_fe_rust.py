@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -45,34 +47,20 @@ TS_SUPPRESS_RE = re.compile(r"@ts-" + "(?:ignore|expect-error|nocheck)")
 JSONC_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|(//[^\n]*|/\*.*?\*/)', re.DOTALL)
 TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 ALLOWED_RUST_REL_PATHS = frozenset({"lib.rs", "main.rs"})
-RUST_FORBIDDEN_TOKENS = (
-    "#[tauri::" + "command]",
-    "#[" + "command]",
-    "invoke_handler",
-    "generate_handler",
-    "std::fs",
-    "tokio::fs",
-    "std::process::Command",
-    "tokio::process",
-    "std::net",
-    "tokio::net",
-    "rusqlite",
-    "sqlx",
-    "portable_pty",
-    "reqwest",
+ALLOWED_CARGO_DEPS = frozenset({"tauri", "tauri-plugin-shell"})
+ALLOWED_CARGO_BUILD_DEPS = frozenset({"tauri-build"})
+RUST_FORBIDDEN_PATTERNS = (
+    re.compile(r"#\[\s*(?:tauri\s*::\s*)?command\b"),
+    re.compile(r"\b(?:invoke_handler|generate_handler)\b"),
+    re.compile(r"\b(?:std|tokio)\s*::\s*(?:fs|net)\b"),
+    re.compile(r"\btokio\s*::\s*process\b"),
+    re.compile(r"\buse\s+(?:::\s*)?(?:std|tokio)\s*::\s*\{[^}]*\b(?:fs|net|process)\b"),
+    re.compile(r"\b(?:rusqlite|sqlx|portable_pty|reqwest)\b"),
 )
 RUST_STD_PROCESS_DISALLOWED_RE = re.compile(
-    r"\bstd::process(?:::(?!id\s*\(\s*\))|\b(?!::id\s*\(\s*\)))"
+    r"\bstd\s*::\s*process(?:\s*::\s*(?!id\s*\(\s*\))|\b(?!\s*::\s*id\s*\(\s*\)))"
 )
 RUST_MAX_FILE_LINES = 250
-BANNED_CARGO_DEPS = (
-    "rusqlite",
-    "sqlx",
-    "portable-pty",
-    "reqwest",
-    "tauri-plugin-fs",
-    "tauri-plugin-sql",
-)
 BANNED_FE_DEPS = ("redux", "@reduxjs/toolkit")
 
 
@@ -175,33 +163,50 @@ def test_tsconfig_strictness() -> None:
     )
 
 
+def _assert_tauri_configs_valid(tauri_dir: Path) -> None:
+    cargo_data = tomllib.loads((tauri_dir / "Cargo.toml").read_text(encoding="utf-8"))
+    deps = set(cargo_data.get("dependencies", {}).keys())
+    build_deps = set(cargo_data.get("build-dependencies", {}).keys())
+    assert deps <= ALLOWED_CARGO_DEPS, f"Disallowed Cargo dependencies: {sorted(deps)}"
+    assert build_deps <= ALLOWED_CARGO_BUILD_DEPS, (
+        f"Disallowed Cargo build-dependencies: {sorted(build_deps)}"
+    )
+    cap_path = tauri_dir / "capabilities" / "default.json"
+    assert cap_path.is_file(), "src-tauri/capabilities/default.json is required"
+    cap_data = json.loads(cap_path.read_text(encoding="utf-8"))
+    perms = cap_data.get("permissions", [])
+    str_perms = {item for item in perms if isinstance(item, str)}
+    assert {"core:default", "core:window:allow-close", "core:window:allow-destroy"} <= str_perms
+    for entry in perms:
+        ident = entry if isinstance(entry, str) else entry.get("identifier", "")
+        assert not str(ident).startswith("shell:"), f"Unexpected WebView shell permission: {ident}"
+    conf_path = tauri_dir / "tauri.conf.json"
+    assert conf_path.is_file(), "src-tauri/tauri.conf.json is required"
+    conf_data = json.loads(conf_path.read_text(encoding="utf-8"))
+    external_bins = conf_data.get("bundle", {}).get("externalBin", [])
+    assert "binaries/agent-harness-backend" in external_bins
+    csp = conf_data.get("app", {}).get("security", {}).get("csp", "")
+    assert isinstance(csp, str) and "http://ipc.localhost" in csp and "127.0.0.1:18420" in csp
+
+
 def test_tauri_zero_business_rust() -> None:
     tauri_dir = REPO_ROOT / "src-tauri"
-    cargo_toml = tauri_dir / "Cargo.toml"
-    if cargo_toml.is_file():
-        cargo_text = cargo_toml.read_text(encoding="utf-8")
-        for dep in BANNED_CARGO_DEPS:
-            assert dep not in cargo_text, f"Cargo.toml contains banned business dependency: {dep}"
-        cap_path = tauri_dir / "capabilities" / "default.json"
-        assert cap_path.is_file(), "src-tauri/capabilities/default.json is required"
-        cap_text = cap_path.read_text(encoding="utf-8")
-        assert '"core:window:allow-close"' in cap_text
-        assert '"core:window:allow-destroy"' in cap_text
-        conf_path = tauri_dir / "tauri.conf.json"
-        assert conf_path.is_file(), "src-tauri/tauri.conf.json is required"
-        assert '"binaries/agent-harness-backend"' in conf_path.read_text(encoding="utf-8")
+    if (tauri_dir / "Cargo.toml").is_file():
+        _assert_tauri_configs_valid(tauri_dir)
     rust_src = tauri_dir / "src"
     if not rust_src.is_dir():
         return
     rust_files = iter_source_files(rust_src, (".rs",))
     rels = {p.relative_to(rust_src).as_posix() for p in rust_files}
     assert rels <= ALLOWED_RUST_REL_PATHS, f"Disallowed Rust files under src-tauri/src: {rels}"
-    for path in rust_files:
+    build_rs = tauri_dir / "build.rs"
+    all_rust = [*rust_files, build_rs] if build_rs.is_file() else rust_files
+    for path in all_rust:
         content = path.read_text(encoding="utf-8")
         line_count = len(content.splitlines())
         assert line_count <= RUST_MAX_FILE_LINES, f"{path.name} exceeds {RUST_MAX_FILE_LINES} lines"
         assert not RUST_STD_PROCESS_DISALLOWED_RE.search(content), (
             f"{path.name} uses disallowed std::process item (only std::process::id() is allowed)"
         )
-        for token in RUST_FORBIDDEN_TOKENS:
-            assert token not in content, f"{path.name} contains forbidden Rust token: {token}"
+        for pattern in RUST_FORBIDDEN_PATTERNS:
+            assert not pattern.search(content), f"{path.name} matches forbidden Rust pattern"

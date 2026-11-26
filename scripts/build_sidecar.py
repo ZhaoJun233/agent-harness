@@ -21,13 +21,19 @@ HIDDEN_IMPORTS = (
     "uvicorn.logging",
     "uvicorn.loops",
     "uvicorn.loops.auto",
+    "uvicorn.loops.asyncio",
     "uvicorn.protocols",
     "uvicorn.protocols.http",
     "uvicorn.protocols.http.auto",
+    "uvicorn.protocols.http.httptools_impl",
+    "uvicorn.protocols.http.h11_impl",
     "uvicorn.protocols.websockets",
     "uvicorn.protocols.websockets.auto",
+    "uvicorn.protocols.websockets.websockets_sansio_impl",
+    "uvicorn.protocols.websockets.websockets_impl",
     "uvicorn.lifespan",
     "uvicorn.lifespan.on",
+    "websockets",
     "aiosqlite",
 )
 
@@ -72,14 +78,20 @@ def build_pyinstaller_args(triple: str, is_windows: bool) -> list[str]:
     return args
 
 
-def ensure_sidecar_placeholder(binaries_dir: Path, triple: str) -> Path:
-    binaries_dir.mkdir(parents=True, exist_ok=True)
-    target = binaries_dir / sidecar_filename(triple)
-    if not target.exists():
-        target.write_bytes(b"")
-        if os.name != "nt":
-            target.chmod(0o755)
-    return target
+def validate_target_triple_os(triple: str, current_platform: str = sys.platform) -> None:
+    lowered = triple.lower()
+    if current_platform == "win32" and "windows" not in lowered:
+        raise RuntimeError(
+            f"Cross-OS PyInstaller build is unsupported: {triple} on {current_platform}"
+        )
+    if current_platform == "darwin" and "apple-darwin" not in lowered:
+        raise RuntimeError(
+            f"Cross-OS PyInstaller build is unsupported: {triple} on {current_platform}"
+        )
+    if current_platform.startswith("linux") and "linux" not in lowered:
+        raise RuntimeError(
+            f"Cross-OS PyInstaller build is unsupported: {triple} on {current_platform}"
+        )
 
 
 def _build_env() -> dict[str, str]:
@@ -119,6 +131,7 @@ def _verify_artifact_sync(target_path: Path) -> int:
 async def build_sidecar(target_triple: str | None) -> int:
     env = _build_env()
     triple = target_triple or await detect_host_triple(env)
+    validate_target_triple_os(triple)
     is_windows = "windows" in triple.lower()
     uv_bin = shutil.which("uv", path=env.get("PATH"))
     if uv_bin is None:

@@ -36,7 +36,7 @@ uv run --project backend python scripts/dev.py --web-only
 # 终端 1：启动 Python 编排后端
 cd backend && uv run uvicorn main:create_app --factory --host 127.0.0.1 --port 18420 --reload
 
-# 终端 2：启动 React 前端界面（访问 http://localhost:5173）
+# 终端 2：启动 React 前端界面（访问 http://127.0.0.1:5173）
 cd frontend && pnpm dev
 ```
 
@@ -48,11 +48,14 @@ cd frontend && pnpm dev
 uv run --project backend python scripts/verify.py
 ```
 
-打包独立桌面安装程序（先用 PyInstaller 构建单文件 Python Sidecar，再执行 Tauri 打包）：
+打包独立桌面安装程序（先用 PyInstaller 构建单文件 Python Sidecar，再在**仓库根目录**执行 Tauri 打包）：
 
 ```bash
 uv run --project backend --group packaging python scripts/build_sidecar.py
-cd frontend && pnpm tauri build
+# POSIX / Git Bash
+./frontend/node_modules/.bin/tauri build
+# Windows PowerShell
+.\frontend\node_modules\.bin\tauri.cmd build
 ```
 
 ## 5. 外部 CLI Hook 安全网关配置说明

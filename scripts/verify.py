@@ -176,19 +176,24 @@ def _touch_placeholder_sync(target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     if not target.exists():
         target.write_bytes(b"")
+        if os.name != "nt":
+            target.chmod(0o755)
 
 
 async def _ensure_tauri_sidecar_placeholder(env: dict[str, str]) -> None:
     rustc = shutil.which("rustc", path=env.get("PATH"))
     if rustc is None:
         return
-    proc = await asyncio.create_subprocess_exec(
-        rustc,
-        "-vV",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=env,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            rustc,
+            "-vV",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=env,
+        )
+    except OSError:
+        return
     stdout_bytes, _ = await proc.communicate()
     if proc.returncode != 0:
         return
