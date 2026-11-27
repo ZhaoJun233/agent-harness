@@ -108,6 +108,7 @@ export function useHarnessState(): HarnessStateResult {
   const refreshAll = useCallback((): Promise<void> => {
     const epoch = coordinator.beginRefresh();
     const task = (async () => {
+      let agentTicket: ReturnType<typeof coordinator.beginAgentSync> | null = null;
       try {
         const health = await api.checkHealth();
         const mismatch = validateHealthOwnership(health, readExpectedParentPid());
@@ -117,14 +118,11 @@ export function useHarnessState(): HarnessStateResult {
           failOwnership(mismatch);
           return;
         }
-        const agentTicket = coordinator.beginAgentSync();
+        agentTicket = coordinator.beginAgentSync();
         const [presetList, taskList, agentSnap, approvalList] = await Promise.all([
           api.listPresets(),
           api.listTasks(),
-          api.getAgents().catch((err) => {
-            coordinator.finishAgentsSnapshot(agentTicket, null);
-            throw err;
-          }),
+          api.getAgents(),
           api.listApprovals(),
         ]);
         const merged = coordinator.finishRefresh(epoch, {
@@ -132,20 +130,19 @@ export function useHarnessState(): HarnessStateResult {
           agents: [],
           approvals: approvalList,
         });
-        if (!merged) {
-          coordinator.finishAgentsSnapshot(agentTicket, null);
-          return;
-        }
+        if (!merged) return;
         repoRootRef.current = health.workspace.repo_root;
         setWorkspace(health.workspace);
         setPresets(presetList);
         setTasks(merged.tasks);
         applyAgentsPayload(coordinator.finishAgentsSnapshot(agentTicket, agentSnap));
+        agentTicket = null;
         setApprovals(merged.approvals);
       } catch (err) {
         coordinator.finishRefresh(epoch, null);
         reportError(err);
       } finally {
+        coordinator.releaseAgentTicket(agentTicket);
         inFlightRefreshRef.current = null;
       }
     })();
@@ -218,12 +215,16 @@ export function useHarnessState(): HarnessStateResult {
   );
   const forceStopAll = useCallback(async (): Promise<void> => {
     coordinator.advanceAgentSeq();
-    if (bootstrap.bootPhase !== "ready") {
+    if (bootstrap.bootPhase === "sidecar_failed" || bootstrap.bootPhase === "port_conflict") {
       clearWorkspaceData();
       return;
     }
-    const res = await api.stopOrchestrator(5000);
-    setOrchestratorRunning(res.orchestrator_running);
+    try {
+      const res = await api.stopOrchestrator(5000);
+      setOrchestratorRunning(res.orchestrator_running);
+    } finally {
+      clearWorkspaceData();
+    }
   }, [api, bootstrap.bootPhase, clearWorkspaceData, coordinator]);
   const closeGuard = useCloseGuard(hasActiveWork, forceStopAll, reportError);
 

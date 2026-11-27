@@ -22,7 +22,7 @@ from core.env_manifest import (
 from core.env_manifest import (
     is_private_env_name as is_private_env_name,
 )
-from models.errors import ErrorCode, HarnessError
+from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 
 UNGRAFT_MAX_RETRIES = 4
 WIN_CREATE_NO_WINDOW = 0x08000000
@@ -137,12 +137,13 @@ async def graft_worktree_env(
 
 def _load_manifest_sync(repo_root: Path, worktree_id: str) -> tuple[str | None, frozenset[str]]:
     manifest, valid = read_manifest_sync(manifest_path(repo_root, worktree_id))
-    if valid:
+    if valid and manifest.links_known:
         safe_links = [item for item in manifest.links if is_safe_rel_entry(item)]
         safe_copied = [item for item in manifest.copied_files if is_safe_rel_entry(item)]
         return manifest.base_commit or None, frozenset([*safe_links, *safe_copied])
     fb_links, fb_copied = _fallback_grafted_sync(repo_root)
-    return None, frozenset([*fb_links, *fb_copied])
+    base_commit = manifest.base_commit or None if valid else None
+    return base_commit, frozenset([*fb_links, *fb_copied])
 
 
 async def load_env_manifest(repo_root: Path, worktree_id: str) -> tuple[str | None, frozenset[str]]:
@@ -150,9 +151,7 @@ async def load_env_manifest(repo_root: Path, worktree_id: str) -> tuple[str | No
 
 
 def _remove_copied_file_sync(target: Path) -> None:
-    if unlink_pointer_sync(target):
-        return
-    if target.is_file():
+    if not unlink_pointer_sync(target) and target.is_file():
         with suppress(OSError):
             os.chmod(target, stat.S_IWRITE)
         os.unlink(target)
@@ -176,13 +175,39 @@ def _clear_worktree_links_sync(
                 unlink_pointer_sync(entry_path)
 
 
+def has_remaining_pointers_sync(wt_path: Path) -> bool:
+    if not os.path.lexists(wt_path) or _is_link_or_junction(wt_path):
+        return _is_link_or_junction(wt_path)
+    if not wt_path.is_dir():
+        return False
+    with os.scandir(wt_path) as it:
+        return any(_is_link_or_junction(Path(entry.path)) for entry in it)
+
+
+def _sweep_pointers_sync(wt_path: Path) -> bool:
+    if wt_path.is_dir() and not _is_link_or_junction(wt_path):
+        with os.scandir(wt_path) as it:
+            for entry in it:
+                entry_path = Path(entry.path)
+                if _is_link_or_junction(entry_path):
+                    unlink_pointer_sync(entry_path)
+    return has_remaining_pointers_sync(wt_path)
+
+
+async def sweep_worktree_pointers(wt_path: Path) -> None:
+    if await asyncio.to_thread(_sweep_pointers_sync, wt_path):
+        msg = f"Worktree '{wt_path}' still has grafted pointers"
+        raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+
+
 def _ungraft_sync(
     repo_root: Path, manifest_file: Path, worktree_path: Path, remove_manifest: bool
 ) -> None:
     has_manifest = os.path.lexists(manifest_file)
     manifest, valid = read_manifest_sync(manifest_file)
+    known = valid and manifest.links_known
     links, copied = (
-        (manifest.links, manifest.copied_files) if valid else _fallback_grafted_sync(repo_root)
+        (manifest.links, manifest.copied_files) if known else _fallback_grafted_sync(repo_root)
     )
     _clear_worktree_links_sync(worktree_path, links, copied, sweep_all=remove_manifest)
     if not has_manifest:
@@ -196,17 +221,18 @@ def _ungraft_sync(
             base_commit=manifest.base_commit,
             branch_owned=manifest.branch_owned,
             teardown_oid=manifest.teardown_oid,
+            links_known=manifest.links_known,
         )
         write_manifest_sync(manifest_file, updated)
 
 
-def _remove_manifest_sync(manifest_file: Path) -> None:
-    with suppress(FileNotFoundError):
-        os.unlink(manifest_file)
+def _unlink_if_exists_sync(path: Path) -> None:
+    if os.path.lexists(path):
+        os.unlink(path)
 
 
 async def remove_env_manifest(repo_root: Path, worktree_id: str) -> None:
-    await asyncio.to_thread(_remove_manifest_sync, manifest_path(repo_root, worktree_id))
+    await asyncio.to_thread(_unlink_if_exists_sync, manifest_path(repo_root, worktree_id))
 
 
 async def ungraft_worktree_env(

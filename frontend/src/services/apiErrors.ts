@@ -155,6 +155,12 @@ export function withTimeoutSignal(
 interface TauriBootGlobals {
   readonly __HARNESS_EXPECTED_PARENT_PID__?: number;
   readonly __HARNESS_SIDECAR_ERROR__?: string;
+  readonly __HARNESS_SIDECAR_TERMINATED__?: boolean;
+}
+
+export interface InitialSidecarState {
+  readonly message: string;
+  readonly terminated: boolean;
 }
 
 export function readExpectedParentPid(): number | null {
@@ -165,6 +171,13 @@ export function readExpectedParentPid(): number | null {
 export function readInitialSidecarError(): string | undefined {
   const err = (globalThis as unknown as TauriBootGlobals).__HARNESS_SIDECAR_ERROR__;
   return typeof err === "string" && err.length > 0 ? err : undefined;
+}
+
+export function readInitialSidecarState(): InitialSidecarState | null {
+  const msg = readInitialSidecarError();
+  if (!msg) return null;
+  const term = (globalThis as unknown as TauriBootGlobals).__HARNESS_SIDECAR_TERMINATED__;
+  return { message: msg, terminated: term !== false };
 }
 
 export function isInstanceMismatchError(err: unknown): boolean {

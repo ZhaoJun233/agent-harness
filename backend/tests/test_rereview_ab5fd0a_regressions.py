@@ -144,7 +144,7 @@ async def test_a3_a4_backoff_remove_and_retryable_branch_delete_failure(
         async def _fail_branch(
             cwd: Path, args: tuple[str, ...], check: bool = True
         ) -> tuple[int, str, str]:
-            if args[:2] == ("branch", "-D"):
+            if args[:2] in {("branch", "-D"), ("update-ref", "-d")}:
                 return 1, "", "synthetic ref lock"
             return await original(cwd, args, check=check)
 

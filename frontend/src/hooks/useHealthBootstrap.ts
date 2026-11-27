@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type HarnessApiClient } from "../services/apiClient";
-import { readExpectedParentPid, readInitialSidecarError } from "../services/apiErrors";
+import {
+  type InitialSidecarState,
+  readExpectedParentPid,
+  readInitialSidecarState,
+} from "../services/apiErrors";
 import type { WorkspaceInfo } from "../types/protocol";
 import type { HealthResponse } from "../types/requests";
 
-export type BootPhase = "connecting" | "port_conflict" | "sidecar_failed" | "ready";
+export type BootPhase =
+  | "connecting"
+  | "port_conflict"
+  | "sidecar_failed"
+  | "sidecar_error"
+  | "ready";
 
 export function validateHealthOwnership(
   health: HealthResponse,
@@ -27,17 +36,24 @@ export function shouldRunBootstrapProbe(phase: BootPhase, probeNonce: number): b
   return phase === "connecting" && probeNonce >= 0;
 }
 
+function resolveInitialBootPhase(initial: InitialSidecarState | null): BootPhase {
+  if (!initial) return "connecting";
+  return initial.terminated ? "sidecar_failed" : "sidecar_error";
+}
+
 export function useHealthBootstrap(
   api: HarnessApiClient,
   onReady: (workspace: WorkspaceInfo) => void,
   onInactive?: () => void,
 ): HealthBootstrapResult {
-  const initialErr = readInitialSidecarError();
-  const [bootPhase, setBootPhase] = useState<BootPhase>(
-    initialErr ? "sidecar_failed" : "connecting",
+  const initialSidecar = readInitialSidecarState();
+  const [bootPhase, setBootPhase] = useState<BootPhase>(() =>
+    resolveInitialBootPhase(initialSidecar),
   );
   const [bootAttempt, setBootAttempt] = useState(0);
-  const [bootMessage, setBootMessage] = useState(initialErr ?? "正在连接本地 Harness 引擎...");
+  const [bootMessage, setBootMessage] = useState(
+    initialSidecar?.message ?? "正在连接本地 Harness 引擎...",
+  );
   const [probeNonce, setProbeNonce] = useState(0);
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
@@ -50,6 +66,13 @@ export function useHealthBootstrap(
     setBootMessage(reason);
   }, []);
 
+  const reportSidecarError = useCallback((reason: string): void => {
+    setBootPhase((prev) =>
+      prev === "sidecar_failed" || prev === "port_conflict" ? prev : "sidecar_error",
+    );
+    setBootMessage(reason);
+  }, []);
+
   const retryBootstrap = useCallback((): void => {
     setBootPhase("connecting");
     setBootMessage("正在重新探测本地 Harness 引擎...");
@@ -59,23 +82,28 @@ export function useHealthBootstrap(
   useEffect(() => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
     let disposed = false;
-    let unlisten: (() => void) | null = null;
+    const unlisteners: Array<() => void> = [];
     void import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen<string>("harness://sidecar-failed", (event) => {
+      .then(async ({ listen }) => {
+        const u1 = await listen<string>("harness://sidecar-failed", (event) => {
           if (!disposed) failOwnership(event.payload);
-        }),
-      )
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
+        });
+        const u2 = await listen<string>("harness://sidecar-error", (event) => {
+          if (!disposed) reportSidecarError(event.payload);
+        });
+        if (disposed) {
+          u1();
+          u2();
+        } else {
+          unlisteners.push(u1, u2);
+        }
       })
       .catch(() => {});
     return () => {
       disposed = true;
-      unlisten?.();
+      for (const unlisten of unlisteners) unlisten();
     };
-  }, [failOwnership]);
+  }, [failOwnership, reportSidecarError]);
 
   useEffect(() => {
     if (!shouldRunBootstrapProbe(bootPhase, probeNonce)) return;

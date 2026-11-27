@@ -62,6 +62,7 @@ class WorkspaceRuntime:
         self._switch_lock = asyncio.Lock()
         self._switching = False
         self._switch_gen = 0
+        self._info_seq = 0
 
     def _require_ready[T](self, component: T | None, name: str) -> T:
         if self._switching:
@@ -112,9 +113,9 @@ class WorkspaceRuntime:
         target = TaskStatus.WAITING_APPROVAL if waiting else TaskStatus.RUNNING
         try:
             updated = await self._db.update_task(task_id, TaskPatch(status=target), expected)
+            await self._events.publish(TaskUpdatedEvent(payload=updated))
         except HarnessError:
             return
-        await self._events.publish(TaskUpdatedEvent(payload=updated))
 
     async def _publish_workspace_if_active(
         self, expected_wt: WorktreeManager, info: WorkspaceInfo
@@ -122,36 +123,34 @@ class WorkspaceRuntime:
         async with self._switch_lock:
             if self._switching or self._worktrees is not expected_wt:
                 return
+            self._info_seq += 1
             self._workspace_info = self._with_recent(info)
             await self._events.publish(WorkspaceChangedEvent(payload=self._workspace_info))
 
     async def _build_workspace_bundle(self, effective_root: Path) -> WorkspaceBundle:
-        next_recent = tuple(
+        recent = tuple(
             merge_recent_workspaces(str(effective_root), self._recent, (), MAX_RECENT_WORKSPACES)
         )
-        return await build_workspace_bundle(
-            BundleBuildSpec(
-                effective_root=effective_root,
-                api_port=self._api_port,
-                events=self._events,
-                hub=self._hub,
-                policy=self._policy,
-                recent_snapshot=next_recent,
-                get_recent=lambda: self._recent,
-                publish_workspace=self._publish_workspace_if_active,
-            )
+        spec = BundleBuildSpec(
+            effective_root=effective_root,
+            api_port=self._api_port,
+            events=self._events,
+            hub=self._hub,
+            policy=self._policy,
+            recent_snapshot=recent,
+            get_recent=lambda: self._recent,
+            publish_workspace=self._publish_workspace_if_active,
         )
+        return await build_workspace_bundle(spec)
 
     def _activate_bundle(self, bundle: WorkspaceBundle) -> None:
         self._stack, self._db = bundle.stack, bundle.db
         self._worktrees, self._worktree_ops = bundle.worktrees, bundle.worktree_ops
-        self._board, self._slots, self._orchestrator = (
-            bundle.board,
-            bundle.slots,
-            bundle.orchestrator,
-        )
+        self._board, self._slots = bundle.board, bundle.slots
+        self._orchestrator = bundle.orchestrator
         self._workspace_root, self._workspace_info = bundle.effective_root, bundle.info
         self._switch_gen += 1
+        self._info_seq = 0
         self._merge_recent_list([])
 
     async def startup(self) -> WorkspaceInfo:
@@ -165,9 +164,8 @@ class WorkspaceRuntime:
     async def shutdown(self) -> None:
         orch, stack = self._orchestrator, self._stack
         self._switch_gen += 1
-        self._db = self._worktrees = self._worktree_ops = self._board = self._slots = (
-            self._orchestrator
-        ) = self._stack = None
+        self._db = self._worktrees = self._worktree_ops = self._board = self._slots = None
+        self._orchestrator = self._stack = None
         if orch is not None:
             await asyncio.shield(orch.stop_orchestrator(close=True))
         await asyncio.shield(self._policy.clear_scope())
@@ -223,28 +221,27 @@ class WorkspaceRuntime:
                 if self._workspace_info is not None:
                     self._workspace_info = self._with_recent(self._workspace_info)
                 return self._workspace_info or self._with_recent(bundle.info)
-            self._workspace_info = self._with_recent(bundle.info)
-            await self._events.publish(WorkspaceChangedEvent(payload=self._workspace_info))
-            return self._workspace_info
+            next_info = self._with_recent(self._workspace_info or bundle.info)
+            if self._info_seq == 0 or next_info != self._workspace_info:
+                self._workspace_info = next_info
+                await self._events.publish(WorkspaceChangedEvent(payload=next_info))
+            return next_info
 
     async def health(self) -> HealthResponse:
-        gen_before, wt = self._switch_gen, self._worktrees
+        gen_before, seq_before, wt = self._switch_gen, self._info_seq, self._worktrees
         if self._recent_store_path is not None:
             loaded = await load_recent_workspaces(self._recent_store_path, MAX_RECENT_WORKSPACES)
             if self._switch_gen == gen_before:
                 self._merge_recent_list(loaded)
         if wt is not None and self._switch_gen == gen_before:
             inspected = await wt.inspect_repo(self._recent)
-            if self._switch_gen == gen_before:
+            if self._switch_gen == gen_before and self._info_seq == seq_before:
                 self._workspace_info = inspected
         info = self._workspace_info or WorkspaceInfo(
             repo_root=str(self._workspace_root), is_git_repo=False
         )
-        return HealthResponse(
-            workspace=info,
-            active_agents=self._orchestrator.active_agent_count if self._orchestrator else 0,
-            parent_pid=self._parent_pid,
-        )
+        active = self._orchestrator.active_agent_count if self._orchestrator else 0
+        return HealthResponse(workspace=info, active_agents=active, parent_pid=self._parent_pid)
 
     async def remove_worktree(self, worktree_id: str) -> RemoveWorktreeResponse:
         return await self.worktree_ops.remove_worktree(worktree_id)

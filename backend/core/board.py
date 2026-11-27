@@ -123,20 +123,26 @@ class TaskBoardService:
                 raise HarnessError(
                     ErrorCode.CONFLICT, f"Cannot delete active task {task_id}", HTTP_CONFLICT
                 )
+            cleanup_wt_id = existing.worktree_id
+            if cleanup_wt_id is None and await has_owned_worktree_artifact(
+                self._worktrees.repo_root, task_id
+            ):
+                cleanup_wt_id = task_id
             busy = active_worktree_ids | self._lifecycle.active_worktree_ids
-            if existing.worktree_id and existing.worktree_id in busy:
+            if cleanup_wt_id and cleanup_wt_id in busy:
                 raise HarnessError(
                     ErrorCode.CONFLICT,
                     f"Task {task_id} worktree is currently active",
                     HTTP_CONFLICT,
                 )
-            async with self._lifecycle.delete_scope(task_id, existing.worktree_id):
-                if existing.worktree_id:
-                    await self._worktrees.remove_worktree(existing.worktree_id)
-                    cleared = await self._db.update_task(
-                        task_id, TaskPatch(worktree_id=None, worktree_path=None)
-                    )
-                    await self._events.publish(TaskUpdatedEvent(payload=cleared))
+            async with self._lifecycle.delete_scope(task_id, cleanup_wt_id):
+                if cleanup_wt_id:
+                    await self._worktrees.remove_worktree(cleanup_wt_id)
+                    if existing.worktree_id is not None:
+                        cleared = await self._db.update_task(
+                            task_id, TaskPatch(worktree_id=None, worktree_path=None)
+                        )
+                        await self._events.publish(TaskUpdatedEvent(payload=cleared))
                 await delete_task_log(self._worktrees.repo_root, task_id)
                 await self._db.delete_task(task_id)
                 await asyncio.shield(

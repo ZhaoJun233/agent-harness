@@ -11,6 +11,7 @@ struct SidecarGuard {
     child: Mutex<Option<CommandChild>>,
     expected_parent_pid: Option<u32>,
     failure_reason: Mutex<Option<String>>,
+    terminated: Mutex<bool>,
 }
 
 fn escape_js_string(input: &str) -> String {
@@ -27,13 +28,25 @@ fn escape_js_string(input: &str) -> String {
     out
 }
 
-fn record_sidecar_failure(app_handle: &tauri::AppHandle, reason: String) {
+fn record_sidecar_issue(app_handle: &tauri::AppHandle, reason: String, is_terminated: bool) {
     if let Some(guard) = app_handle.try_state::<SidecarGuard>() {
         if let Ok(mut slot) = guard.failure_reason.lock() {
-            *slot = Some(reason.clone());
+            if is_terminated || slot.is_none() {
+                *slot = Some(reason.clone());
+            }
+        }
+        if is_terminated {
+            if let Ok(mut term) = guard.terminated.lock() {
+                *term = true;
+            }
         }
     }
-    let _ = app_handle.emit("harness://sidecar-failed", reason);
+    let event_name = if is_terminated {
+        "harness://sidecar-failed"
+    } else {
+        "harness://sidecar-error"
+    };
+    let _ = app_handle.emit(event_name, reason);
 }
 
 fn spawn_backend_sidecar(
@@ -61,7 +74,11 @@ fn spawn_backend_sidecar(
                 }
                 CommandEvent::Error(err) => {
                     eprintln!("[sidecar error] {err}");
-                    record_sidecar_failure(&app_handle, format!("本地后端进程启动错误：{err}"));
+                    record_sidecar_issue(
+                        &app_handle,
+                        format!("本地后端输出通道异常：{err}"),
+                        false,
+                    );
                 }
                 CommandEvent::Terminated(payload) => {
                     eprintln!("[sidecar terminated] {:?}", payload);
@@ -69,7 +86,7 @@ fn spawn_backend_sidecar(
                         "本地后端引擎意外退出（code={:?}），可能已有另一个 Agent Harness 实例占用 18420 端口",
                         payload.code
                     );
-                    record_sidecar_failure(&app_handle, msg);
+                    record_sidecar_issue(&app_handle, msg, true);
                     break;
                 }
                 _ => {}
@@ -84,23 +101,25 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
-            let (child, expected_pid, init_error) = if !tauri::is_dev() {
+            let (child, expected_pid, init_error, init_terminated) = if !tauri::is_dev() {
                 let pid = std::process::id();
                 match spawn_backend_sidecar(app, pid) {
-                    Ok(c) => (Some(c), Some(pid), None),
+                    Ok(c) => (Some(c), Some(pid), None, false),
                     Err(err) => (
                         None,
                         Some(pid),
                         Some(format!("内置后端引擎无法启动：{err}")),
+                        true,
                     ),
                 }
             } else {
-                (None, None, None)
+                (None, None, None, false)
             };
             app.manage(SidecarGuard {
                 child: Mutex::new(child),
                 expected_parent_pid: expected_pid,
                 failure_reason: Mutex::new(init_error),
+                terminated: Mutex::new(init_terminated),
             });
             Ok(())
         })
@@ -111,10 +130,18 @@ pub fn run() {
                 let _ = webview.eval(format!("window.__HARNESS_EXPECTED_PARENT_PID__ = {pid};"));
             }
             let reason_opt = guard.failure_reason.lock().ok().and_then(|s| s.clone());
+            let is_terminated = guard.terminated.lock().map(|t| *t).unwrap_or(false);
             if let Some(reason) = reason_opt {
                 let escaped = escape_js_string(&reason);
-                let _ = webview.eval(format!("window.__HARNESS_SIDECAR_ERROR__ = \"{escaped}\";"));
-                let _ = app.emit("harness://sidecar-failed", reason);
+                let _ = webview.eval(format!(
+                    "window.__HARNESS_SIDECAR_TERMINATED__ = {is_terminated}; window.__HARNESS_SIDECAR_ERROR__ = \"{escaped}\";"
+                ));
+                let ev = if is_terminated {
+                    "harness://sidecar-failed"
+                } else {
+                    "harness://sidecar-error"
+                };
+                let _ = app.emit(ev, reason);
             }
         })
         .run(tauri::generate_context!())

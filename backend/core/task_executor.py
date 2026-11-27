@@ -26,6 +26,7 @@ from core.pty_runner import DEFAULT_COLS, DEFAULT_ROWS, PtyRunner, PtyRunResult,
 from core.task_logger import append_round_banner, append_task_log
 from core.terminal_hub import SessionBinding, TerminalHub
 from core.worktree import WorktreeManager
+from core.worktree_create import await_uninterruptible
 from db.blackboard import BlackboardDB
 from models.errors import ErrorCode, HarnessError
 from models.requests import TaskPatch
@@ -126,24 +127,16 @@ async def _run_round(
             return False
         verifying = await ctx.db.update_task(task.task_id, TaskPatch(status=TaskStatus.VERIFYING))
         await ctx.events.publish(TaskUpdatedEvent(payload=verifying))
-        await _emit_slot(
-            ctx,
-            agent_id,
-            AgentStatus.VERIFYING,
-            (config.preset_id, task.task_id, wt.worktree_path, runner.pid),
-        )
+        meta = (config.preset_id, task.task_id, wt.worktree_path, runner.pid)
+        await _emit_slot(ctx, agent_id, AgentStatus.VERIFYING, meta)
         return True
 
     async def _on_spawned(pid: int | None) -> None:
         if round_num > 1:
             resumed = await ctx.db.update_task(task.task_id, TaskPatch(status=TaskStatus.RUNNING))
             await ctx.events.publish(TaskUpdatedEvent(payload=resumed))
-        await _emit_slot(
-            ctx,
-            agent_id,
-            AgentStatus.RUNNING,
-            (config.preset_id, task.task_id, wt.worktree_path, pid),
-        )
+        meta = (config.preset_id, task.task_id, wt.worktree_path, pid)
+        await _emit_slot(ctx, agent_id, AgentStatus.RUNNING, meta)
 
     if config.preset_id == CliPresetId.CUSTOM:
         allowed, reason = await gate_custom_command(
@@ -178,10 +171,10 @@ async def _finalize_task(
         msg = f"chore(harness): complete task {task.task_id}"
         snap_sha = await create_snapshot_commit(Path(wt.worktree_path), msg, wt.grafted_paths)
     status = TaskStatus.COMPLETED if ok else TaskStatus.FAILED
-    patch = (
-        TaskPatch(status=status, snapshot_commit=snap_sha, summary_result=detail)
-        if ok
-        else TaskPatch(status=status, summary_result=detail)
+    patch = TaskPatch(
+        status=status,
+        snapshot_commit=snap_sha if ok else None,
+        summary_result=detail,
     )
     updated = await ctx.db.update_task(task.task_id, patch)
     await ctx.events.publish(TaskUpdatedEvent(payload=updated))
@@ -240,10 +233,17 @@ async def execute_claimed_task(
         settled = True
         return outcome
     except BaseException as exc:
+        rollback_err: Exception | None = None
         if wt is not None and not wt_persisted:
-            await asyncio.shield(ctx.worktrees.remove_worktree(wt.worktree_id))
+            try:
+                await await_uninterruptible(ctx.worktrees.remove_worktree(wt.worktree_id))
+            except Exception as rb_exc:
+                rollback_err = rb_exc
         if not settled:
-            await asyncio.shield(_finalize_task(ctx, task, None, str(exc) or "Cancelled", False))
+            detail = str(exc) or "Cancelled"
+            if rollback_err is not None:
+                detail = f"{detail}; rollback cleanup pending: {rollback_err}"
+            await await_uninterruptible(_finalize_task(ctx, task, None, detail, False))
         raise
     finally:
-        await asyncio.shield(ctx.policy.clear_scope(task_id=task.task_id, agent_id=agent_id))
+        await await_uninterruptible(ctx.policy.clear_scope(task_id=task.task_id, agent_id=agent_id))

@@ -20,6 +20,7 @@ class EnvManifest(BaseModel):
     copied_files: tuple[str, ...] = ()
     branch_owned: bool = False
     teardown_oid: str = ""
+    links_known: bool = True
 
 
 def is_private_env_name(name: str) -> bool:
@@ -73,6 +74,7 @@ def _record_teardown_oid_sync(manifest_file: Path, worktree_id: str, oid: str) -
         copied_files=existing.copied_files if valid else (),
         branch_owned=existing.branch_owned if valid else False,
         teardown_oid=oid,
+        links_known=existing.links_known if valid else False,
     )
     write_manifest_sync(manifest_file, updated)
 

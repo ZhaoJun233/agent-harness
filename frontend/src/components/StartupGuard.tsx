@@ -34,7 +34,8 @@ export function StartupGuard({
 }: StartupGuardProps) {
   const isConflict = phase === "port_conflict";
   const isSidecarFailed = phase === "sidecar_failed";
-  const isError = isConflict || isSidecarFailed;
+  const isSidecarError = phase === "sidecar_error";
+  const isError = isConflict || isSidecarFailed || isSidecarError;
   const endpoint = parseTargetEndpoint(apiBaseUrl);
 
   return (
@@ -56,11 +57,13 @@ export function StartupGuard({
             ? `本地端口 ${endpoint.port} 发生占用冲突`
             : isSidecarFailed
               ? "内置后端引擎未能启动"
-              : "正在唤醒本地多 Agent 引擎"}
+              : isSidecarError
+                ? "本地后端通道异常（运行状态未知）"
+                : "正在唤醒本地多 Agent 引擎"}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-300">{message}</p>
 
-        {isConflict || isSidecarFailed ? (
+        {isError ? (
           <div className="mt-4 rounded-xl border border-rose-500/30 bg-rose-950/30 p-4 text-xs leading-relaxed text-rose-200">
             <p className="font-medium text-rose-100">排障指引：</p>
             <ul className="mt-1.5 list-disc space-y-1 pl-4">

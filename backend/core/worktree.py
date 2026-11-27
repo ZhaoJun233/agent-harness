@@ -6,7 +6,7 @@ import asyncio
 import os
 import re
 from collections.abc import Callable, Sequence
-from contextlib import AbstractAsyncContextManager, nullcontext
+from contextlib import AbstractAsyncContextManager, nullcontext, suppress
 from pathlib import Path
 from typing import Literal
 
@@ -17,8 +17,10 @@ from core.git_ops import (
     resolve_git_toplevel,
     run_git,
 )
+from core.worktree_commits import inspect_repo_info
 from core.worktree_create import (
-    has_redirected_worktree_segment_sync,
+    await_uninterruptible,
+    delete_verified_branch,
     prepare_worktree_create,
     rollback_failed_create,
 )
@@ -27,6 +29,7 @@ from core.worktree_env import (
     graft_worktree_env,
     load_env_manifest,
     remove_env_manifest,
+    sweep_worktree_pointers,
     ungraft_worktree_env,
 )
 from core.worktree_guards import (
@@ -35,7 +38,13 @@ from core.worktree_guards import (
     merge_branch_into_head,
     verify_clean_merge_target,
 )
-from core.worktree_ownership import TeardownPlan, verify_teardown_ownership
+from core.worktree_ownership import (
+    TeardownPlan,
+    query_ref_state,
+    verify_active_worktree_dir,
+    verify_backoff_teardown_target,
+    verify_teardown_ownership,
+)
 from models.errors import HTTP_CONFLICT, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.requests import WorktreeDiffResponse
 from models.schemas import SAFE_ID_PATTERN, MergeResult, WorkspaceInfo, WorktreeInfo
@@ -71,17 +80,17 @@ class WorktreeManager:
         self._repo_root = top_root
         return True
 
-    async def _remove_git_worktree_with_backoff(self, worktree_id: str, wt_path: Path) -> None:
+    async def _remove_git_worktree_with_backoff(
+        self, worktree_id: str, wt_path: Path, plan: TeardownPlan
+    ) -> None:
         last_err = ""
         for attempt in range(WT_REMOVE_RETRIES):
-            redirected = await asyncio.to_thread(
-                has_redirected_worktree_segment_sync, self._repo_root, worktree_id
+            still_present = await verify_backoff_teardown_target(
+                self._repo_root, worktree_id, wt_path, plan, run_git
             )
-            if redirected:
-                msg = f"Worktree '{worktree_id}' redirected"
-                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
-            if not await asyncio.to_thread(os.path.lexists, wt_path):
+            if not still_present:
                 return
+            await sweep_worktree_pointers(wt_path)
             rm_code, _, rm_err = await run_git(
                 self._repo_root, ("worktree", "remove", "--force", str(wt_path)), check=False
             )
@@ -90,29 +99,30 @@ class WorktreeManager:
             last_err = rm_err.strip()
             if attempt + 1 < WT_REMOVE_RETRIES:
                 await asyncio.sleep(0.08 * (attempt + 1))
-        detail = last_err or f"Failed to remove git worktree '{worktree_id}'"
-        raise HarnessError(ErrorCode.CONFLICT, detail, HTTP_CONFLICT)
+        raise HarnessError(
+            ErrorCode.CONFLICT,
+            last_err or f"Failed to remove git worktree '{worktree_id}'",
+            HTTP_CONFLICT,
+        )
 
     async def _execute_teardown(self, worktree_id: str, wt_path: Path, plan: TeardownPlan) -> None:
-        if plan.expected_branch_oid:
-            await record_teardown_oid(self._repo_root, worktree_id, plan.expected_branch_oid)
         if plan.clean_dir:
             await ungraft_worktree_env(self._repo_root, worktree_id, wt_path, remove_manifest=False)
-            await self._remove_git_worktree_with_backoff(worktree_id, wt_path)
+            await sweep_worktree_pointers(wt_path)
+            if plan.expected_branch_oid:
+                await record_teardown_oid(self._repo_root, worktree_id, plan.expected_branch_oid)
+            await self._remove_git_worktree_with_backoff(worktree_id, wt_path, plan)
+        elif plan.expected_branch_oid:
+            await record_teardown_oid(self._repo_root, worktree_id, plan.expected_branch_oid)
         if plan.prune_git:
-            await run_git(self._repo_root, ("worktree", "prune"), check=False)
-        if plan.delete_branch:
-            br_code, _, br_err = await run_git(
-                self._repo_root, ("branch", "-D", f"harness/{worktree_id}"), check=False
+            p_code, _, p_err = await run_git(self._repo_root, ("worktree", "prune"), check=False)
+            if plan.delete_branch and p_code != 0:
+                msg = p_err.strip() or "Prune failed"
+                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+        if plan.delete_branch and plan.expected_branch_oid:
+            await delete_verified_branch(
+                self._repo_root, worktree_id, plan.expected_branch_oid, run_git
             )
-            ref_code, _, _ = await run_git(
-                self._repo_root,
-                ("show-ref", "--verify", "--quiet", f"refs/heads/harness/{worktree_id}"),
-                check=False,
-            )
-            if br_code != 0 or ref_code == 0:
-                detail = br_err.strip() or f"Failed to delete branch 'harness/{worktree_id}'"
-                raise HarnessError(ErrorCode.CONFLICT, detail, HTTP_CONFLICT)
         if plan.remove_manifest:
             await remove_env_manifest(self._repo_root, worktree_id)
 
@@ -124,30 +134,12 @@ class WorktreeManager:
                     is_git_repo=False,
                     recent_workspaces=tuple(recent_workspaces),
                 )
-            await ensure_harness_excluded(self._repo_root)
-            br_code, br_out, _ = await run_git(
-                self._repo_root, ("symbolic-ref", "--quiet", "--short", "HEAD"), check=False
-            )
-            head_code, head_out, _ = await run_git(
-                self._repo_root, ("rev-parse", "--quiet", "--verify", "HEAD"), check=False
-            )
-            branch = br_out.strip() if br_code == 0 else ("HEAD" if head_code == 0 else None)
-            head_commit = head_out.strip() if head_code == 0 else None
-            return WorkspaceInfo(
-                repo_root=str(self._repo_root),
-                branch=branch,
-                head_commit=head_commit,
-                is_git_repo=True,
-                recent_workspaces=tuple(recent_workspaces),
-            )
+            return await inspect_repo_info(self._repo_root, recent_workspaces, run_git)
 
     async def create_worktree(self, worktree_id: str, base_ref: str | None = None) -> WorktreeInfo:
         async with self._git_lock:
             if not await self._sync_toplevel():
-                raise HarnessError(
-                    ErrorCode.VALIDATION_ERROR,
-                    f"Workspace is not a valid Git repository: {self._repo_root}",
-                )
+                raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Invalid Git: {self._repo_root}")
             wt_path = self._worktree_dir(worktree_id)
             base_commit = await prepare_worktree_create(
                 self._repo_root, worktree_id, base_ref, run_git
@@ -164,11 +156,10 @@ class WorktreeManager:
                 )
                 await ensure_harness_excluded(self._repo_root, grafted)
             except BaseException:
-                await asyncio.shield(
-                    rollback_failed_create(
-                        self._repo_root, worktree_id, wt_path, branch_created, run_git
-                    )
+                coro = rollback_failed_create(
+                    self._repo_root, worktree_id, wt_path, branch_created, run_git
                 )
+                await await_uninterruptible(coro)
                 raise
             return WorktreeInfo(
                 worktree_id=worktree_id,
@@ -180,21 +171,21 @@ class WorktreeManager:
 
     async def _require_existing_wt(self, worktree_id: str) -> tuple[Path, str, frozenset[str]]:
         wt_path = self._worktree_dir(worktree_id)
-        if await asyncio.to_thread(
-            has_redirected_worktree_segment_sync, self._repo_root, worktree_id
-        ):
-            raise HarnessError(
-                ErrorCode.CONFLICT, f"Worktree '{worktree_id}' contains a redirect", HTTP_CONFLICT
-            )
-        if not await asyncio.to_thread(wt_path.is_dir):
+        if not await asyncio.to_thread(os.path.lexists, wt_path):
             raise HarnessError(
                 ErrorCode.NOT_FOUND, f"Worktree not found: {worktree_id}", HTTP_NOT_FOUND
             )
+        await verify_active_worktree_dir(self._repo_root, worktree_id, wt_path, run_git)
         saved_base, grafted_set = await load_env_manifest(self._repo_root, worktree_id)
         if saved_base is None:
             _, wt_head, _ = await run_git(wt_path, ("rev-parse", "HEAD"))
             saved_base = wt_head.strip()
         return wt_path, saved_base, grafted_set
+
+    async def _regraft_if_active(self, worktree_id: str, wt_path: Path, saved_base: str) -> None:
+        with suppress(HarnessError):
+            await verify_active_worktree_dir(self._repo_root, worktree_id, wt_path, run_git)
+            await graft_worktree_env(self._repo_root, worktree_id, wt_path, saved_base)
 
     async def get_diff(self, worktree_id: str) -> WorktreeDiffResponse:
         async with self._git_lock:
@@ -213,6 +204,12 @@ class WorktreeManager:
             scope = self._guard(worktree_id, "merge") if self._guard is not None else nullcontext()
             async with scope:
                 wt_path, saved_base, grafted_set = await self._require_existing_wt(worktree_id)
+                ref_res = await query_ref_state(
+                    self._repo_root, f"refs/heads/harness/{worktree_id}", run_git
+                )
+                if ref_res.state != "present":
+                    detail = ref_res.detail or f"Branch 'harness/{worktree_id}' is missing"
+                    raise HarnessError(ErrorCode.CONFLICT, detail, HTTP_CONFLICT)
                 target_branch = await verify_clean_merge_target(self._repo_root)
                 try:
                     await ungraft_worktree_env(self._repo_root, worktree_id, wt_path, False)
@@ -226,11 +223,11 @@ class WorktreeManager:
                         raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
                     return await merge_branch_into_head(self._repo_root, worktree_id, target_branch)
                 except BaseException:
-                    await asyncio.shield(abort_merge_if_active(self._repo_root))
+                    await await_uninterruptible(abort_merge_if_active(self._repo_root))
                     raise
                 finally:
-                    await asyncio.shield(
-                        graft_worktree_env(self._repo_root, worktree_id, wt_path, saved_base)
+                    await await_uninterruptible(
+                        self._regraft_if_active(worktree_id, wt_path, saved_base)
                     )
 
     async def remove_worktree(
@@ -244,5 +241,7 @@ class WorktreeManager:
             wt_path = self._worktree_dir(worktree_id)
             scope = self._guard(worktree_id, "remove") if self._guard is not None else nullcontext()
             async with scope:
-                plan = await verify_teardown_ownership(self._repo_root, worktree_id, wt_path)
-                await asyncio.shield(self._execute_teardown(worktree_id, wt_path, plan))
+                plan = await verify_teardown_ownership(
+                    self._repo_root, worktree_id, wt_path, run_git
+                )
+                await await_uninterruptible(self._execute_teardown(worktree_id, wt_path, plan))

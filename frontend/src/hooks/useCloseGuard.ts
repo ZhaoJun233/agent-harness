@@ -13,7 +13,8 @@ export function computeEffectiveActiveWork(
   orchestratorRunning: boolean,
   agents: readonly AgentSlotState[],
 ): boolean {
-  return bootPhase === "ready" && (orchestratorRunning || agents.some(isSlotBusy));
+  if (bootPhase === "sidecar_failed" || bootPhase === "port_conflict") return false;
+  return orchestratorRunning || agents.some(isSlotBusy);
 }
 
 export interface CloseGuardState {

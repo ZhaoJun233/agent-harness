@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -11,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from core.board import TaskBoardService
 from core.events import EventBus
-from core.git_ops import resolve_git_toplevel, run_git
+from core.git_ops import resolve_git_toplevel
 from core.lifecycle_guard import TaskLifecycleMutex
 from core.orchestrator import DEFAULT_SLOTS, Orchestrator, OrchestratorDeps
 from core.policy import PolicyProxy
@@ -19,7 +20,8 @@ from core.slot_registry import SlotRegistry
 from core.terminal_hub import TerminalHub
 from core.workspace_lock import WorkspaceLock
 from core.worktree import WorktreeManager
-from core.worktree_ownership import has_owned_worktree_artifact
+from core.worktree_create import await_uninterruptible
+from core.worktree_ownership import has_owned_worktree_artifact, query_ref_state
 from db.blackboard import ACTIVE_STATUSES, BlackboardDB
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 from models.requests import RemoveWorktreeResponse, TaskPatch, WorktreeDiffResponse
@@ -89,6 +91,7 @@ class WorktreeService:
         self._lifecycle = deps.lifecycle
         self._refresh_workspace = deps.refresh_workspace
         self._publish_workspace = deps.publish_workspace
+        self._publish_lock = asyncio.Lock()
 
     async def get_diff(self, worktree_id: str) -> WorktreeDiffResponse:
         return await self._worktrees.get_diff(worktree_id)
@@ -98,34 +101,50 @@ class WorktreeService:
     ) -> MergeResult:
         result = await self._worktrees.merge_worktree(worktree_id, commit_message)
         if result.merged:
-            info = await self._refresh_workspace()
-            if self._publish_workspace is not None:
-                await self._publish_workspace(info)
-            else:
-                await self._events.publish(WorkspaceChangedEvent(payload=info))
+            async with self._publish_lock:
+                info = await self._refresh_workspace()
+                if self._publish_workspace is not None:
+                    await self._publish_workspace(info)
+                else:
+                    await self._events.publish(WorkspaceChangedEvent(payload=info))
         return result
+
+    async def _reconcile_removed_worktree(self, worktree_id: str) -> None:
+        all_tasks = await self._db.list_tasks()
+        for task in all_tasks:
+            if task.worktree_id == worktree_id:
+                patch = TaskPatch(worktree_id=None, worktree_path=None)
+                cleared = await self._db.update_task(task.task_id, patch)
+                await self._events.publish(TaskUpdatedEvent(payload=cleared))
+        await self._slots.clear_worktree(worktree_id)
+
+    async def _is_completely_absent(self, worktree_id: str) -> tuple[bool, str]:
+        ref_res = await query_ref_state(
+            self._worktrees.repo_root, f"refs/heads/harness/{worktree_id}"
+        )
+        wt_dir = self._worktrees.repo_root / ".harness" / "worktrees" / worktree_id
+        dir_exists = await asyncio.to_thread(os.path.lexists, wt_dir)
+        if ref_res.state != "absent":
+            return False, ref_res.detail or f"Git branch 'harness/{worktree_id}' still exists"
+        if dir_exists:
+            return False, f"Worktree directory '{worktree_id}' still exists"
+        return True, ""
 
     async def remove_worktree(self, worktree_id: str) -> RemoveWorktreeResponse:
         async with self._lifecycle.worktree_scope(worktree_id):
-            await self._worktrees.remove_worktree(worktree_id)
-            ref_code, _, _ = await run_git(
-                self._worktrees.repo_root,
-                ("show-ref", "--verify", "--quiet", f"refs/heads/harness/{worktree_id}"),
-                check=False,
-            )
-            if ref_code == 0:
-                raise HarnessError(
-                    ErrorCode.CONFLICT,
-                    f"Git branch 'harness/{worktree_id}' still exists",
-                    HTTP_CONFLICT,
-                )
-            all_tasks = await self._db.list_tasks()
-            for task in all_tasks:
-                if task.worktree_id == worktree_id:
-                    patch = TaskPatch(worktree_id=None, worktree_path=None)
-                    cleared = await self._db.update_task(task.task_id, patch)
-                    await self._events.publish(TaskUpdatedEvent(payload=cleared))
-            await self._slots.clear_worktree(worktree_id)
+            cancelled: asyncio.CancelledError | None = None
+            try:
+                await self._worktrees.remove_worktree(worktree_id)
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+            absent, detail = await await_uninterruptible(self._is_completely_absent(worktree_id))
+            if cancelled is not None:
+                if absent:
+                    await await_uninterruptible(self._reconcile_removed_worktree(worktree_id))
+                raise cancelled
+            if not absent:
+                raise HarnessError(ErrorCode.CONFLICT, detail, HTTP_CONFLICT)
+            await self._reconcile_removed_worktree(worktree_id)
         return RemoveWorktreeResponse(worktree_id=worktree_id, removed=True)
 
 

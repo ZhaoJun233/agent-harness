@@ -159,6 +159,12 @@ export function createSnapshotCoordinator() {
       appliedAgentSeq = nextAgentSeq;
       agentBuffers.clear();
     },
+    releaseAgentTicket(ticket: AgentSyncTicket | null): void {
+      if (ticket !== null) this.finishAgentsSnapshot(ticket, null);
+    },
+    pendingAgentBufferCount(): number {
+      return agentBuffers.size;
+    },
     recordEvent(event: WsEvent): void {
       if (event.type !== "workspace_changed" && refreshBuffer !== null) {
         refreshBuffer.push(event);

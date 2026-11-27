@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
 from core.git_ops import git_commit_args, is_commit_ancestor, run_git
-from core.worktree_env import is_private_env_name
+from core.worktree_commits import (
+    PROTECTED_TOP_DIRS as PROTECTED_TOP_DIRS,
+)
+from core.worktree_commits import (
+    find_protected_paths_in_commits as find_protected_paths_in_commits,
+)
+from core.worktree_commits import (
+    is_protected_commit_path as is_protected_commit_path,
+)
 from models.errors import HTTP_CONFLICT, HTTP_FORBIDDEN, ErrorCode, HarnessError
 from models.schemas import MergeResult, TaskSpec, TaskStatus
-
-PROTECTED_TOP_DIRS = frozenset({".harness", "node_modules"})
 
 
 class ParentSnapshotRef(BaseModel):
@@ -53,70 +59,6 @@ async def abort_merge_if_active(repo_root: Path) -> None:
     )
     if mh_code == 0:
         await run_git(repo_root, ("merge", "--abort"), check=False)
-
-
-def is_protected_commit_path(rel_path: str, extra_protected: frozenset[str]) -> bool:
-    cleaned = rel_path.replace("\\", "/").strip("/")
-    if not cleaned:
-        return False
-    parts = PurePosixPath(cleaned).parts
-    if not parts:
-        return False
-    if parts[0] in PROTECTED_TOP_DIRS or parts[0] in extra_protected:
-        return True
-    if cleaned in extra_protected:
-        return True
-    return any(is_private_env_name(part) for part in parts)
-
-
-def _collect_protected(raw: str, extra_set: frozenset[str]) -> set[str]:
-    return {
-        token for token in raw.split("\0") if token and is_protected_commit_path(token, extra_set)
-    }
-
-
-async def find_protected_paths_in_commits(
-    repo_root: Path,
-    base_ref: str,
-    target_ref: str,
-    extra_protected: Sequence[str] = (),
-) -> tuple[str, ...]:
-    extra_set = frozenset(p.replace("\\", "/").strip("/") for p in extra_protected if p)
-    _, log_out, _ = await run_git(
-        repo_root,
-        (
-            "log",
-            "-c",
-            "--root",
-            "--format=",
-            "--name-only",
-            "--diff-filter=ACMRT",
-            "-z",
-            f"{base_ref}..{target_ref}",
-        ),
-    )
-    hits = _collect_protected(log_out, extra_set)
-    diff_code, diff_out, _ = await run_git(
-        repo_root,
-        ("diff", "--name-only", "--diff-filter=ACMRT", "-z", f"{base_ref}...{target_ref}"),
-        check=False,
-    )
-    three_dot_hits = (
-        _collect_protected(diff_out, extra_set) if diff_code == 0 and diff_out else set[str]()
-    )
-    if three_dot_hits:
-        two_code, two_out, _ = await run_git(
-            repo_root,
-            ("diff", "--name-only", "--diff-filter=ACMRT", "-z", base_ref, target_ref),
-            check=False,
-        )
-        tree_hits = (
-            three_dot_hits & _collect_protected(two_out, extra_set)
-            if two_code == 0
-            else three_dot_hits
-        )
-        hits.update(tree_hits)
-    return tuple(sorted(hits))
 
 
 async def validate_parent_inheritable(
