@@ -233,17 +233,16 @@ async def execute_claimed_task(
         settled = True
         return outcome
     except BaseException as exc:
-        rollback_err: Exception | None = None
-        if wt is not None and not wt_persisted:
-            try:
-                await await_uninterruptible(ctx.worktrees.remove_worktree(wt.worktree_id))
-            except Exception as rb_exc:
-                rollback_err = rb_exc
-        if not settled:
-            detail = str(exc) or "Cancelled"
-            if rollback_err is not None:
-                detail = f"{detail}; rollback cleanup pending: {rollback_err}"
-            await await_uninterruptible(_finalize_task(ctx, task, None, detail, False))
+        detail = str(exc) or "Cancelled"
+        try:
+            if wt is not None and not wt_persisted:
+                removed = await await_uninterruptible(ctx.worktrees.remove_worktree(wt.worktree_id))
+                detail += "" if removed else "; rollback blocked by unmanaged branch"
+        except Exception as rb_exc:
+            detail = f"{detail}; rollback cleanup pending: {rb_exc}"
+        finally:
+            if not settled:
+                await await_uninterruptible(_finalize_task(ctx, task, None, detail, False))
         raise
     finally:
         await await_uninterruptible(ctx.policy.clear_scope(task_id=task.task_id, agent_id=agent_id))

@@ -182,9 +182,12 @@ class TaskLifecycleMutex:
     async def worktree_scope(
         self, worktree_id: str, retrying: bool = False
     ) -> AsyncGenerator[None, None]:
+        self._inc_removing(worktree_id)
         if retrying:
             self._retrying_worktrees.add(worktree_id)
         try:
             yield
         finally:
-            self._retrying_worktrees.discard(worktree_id)
+            self._dec_removing(worktree_id)
+            if retrying:
+                self._retrying_worktrees.discard(worktree_id)

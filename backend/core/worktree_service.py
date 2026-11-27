@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from core.board import TaskBoardService
 from core.events import EventBus
-from core.git_ops import resolve_git_toplevel
+from core.git_ops import resolve_git_toplevel, run_git
 from core.lifecycle_guard import TaskLifecycleMutex
 from core.orchestrator import DEFAULT_SLOTS, Orchestrator, OrchestratorDeps
 from core.policy import PolicyProxy
@@ -21,7 +21,11 @@ from core.terminal_hub import TerminalHub
 from core.workspace_lock import WorkspaceLock
 from core.worktree import WorktreeManager
 from core.worktree_create import await_uninterruptible
-from core.worktree_ownership import has_owned_worktree_artifact, query_ref_state
+from core.worktree_ownership import (
+    has_owned_worktree_artifact,
+    query_ref_state,
+)
+from core.worktree_registration import require_released_registration
 from db.blackboard import ACTIVE_STATUSES, BlackboardDB
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 from models.requests import RemoveWorktreeResponse, TaskPatch, WorktreeDiffResponse
@@ -42,21 +46,22 @@ async def recover_orphaned_tasks(db: BlackboardDB, repo_root: Path | None = None
             continue
         wt_id = task.worktree_id
         wt_path = task.worktree_path
-        if (
-            wt_id is None
-            and repo_root is not None
-            and await has_owned_worktree_artifact(repo_root, task.task_id)
-        ):
-            wt_id = task.task_id
-            candidate_dir = repo_root / ".harness" / "worktrees" / task.task_id
-            if await asyncio.to_thread(candidate_dir.is_dir):
-                wt_path = str(candidate_dir)
+        detail = "Interrupted by unexpected shutdown"
+        if wt_id is None and repo_root is not None:
+            try:
+                if await has_owned_worktree_artifact(repo_root, task.task_id):
+                    wt_id = task.task_id
+                    candidate_dir = repo_root / ".harness" / "worktrees" / task.task_id
+                    if await asyncio.to_thread(candidate_dir.is_dir):
+                        wt_path = str(candidate_dir)
+            except HarnessError as exc:
+                detail = f"{detail}; cleanup pending: {exc}"
         patch = TaskPatch(
             status=TaskStatus.FAILED,
             assigned_agent_id=None,
             worktree_id=wt_id,
             worktree_path=wt_path,
-            summary_result="Interrupted by unexpected shutdown",
+            summary_result=detail,
         )
         await db.update_task(task.task_id, patch)
 
@@ -128,23 +133,24 @@ class WorktreeService:
             return False, ref_res.detail or f"Git branch 'harness/{worktree_id}' still exists"
         if dir_exists:
             return False, f"Worktree directory '{worktree_id}' still exists"
+        await require_released_registration(self._worktrees.repo_root, worktree_id, run_git)
         return True, ""
+
+    async def _finish_removal(self, worktree_id: str, interrupted: bool) -> None:
+        absent, detail = await self._is_completely_absent(worktree_id)
+        if absent:
+            await self._reconcile_removed_worktree(worktree_id)
+        elif not interrupted:
+            raise HarnessError(ErrorCode.CONFLICT, detail, HTTP_CONFLICT)
 
     async def remove_worktree(self, worktree_id: str) -> RemoveWorktreeResponse:
         async with self._lifecycle.worktree_scope(worktree_id):
-            cancelled: asyncio.CancelledError | None = None
             try:
                 await self._worktrees.remove_worktree(worktree_id)
-            except asyncio.CancelledError as exc:
-                cancelled = exc
-            absent, detail = await await_uninterruptible(self._is_completely_absent(worktree_id))
-            if cancelled is not None:
-                if absent:
-                    await await_uninterruptible(self._reconcile_removed_worktree(worktree_id))
-                raise cancelled
-            if not absent:
-                raise HarnessError(ErrorCode.CONFLICT, detail, HTTP_CONFLICT)
-            await self._reconcile_removed_worktree(worktree_id)
+            except asyncio.CancelledError:
+                await await_uninterruptible(self._finish_removal(worktree_id, interrupted=True))
+                raise
+            await await_uninterruptible(self._finish_removal(worktree_id, interrupted=False))
         return RemoveWorktreeResponse(worktree_id=worktree_id, removed=True)
 
 

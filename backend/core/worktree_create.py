@@ -4,18 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from collections.abc import Coroutine
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from core.env_manifest import read_teardown_oid, record_teardown_oid
-from core.git_ops import force_remove_dir, run_git
-from core.worktree_env import remove_env_manifest, ungraft_worktree_env
+from core.env_manifest import read_teardown_oid
+from core.git_ops import run_git
+from core.worktree_env import remove_env_manifest
+from core.worktree_registration import GitRunner, lexical_norm_path, require_released_registration
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
-
-GitRunner = Callable[[Path, Sequence[str], bool], Awaitable[tuple[int, str, str]]]
 
 
 class RefQueryResult(BaseModel):
@@ -56,17 +55,13 @@ async def await_uninterruptible[T](coro: Coroutine[object, object, T]) -> T:
     cancelled: asyncio.CancelledError | None = None
     while not task.done():
         try:
-            return await asyncio.shield(task)
+            await asyncio.shield(task)
         except asyncio.CancelledError as exc:
             cancelled = exc
-    result = await task
+    result = task.result()
     if cancelled is not None:
         raise cancelled
     return result
-
-
-def lexical_norm_path(path: str | Path) -> str:
-    return os.path.normcase(os.path.abspath(str(path)))
 
 
 def has_redirected_worktree_segment_sync(repo_base: Path, worktree_id: str) -> bool:
@@ -125,6 +120,7 @@ async def delete_verified_branch(
             pre.detail or f"Branch 'harness/{worktree_id}' changed before deletion",
             HTTP_CONFLICT,
         )
+    await require_released_registration(repo_base, worktree_id, run_git_fn)
     del_code, _, del_err = await run_git_fn(
         repo_base, ("update-ref", "-d", expected_ref, expected_oid), False
     )
@@ -157,9 +153,8 @@ async def prepare_worktree_create(
         )
     base_commit = sha_out.strip()
     await asyncio.to_thread(wt_path.parent.mkdir, parents=True, exist_ok=True)
-    from core.worktree_ownership import inspect_worktree_registration
-
     expected_ref = f"refs/heads/harness/{worktree_id}"
+    await require_released_registration(repo_base, worktree_id, run_git_fn)
     ref_res = await query_ref_state(repo_base, expected_ref, run_git_fn)
     if ref_res.state == "error":
         raise HarnessError(
@@ -168,35 +163,15 @@ async def prepare_worktree_create(
             HTTP_CONFLICT,
         )
     if ref_res.state == "absent" or ref_res.oid is None:
-        await run_git_fn(repo_base, ("worktree", "prune"), False)
         return base_commit
     actual_oid = ref_res.oid
-    reg = await inspect_worktree_registration(repo_base, wt_path, expected_ref, run_git_fn)
     _, td_oid = await read_teardown_oid(repo_base, worktree_id)
-    git_owned = reg.porcelain_ok and reg.is_registered and reg.reg_ref == expected_ref
-    if (
-        not reg.porcelain_ok
-        or reg.ref_elsewhere
-        or not (git_owned or (bool(td_oid) and td_oid == actual_oid))
-    ):
+    if not td_oid or td_oid != actual_oid:
         raise HarnessError(
             ErrorCode.CONFLICT,
             f"Git branch 'harness/{worktree_id}' already exists and is not managed by Harness",
             HTTP_CONFLICT,
         )
-    await record_teardown_oid(repo_base, worktree_id, actual_oid)
-    await run_git_fn(repo_base, ("worktree", "prune"), False)
     await delete_verified_branch(repo_base, worktree_id, actual_oid, run_git_fn)
     await remove_env_manifest(repo_base, worktree_id)
     return base_commit
-
-
-async def rollback_failed_create(
-    repo_root: Path, worktree_id: str, wt_path: Path, branch_created: bool, run_git_fn: GitRunner
-) -> None:
-    await ungraft_worktree_env(repo_root, worktree_id, wt_path, remove_manifest=True)
-    await run_git_fn(repo_root, ("worktree", "remove", "--force", str(wt_path)), False)
-    await force_remove_dir(wt_path)
-    await run_git_fn(repo_root, ("worktree", "prune"), False)
-    if branch_created:
-        await run_git_fn(repo_root, ("branch", "-D", f"harness/{worktree_id}"), False)

@@ -100,6 +100,7 @@ export function createSnapshotCoordinator() {
   const agentBuffers = new Map<number, AgentSlotState[]>();
 
   return {
+    isCurrentRefresh: (epoch: number): boolean => epoch === refreshEpoch,
     beginRefresh(): number {
       refreshEpoch += 1;
       refreshBuffer = [];

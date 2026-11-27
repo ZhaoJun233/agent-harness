@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 
 import pytest
+from tests.worktree_fixtures import init_repo, link_dir
 
 import core.worktree as wt_module
 from core.git_ops import run_git
@@ -21,36 +21,9 @@ def _write_sync(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-async def _init_repo(repo: Path) -> None:
-    await asyncio.to_thread(_write_sync, repo / "README.md", "base\n")
-    await run_git(repo, ("init", "-b", "main"))
-    await run_git(repo, ("config", "user.name", "Test"))
-    await run_git(repo, ("config", "user.email", "t@local"))
-    await run_git(repo, ("add", "README.md"))
-    await run_git(repo, ("commit", "-m", "init"))
-
-
-async def _link_dir(link_path: Path, target_dir: Path) -> None:
-    if os.name == "nt":
-        proc = await asyncio.create_subprocess_exec(
-            "cmd",
-            "/c",
-            "mklink",
-            "/J",
-            str(link_path),
-            str(target_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        await proc.communicate()
-        assert proc.returncode == 0
-    else:
-        await asyncio.to_thread(os.symlink, str(target_dir), str(link_path), True)
-
-
 async def test_a1_redirected_worktree_alias_and_forged_backlink_rejected(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
-    await _init_repo(repo)
+    await init_repo(repo)
     await asyncio.to_thread(_write_sync, repo / ".env", "KEEP=1\n")
     await asyncio.to_thread(
         _write_sync, repo / "node_modules" / "pkg" / "index.js", "module.exports=1;\n"
@@ -61,7 +34,7 @@ async def test_a1_redirected_worktree_alias_and_forged_backlink_rejected(tmp_pat
         wt = await rt.worktree.create_worktree("wt-alias")
         moved = tmp_path / "moved-wt"
         await run_git(repo, ("worktree", "move", wt.worktree_path, str(moved)))
-        await _link_dir(Path(wt.worktree_path), moved)
+        await link_dir(Path(wt.worktree_path), moved)
         for op in (rt.worktree.remove_worktree("wt-alias"), rt.worktree.merge_worktree("wt-alias")):
             with pytest.raises(HarnessError) as exc:
                 await op
@@ -82,7 +55,7 @@ async def test_a1_redirected_worktree_alias_and_forged_backlink_rejected(tmp_pat
 
 async def test_a2_stale_manifest_preserves_recreated_branch_and_manifest(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
-    await _init_repo(repo)
+    await init_repo(repo)
     rt = WorkspaceRuntime(repo)
     await rt.startup()
     try:
@@ -112,7 +85,7 @@ async def test_a3_a4_backoff_remove_and_retryable_branch_delete_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = tmp_path / "repo"
-    await _init_repo(repo)
+    await init_repo(repo)
     rt = WorkspaceRuntime(repo)
     await rt.startup()
     try:

@@ -122,6 +122,8 @@ describe("rereviewAb5fd0a", () => {
     );
     expect(errGuardHtml).toContain("退出应用");
     expect(errGuardHtml).toContain("重新检测");
+    expect(errGuardHtml).not.toContain("结束占用进程");
+    expect(errGuardHtml).not.toContain("身份指纹");
 
     const host = globalThis as unknown as {
       __HARNESS_SIDECAR_ERROR__?: string;

@@ -22,7 +22,7 @@ from core.env_manifest import (
 from core.env_manifest import (
     is_private_env_name as is_private_env_name,
 )
-from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
+from models.errors import ErrorCode, HarnessError
 
 UNGRAFT_MAX_RETRIES = 4
 WIN_CREATE_NO_WINDOW = 0x08000000
@@ -173,31 +173,6 @@ def _clear_worktree_links_sync(
             entry_path = Path(entry.path)
             if _is_link_or_junction(entry_path):
                 unlink_pointer_sync(entry_path)
-
-
-def has_remaining_pointers_sync(wt_path: Path) -> bool:
-    if not os.path.lexists(wt_path) or _is_link_or_junction(wt_path):
-        return _is_link_or_junction(wt_path)
-    if not wt_path.is_dir():
-        return False
-    with os.scandir(wt_path) as it:
-        return any(_is_link_or_junction(Path(entry.path)) for entry in it)
-
-
-def _sweep_pointers_sync(wt_path: Path) -> bool:
-    if wt_path.is_dir() and not _is_link_or_junction(wt_path):
-        with os.scandir(wt_path) as it:
-            for entry in it:
-                entry_path = Path(entry.path)
-                if _is_link_or_junction(entry_path):
-                    unlink_pointer_sync(entry_path)
-    return has_remaining_pointers_sync(wt_path)
-
-
-async def sweep_worktree_pointers(wt_path: Path) -> None:
-    if await asyncio.to_thread(_sweep_pointers_sync, wt_path):
-        msg = f"Worktree '{wt_path}' still has grafted pointers"
-        raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
 
 
 def _ungraft_sync(

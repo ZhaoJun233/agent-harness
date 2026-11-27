@@ -68,6 +68,12 @@ class TaskBoardService:
     async def list_tasks(self) -> list[TaskSpec]:
         return await self._db.list_tasks()
 
+    async def _remove_owned_worktree(self, worktree_id: str) -> None:
+        if not await self._worktrees.remove_worktree(worktree_id):
+            raise HarnessError(
+                ErrorCode.CONFLICT, f"Unmanaged branch: {worktree_id}", HTTP_CONFLICT
+            )
+
     async def retry_task(
         self, task_id: str, req: RetryTaskRequest, active_worktree_ids: frozenset[str] = frozenset()
     ) -> TaskSpec:
@@ -92,7 +98,7 @@ class TaskBoardService:
                 )
             if cleanup_wt_id:
                 async with self._lifecycle.worktree_scope(cleanup_wt_id, retrying=True):
-                    await self._worktrees.remove_worktree(cleanup_wt_id)
+                    await self._remove_owned_worktree(cleanup_wt_id)
             if "verify_cmd" in req.model_fields_set:
                 next_verify = (
                     req.verify_cmd.strip() or None if isinstance(req.verify_cmd, str) else None
@@ -137,7 +143,7 @@ class TaskBoardService:
                 )
             async with self._lifecycle.delete_scope(task_id, cleanup_wt_id):
                 if cleanup_wt_id:
-                    await self._worktrees.remove_worktree(cleanup_wt_id)
+                    await self._remove_owned_worktree(cleanup_wt_id)
                     if existing.worktree_id is not None:
                         cleared = await self._db.update_task(
                             task_id, TaskPatch(worktree_id=None, worktree_path=None)

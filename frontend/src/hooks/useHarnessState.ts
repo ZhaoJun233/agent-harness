@@ -18,6 +18,7 @@ import {
 import { type CloseGuardState, computeEffectiveActiveWork, useCloseGuard } from "./useCloseGuard";
 import { type BootPhase, useHealthBootstrap, validateHealthOwnership } from "./useHealthBootstrap";
 import { isSlotBusy, upsertAgent, upsertApproval, upsertTask } from "./useWorkbenchLayout";
+import { useWorkspaceMetadata } from "./useWorkspaceMetadata";
 
 export type { BootPhase };
 export { isSlotBusy };
@@ -48,7 +49,7 @@ export interface HarnessStateResult {
 export function useHarnessState(): HarnessStateResult {
   const api = useMemo(() => createApiClient(), []);
   const [wsStatus, setWsStatus] = useState<WsConnectionState>("closed");
-  const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
+  const { workspace, revision, root, apply: applyWorkspace } = useWorkspaceMetadata();
   const [presets, setPresets] = useState<readonly CliPresetStatus[]>([]);
   const [tasks, setTasks] = useState<readonly TaskSpec[]>([]);
   const [agents, setAgents] = useState<readonly AgentSlotState[]>([]);
@@ -57,7 +58,6 @@ export function useHarnessState(): HarnessStateResult {
   const [approvals, setApprovals] = useState<readonly ApprovalRequest[]>([]);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
-  const repoRootRef = useRef<string | null>(null);
   const inFlightRefreshRef = useRef<Promise<void> | null>(null);
   const syncRef = useRef<ReturnType<typeof createSnapshotCoordinator> | null>(null);
   if (syncRef.current === null) syncRef.current = createSnapshotCoordinator();
@@ -72,12 +72,7 @@ export function useHarnessState(): HarnessStateResult {
     setOrchestratorRunning(false);
   }, []);
 
-  const handleBootstrapReady = useCallback((ws: WorkspaceInfo): void => {
-    repoRootRef.current = ws.repo_root;
-    setWorkspace(ws);
-  }, []);
-
-  const bootstrap = useHealthBootstrap(api, handleBootstrapReady, clearWorkspaceData);
+  const bootstrap = useHealthBootstrap(api, applyWorkspace, clearWorkspaceData);
   const { failOwnership } = bootstrap;
 
   const reportError = useCallback(
@@ -107,6 +102,7 @@ export function useHarnessState(): HarnessStateResult {
 
   const refreshAll = useCallback((): Promise<void> => {
     const epoch = coordinator.beginRefresh();
+    const startRevision = revision.current;
     const task = (async () => {
       let agentTicket: ReturnType<typeof coordinator.beginAgentSync> | null = null;
       try {
@@ -131,8 +127,7 @@ export function useHarnessState(): HarnessStateResult {
           approvals: approvalList,
         });
         if (!merged) return;
-        repoRootRef.current = health.workspace.repo_root;
-        setWorkspace(health.workspace);
+        applyWorkspace(health.workspace, startRevision);
         setPresets(presetList);
         setTasks(merged.tasks);
         applyAgentsPayload(coordinator.finishAgentsSnapshot(agentTicket, agentSnap));
@@ -143,12 +138,22 @@ export function useHarnessState(): HarnessStateResult {
         reportError(err);
       } finally {
         coordinator.releaseAgentTicket(agentTicket);
-        inFlightRefreshRef.current = null;
       }
-    })();
+    })().finally(() => {
+      if (coordinator.isCurrentRefresh(epoch)) inFlightRefreshRef.current = null;
+    });
     inFlightRefreshRef.current = task;
     return task;
-  }, [api, applyAgentsPayload, clearWorkspaceData, coordinator, failOwnership, reportError]);
+  }, [
+    api,
+    applyAgentsPayload,
+    applyWorkspace,
+    clearWorkspaceData,
+    coordinator,
+    failOwnership,
+    reportError,
+    revision,
+  ]);
 
   const syncAgentSnapshot = useCallback(async (): Promise<void> => {
     const ticket = coordinator.beginAgentSync();
@@ -161,20 +166,18 @@ export function useHarnessState(): HarnessStateResult {
 
   const transitionWorkspace = useCallback(
     async (info: WorkspaceInfo): Promise<void> => {
-      if (repoRootRef.current === info.repo_root) {
-        setWorkspace(info);
+      const previous = root.current;
+      applyWorkspace(info);
+      if (previous === info.repo_root) {
         if (inFlightRefreshRef.current) await inFlightRefreshRef.current;
         return;
       }
-      const hadPrev = repoRootRef.current !== null;
-      repoRootRef.current = info.repo_root;
-      setWorkspace(info);
-      if (hadPrev) {
+      if (previous !== null) {
         clearWorkspaceData();
         await refreshAll();
       }
     },
-    [clearWorkspaceData, refreshAll],
+    [root, applyWorkspace, clearWorkspaceData, refreshAll],
   );
 
   const applyEvent = useCallback(
@@ -219,12 +222,8 @@ export function useHarnessState(): HarnessStateResult {
       clearWorkspaceData();
       return;
     }
-    try {
-      const res = await api.stopOrchestrator(5000);
-      setOrchestratorRunning(res.orchestrator_running);
-    } finally {
-      clearWorkspaceData();
-    }
+    const res = await api.stopOrchestrator(5000);
+    if (!res.orchestrator_running) clearWorkspaceData();
   }, [api, bootstrap.bootPhase, clearWorkspaceData, coordinator]);
   const closeGuard = useCloseGuard(hasActiveWork, forceStopAll, reportError);
 
