@@ -32,8 +32,18 @@ class TaskLifecycleMutex:
         self._lock = asyncio.Lock()
         self._pending_deletes: set[str] = set()
         self._committed_deletes: set[str] = set()
-        self._removing_worktrees: set[str] = set()
+        self._removing_counts: dict[str, int] = {}
         self._retrying_worktrees: set[str] = set()
+
+    def _inc_removing(self, worktree_id: str) -> None:
+        self._removing_counts[worktree_id] = self._removing_counts.get(worktree_id, 0) + 1
+
+    def _dec_removing(self, worktree_id: str) -> None:
+        next_count = self._removing_counts.get(worktree_id, 0) - 1
+        if next_count <= 0:
+            self._removing_counts.pop(worktree_id, None)
+        else:
+            self._removing_counts[worktree_id] = next_count
 
     @property
     def active_worktree_ids(self) -> frozenset[str]:
@@ -66,7 +76,7 @@ class TaskLifecycleMutex:
                         snap_ref is not None
                         and not snap_ref.merged_into_head
                         and parent.worktree_id
-                        and parent.worktree_id in self._removing_worktrees
+                        and parent.worktree_id in self._removing_counts
                     ):
                         raise HarnessError(
                             ErrorCode.CONFLICT,
@@ -75,7 +85,10 @@ class TaskLifecycleMutex:
                         )
             return await self._db.create_task(req)
 
-    async def guard_worktree(self, worktree_id: str, action: Literal["merge", "remove"]) -> None:
+    @asynccontextmanager
+    async def guard_scope(
+        self, worktree_id: str, action: Literal["merge", "remove"]
+    ) -> AsyncGenerator[None, None]:
         all_tasks = await self._db.list_tasks()
         busy = {
             t.worktree_id for t in all_tasks if t.status in ACTIVE_STATUSES and t.worktree_id
@@ -87,6 +100,7 @@ class TaskLifecycleMutex:
                 HTTP_CONFLICT,
             )
         if action == "merge":
+            yield
             return
         async with self._lock:
             all_tasks = await self._db.list_tasks()
@@ -127,8 +141,12 @@ class TaskLifecycleMutex:
                         f"Worktree {worktree_id} has unfinished dependents",
                         HTTP_CONFLICT,
                     )
-            self._removing_worktrees.add(worktree_id)
+            self._inc_removing(worktree_id)
             self._committed_deletes.update(matching_deletes)
+        try:
+            yield
+        finally:
+            self._dec_removing(worktree_id)
 
     @asynccontextmanager
     async def delete_scope(
@@ -159,8 +177,6 @@ class TaskLifecycleMutex:
         finally:
             self._pending_deletes.discard(task_id)
             self._committed_deletes.discard(task_id)
-            if worktree_id:
-                self._removing_worktrees.discard(worktree_id)
 
     @asynccontextmanager
     async def worktree_scope(
@@ -172,4 +188,3 @@ class TaskLifecycleMutex:
             yield
         finally:
             self._retrying_worktrees.discard(worktree_id)
-            self._removing_worktrees.discard(worktree_id)

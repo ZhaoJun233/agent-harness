@@ -12,6 +12,44 @@ export interface AgentSyncTicket {
   readonly seq: number;
 }
 
+export interface AgentsSnapshotPayload {
+  readonly agents: readonly AgentSlotState[];
+  readonly orchestrator_running: boolean;
+  readonly auto_fix_enabled: boolean;
+}
+
+export interface WsEventDispatchers {
+  readonly onAgentStatus: (slot: AgentSlotState) => void;
+  readonly onTaskUpdated: (task: TaskSpec) => void;
+  readonly onTaskDeleted: (taskId: string) => void;
+  readonly onApprovalRequired: (req: ApprovalRequest) => void;
+  readonly onApprovalResolved: (requestId: string) => void;
+  readonly onWorkspaceChanged: (event: WsEvent & { type: "workspace_changed" }) => void;
+}
+
+export function dispatchWsEvent(event: WsEvent, d: WsEventDispatchers): void {
+  switch (event.type) {
+    case "agent_status":
+      d.onAgentStatus(event.payload);
+      break;
+    case "task_updated":
+      d.onTaskUpdated(event.payload);
+      break;
+    case "task_deleted":
+      d.onTaskDeleted(event.payload.task_id);
+      break;
+    case "approval_required":
+      d.onApprovalRequired(event.payload);
+      break;
+    case "approval_resolved":
+      d.onApprovalResolved(event.payload.request_id);
+      break;
+    case "workspace_changed":
+      d.onWorkspaceChanged(event);
+      break;
+  }
+}
+
 export function replayEventsOnSnapshot(
   snapshot: HarnessSnapshot,
   events: readonly WsEvent[],
@@ -95,6 +133,31 @@ export function createSnapshotCoordinator() {
         if (pendingSeq <= ticket.seq) agentBuffers.delete(pendingSeq);
       }
       return replayAgentEvents(agents, buffered ?? []);
+    },
+    finishAgentsSnapshot(
+      ticket: AgentSyncTicket,
+      snapshot: AgentsSnapshotPayload | null,
+    ): AgentsSnapshotPayload | null {
+      if (ticket.epoch !== refreshEpoch) return null;
+      const buffered = agentBuffers.get(ticket.seq);
+      agentBuffers.delete(ticket.seq);
+      if (!snapshot || ticket.seq <= appliedAgentSeq) {
+        return null;
+      }
+      appliedAgentSeq = ticket.seq;
+      for (const pendingSeq of Array.from(agentBuffers.keys())) {
+        if (pendingSeq <= ticket.seq) agentBuffers.delete(pendingSeq);
+      }
+      return {
+        agents: replayAgentEvents(snapshot.agents, buffered ?? []),
+        orchestrator_running: snapshot.orchestrator_running,
+        auto_fix_enabled: snapshot.auto_fix_enabled,
+      };
+    },
+    advanceAgentSeq(): void {
+      nextAgentSeq += 1;
+      appliedAgentSeq = nextAgentSeq;
+      agentBuffers.clear();
     },
     recordEvent(event: WsEvent): void {
       if (event.type !== "workspace_changed" && refreshBuffer !== null) {

@@ -19,6 +19,7 @@ class EnvManifest(BaseModel):
     links: tuple[str, ...] = ()
     copied_files: tuple[str, ...] = ()
     branch_owned: bool = False
+    teardown_oid: str = ""
 
 
 def is_private_env_name(name: str) -> bool:
@@ -61,3 +62,34 @@ async def has_owned_branch_manifest(repo_root: Path, worktree_id: str) -> bool:
         read_manifest_sync, manifest_path(repo_root, worktree_id)
     )
     return valid and manifest.branch_owned
+
+
+def _record_teardown_oid_sync(manifest_file: Path, worktree_id: str, oid: str) -> None:
+    existing, valid = read_manifest_sync(manifest_file)
+    updated = EnvManifest(
+        worktree_id=worktree_id,
+        base_commit=existing.base_commit if valid else "",
+        links=existing.links if valid else (),
+        copied_files=existing.copied_files if valid else (),
+        branch_owned=existing.branch_owned if valid else False,
+        teardown_oid=oid,
+    )
+    write_manifest_sync(manifest_file, updated)
+
+
+async def record_teardown_oid(repo_root: Path, worktree_id: str, oid: str) -> None:
+    await asyncio.to_thread(
+        _record_teardown_oid_sync, manifest_path(repo_root, worktree_id), worktree_id, oid
+    )
+
+
+def _read_teardown_oid_sync(manifest_file: Path) -> tuple[bool, str]:
+    exists = os.path.lexists(manifest_file)
+    if not exists:
+        return False, ""
+    manifest, valid = read_manifest_sync(manifest_file)
+    return True, (manifest.teardown_oid if valid else "")
+
+
+async def read_teardown_oid(repo_root: Path, worktree_id: str) -> tuple[bool, str]:
+    return await asyncio.to_thread(_read_teardown_oid_sync, manifest_path(repo_root, worktree_id))

@@ -195,6 +195,7 @@ def _ungraft_sync(
             worktree_id=manifest_file.stem,
             base_commit=manifest.base_commit,
             branch_owned=manifest.branch_owned,
+            teardown_oid=manifest.teardown_oid,
         )
         write_manifest_sync(manifest_file, updated)
 

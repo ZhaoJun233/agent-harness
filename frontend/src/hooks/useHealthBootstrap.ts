@@ -30,6 +30,7 @@ export function shouldRunBootstrapProbe(phase: BootPhase, probeNonce: number): b
 export function useHealthBootstrap(
   api: HarnessApiClient,
   onReady: (workspace: WorkspaceInfo) => void,
+  onInactive?: () => void,
 ): HealthBootstrapResult {
   const initialErr = readInitialSidecarError();
   const [bootPhase, setBootPhase] = useState<BootPhase>(
@@ -40,8 +41,11 @@ export function useHealthBootstrap(
   const [probeNonce, setProbeNonce] = useState(0);
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
+  const onInactiveRef = useRef(onInactive);
+  onInactiveRef.current = onInactive;
 
   const failOwnership = useCallback((reason: string): void => {
+    onInactiveRef.current?.();
     setBootPhase("sidecar_failed");
     setBootMessage(reason);
   }, []);
@@ -82,6 +86,7 @@ export function useHealthBootstrap(
     const handleProbeError = (err: unknown): void => {
       if (cancelled) return;
       if (err instanceof ApiError && err.code === "PORT_CONFLICT") {
+        onInactiveRef.current?.();
         setBootPhase("port_conflict");
         setBootMessage(err.message);
         return;

@@ -73,13 +73,22 @@ export function App() {
 
   if (state.bootPhase !== "ready") {
     return (
-      <StartupGuard
-        phase={state.bootPhase}
-        attempt={state.bootAttempt}
-        message={state.bootMessage}
-        apiBaseUrl={state.apiBaseUrl}
-        onRetry={state.retryBootstrap}
-      />
+      <>
+        <StartupGuard
+          phase={state.bootPhase}
+          attempt={state.bootAttempt}
+          message={state.bootMessage}
+          apiBaseUrl={state.apiBaseUrl}
+          onRetry={state.retryBootstrap}
+          onExit={() => void state.closeGuard.exitApp()}
+        />
+        <CloseConfirmModal
+          open={state.closeGuard.closeConfirmOpen}
+          busy={state.closeGuard.forceClosing}
+          onCancel={state.closeGuard.cancelClose}
+          onConfirmForceClose={state.closeGuard.confirmForceClose}
+        />
+      </>
     );
   }
 

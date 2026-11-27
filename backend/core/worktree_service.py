@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from core.board import TaskBoardService
 from core.events import EventBus
+from core.git_ops import resolve_git_toplevel, run_git
 from core.lifecycle_guard import TaskLifecycleMutex
 from core.orchestrator import DEFAULT_SLOTS, Orchestrator, OrchestratorDeps
 from core.policy import PolicyProxy
@@ -24,6 +25,13 @@ from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 from models.requests import RemoveWorktreeResponse, TaskPatch, WorktreeDiffResponse
 from models.schemas import MergeResult, TaskStatus, WorkspaceInfo
 from models.ws import TaskUpdatedEvent, WorkspaceChangedEvent
+
+
+async def resolve_effective_root(candidate_root: Path) -> Path:
+    resolved = await asyncio.to_thread(candidate_root.resolve)
+    if not await asyncio.to_thread(resolved.is_dir):
+        raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Workspace missing: {resolved}")
+    return await resolve_git_toplevel(resolved) or resolved
 
 
 async def recover_orphaned_tasks(db: BlackboardDB, repo_root: Path | None = None) -> None:
@@ -69,6 +77,7 @@ class WorktreeServiceDeps(BaseModel):
     events: EventBus
     lifecycle: TaskLifecycleMutex
     refresh_workspace: Callable[[], Awaitable[WorkspaceInfo]]
+    publish_workspace: Callable[[WorkspaceInfo], Awaitable[None]] | None = None
 
 
 class WorktreeService:
@@ -79,6 +88,7 @@ class WorktreeService:
         self._events = deps.events
         self._lifecycle = deps.lifecycle
         self._refresh_workspace = deps.refresh_workspace
+        self._publish_workspace = deps.publish_workspace
 
     async def get_diff(self, worktree_id: str) -> WorktreeDiffResponse:
         return await self._worktrees.get_diff(worktree_id)
@@ -89,12 +99,26 @@ class WorktreeService:
         result = await self._worktrees.merge_worktree(worktree_id, commit_message)
         if result.merged:
             info = await self._refresh_workspace()
-            await self._events.publish(WorkspaceChangedEvent(payload=info))
+            if self._publish_workspace is not None:
+                await self._publish_workspace(info)
+            else:
+                await self._events.publish(WorkspaceChangedEvent(payload=info))
         return result
 
     async def remove_worktree(self, worktree_id: str) -> RemoveWorktreeResponse:
         async with self._lifecycle.worktree_scope(worktree_id):
             await self._worktrees.remove_worktree(worktree_id)
+            ref_code, _, _ = await run_git(
+                self._worktrees.repo_root,
+                ("show-ref", "--verify", "--quiet", f"refs/heads/harness/{worktree_id}"),
+                check=False,
+            )
+            if ref_code == 0:
+                raise HarnessError(
+                    ErrorCode.CONFLICT,
+                    f"Git branch 'harness/{worktree_id}' still exists",
+                    HTTP_CONFLICT,
+                )
             all_tasks = await self._db.list_tasks()
             for task in all_tasks:
                 if task.worktree_id == worktree_id:
@@ -129,6 +153,7 @@ class BundleBuildSpec(BaseModel):
     policy: PolicyProxy
     recent_snapshot: tuple[str, ...]
     get_recent: Callable[[], list[str]]
+    publish_workspace: Callable[[WorktreeManager, WorkspaceInfo], Awaitable[None]] | None = None
 
 
 async def build_workspace_bundle(spec: BundleBuildSpec) -> WorkspaceBundle:
@@ -142,11 +167,12 @@ async def build_workspace_bundle(spec: BundleBuildSpec) -> WorkspaceBundle:
         slots = SlotRegistry(spec.events, DEFAULT_SLOTS)
         repo_holder: list[Path] = [spec.effective_root]
         lifecycle = TaskLifecycleMutex(db, lambda: repo_holder[0], slots=slots)
-        worktrees = WorktreeManager(spec.effective_root, guard=lifecycle.guard_worktree)
+        worktrees = WorktreeManager(spec.effective_root, guard=lifecycle.guard_scope)
         repo_holder[0] = worktrees.repo_root
         info = await worktrees.inspect_repo(spec.recent_snapshot)
         repo_holder[0] = Path(info.repo_root)
         board = TaskBoardService(db, worktrees, spec.events, lifecycle)
+        pub_fn = spec.publish_workspace
         wt_deps = WorktreeServiceDeps(
             db=db,
             worktrees=worktrees,
@@ -154,6 +180,7 @@ async def build_workspace_bundle(spec: BundleBuildSpec) -> WorkspaceBundle:
             events=spec.events,
             lifecycle=lifecycle,
             refresh_workspace=lambda: worktrees.inspect_repo(spec.get_recent()),
+            publish_workspace=(lambda ws: pub_fn(worktrees, ws)) if pub_fn is not None else None,
         )
         deps = OrchestratorDeps(
             db=db,

@@ -8,7 +8,6 @@ from pathlib import Path
 
 from core.board import TaskBoardService
 from core.events import EventBus
-from core.git_ops import resolve_git_toplevel
 from core.local_endpoint import DEFAULT_PORT
 from core.orchestrator import Orchestrator
 from core.policy import PolicyProxy
@@ -25,6 +24,7 @@ from core.worktree_service import (
     WorkspaceBundle,
     WorktreeService,
     build_workspace_bundle,
+    resolve_effective_root,
 )
 from db.blackboard import BlackboardDB
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
@@ -111,18 +111,19 @@ class WorkspaceRuntime:
         expected = TaskStatus.RUNNING if waiting else TaskStatus.WAITING_APPROVAL
         target = TaskStatus.WAITING_APPROVAL if waiting else TaskStatus.RUNNING
         try:
-            updated = await self._db.update_task(
-                task_id, TaskPatch(status=target), expected_status=expected
-            )
+            updated = await self._db.update_task(task_id, TaskPatch(status=target), expected)
         except HarnessError:
             return
         await self._events.publish(TaskUpdatedEvent(payload=updated))
 
-    async def _resolve_effective_root(self, candidate_root: Path) -> Path:
-        resolved = await asyncio.to_thread(candidate_root.resolve)
-        if not await asyncio.to_thread(resolved.is_dir):
-            raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Workspace missing: {resolved}")
-        return await resolve_git_toplevel(resolved) or resolved
+    async def _publish_workspace_if_active(
+        self, expected_wt: WorktreeManager, info: WorkspaceInfo
+    ) -> None:
+        async with self._switch_lock:
+            if self._switching or self._worktrees is not expected_wt:
+                return
+            self._workspace_info = self._with_recent(info)
+            await self._events.publish(WorkspaceChangedEvent(payload=self._workspace_info))
 
     async def _build_workspace_bundle(self, effective_root: Path) -> WorkspaceBundle:
         next_recent = tuple(
@@ -137,6 +138,7 @@ class WorkspaceRuntime:
                 policy=self._policy,
                 recent_snapshot=next_recent,
                 get_recent=lambda: self._recent,
+                publish_workspace=self._publish_workspace_if_active,
             )
         )
 
@@ -153,11 +155,10 @@ class WorkspaceRuntime:
         self._merge_recent_list([])
 
     async def startup(self) -> WorkspaceInfo:
-        effective_root = await self._resolve_effective_root(self._workspace_root)
+        effective_root = await resolve_effective_root(self._workspace_root)
         bundle = await self._build_workspace_bundle(effective_root)
         self._activate_bundle(bundle)
-        args = (self._recent_store_path, str(effective_root), self._recent, MAX_RECENT_WORKSPACES)
-        self._recent = await record_recent_workspace(*args)
+        self._recent = await self._record_recent(str(effective_root))
         self._workspace_info = self._with_recent(bundle.info)
         return self._workspace_info
 
@@ -190,18 +191,17 @@ class WorkspaceRuntime:
     def _with_recent(self, info: WorkspaceInfo) -> WorkspaceInfo:
         return info.model_copy(update={"recent_workspaces": tuple(self._recent)})
 
+    async def _record_recent(self, root_str: str) -> list[str]:
+        return await record_recent_workspace(
+            self._recent_store_path, root_str, self._recent, MAX_RECENT_WORKSPACES
+        )
+
     async def switch_workspace(self, repo_root: Path) -> WorkspaceInfo:
         async with self._switch_lock:
             self._ensure_idle_for_switch()
-            effective_root = await self._resolve_effective_root(repo_root)
+            effective_root = await resolve_effective_root(repo_root)
             if self._worktrees is not None and effective_root == self._workspace_root:
-                args = (
-                    self._recent_store_path,
-                    str(effective_root),
-                    self._recent,
-                    MAX_RECENT_WORKSPACES,
-                )
-                self._recent = await record_recent_workspace(*args)
+                self._recent = await self._record_recent(str(effective_root))
                 self._workspace_info = await self._worktrees.inspect_repo(self._recent)
                 return self._workspace_info
             bundle = await self._build_workspace_bundle(effective_root)
@@ -216,9 +216,7 @@ class WorkspaceRuntime:
                 raise
             finally:
                 self._switching = False
-        recent = await record_recent_workspace(
-            self._recent_store_path, str(effective_root), self._recent, MAX_RECENT_WORKSPACES
-        )
+        recent = await self._record_recent(str(effective_root))
         async with self._switch_lock:
             self._merge_recent_list(recent)
             if my_gen != self._switch_gen or self._worktrees is None:
@@ -242,8 +240,11 @@ class WorkspaceRuntime:
         info = self._workspace_info or WorkspaceInfo(
             repo_root=str(self._workspace_root), is_git_repo=False
         )
-        active = self._orchestrator.active_agent_count if self._orchestrator else 0
-        return HealthResponse(workspace=info, active_agents=active, parent_pid=self._parent_pid)
+        return HealthResponse(
+            workspace=info,
+            active_agents=self._orchestrator.active_agent_count if self._orchestrator else 0,
+            parent_pid=self._parent_pid,
+        )
 
     async def remove_worktree(self, worktree_id: str) -> RemoveWorktreeResponse:
         return await self.worktree_ops.remove_worktree(worktree_id)

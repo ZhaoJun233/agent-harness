@@ -69,6 +69,12 @@ def is_protected_commit_path(rel_path: str, extra_protected: frozenset[str]) -> 
     return any(is_private_env_name(part) for part in parts)
 
 
+def _collect_protected(raw: str, extra_set: frozenset[str]) -> set[str]:
+    return {
+        token for token in raw.split("\0") if token and is_protected_commit_path(token, extra_set)
+    }
+
+
 async def find_protected_paths_in_commits(
     repo_root: Path,
     base_ref: str,
@@ -80,7 +86,7 @@ async def find_protected_paths_in_commits(
         repo_root,
         (
             "log",
-            "-m",
+            "-c",
             "--root",
             "--format=",
             "--name-only",
@@ -89,15 +95,27 @@ async def find_protected_paths_in_commits(
             f"{base_ref}..{target_ref}",
         ),
     )
+    hits = _collect_protected(log_out, extra_set)
     diff_code, diff_out, _ = await run_git(
         repo_root,
         ("diff", "--name-only", "--diff-filter=ACMRT", "-z", f"{base_ref}...{target_ref}"),
         check=False,
     )
-    raw = log_out + ("\0" + diff_out if diff_code == 0 and diff_out else "")
-    hits = {
-        token for token in raw.split("\0") if token and is_protected_commit_path(token, extra_set)
-    }
+    three_dot_hits = (
+        _collect_protected(diff_out, extra_set) if diff_code == 0 and diff_out else set[str]()
+    )
+    if three_dot_hits:
+        two_code, two_out, _ = await run_git(
+            repo_root,
+            ("diff", "--name-only", "--diff-filter=ACMRT", "-z", base_ref, target_ref),
+            check=False,
+        )
+        tree_hits = (
+            three_dot_hits & _collect_protected(two_out, extra_set)
+            if two_code == 0
+            else three_dot_hits
+        )
+        hits.update(tree_hits)
     return tuple(sorted(hits))
 
 

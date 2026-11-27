@@ -6,6 +6,7 @@ interface StartupGuardProps {
   readonly message: string;
   readonly apiBaseUrl: string;
   readonly onRetry: () => void;
+  readonly onExit?: () => void;
 }
 
 function parseTargetEndpoint(apiBaseUrl: string): {
@@ -23,7 +24,14 @@ function parseTargetEndpoint(apiBaseUrl: string): {
   }
 }
 
-export function StartupGuard({ phase, attempt, message, apiBaseUrl, onRetry }: StartupGuardProps) {
+export function StartupGuard({
+  phase,
+  attempt,
+  message,
+  apiBaseUrl,
+  onRetry,
+  onExit,
+}: StartupGuardProps) {
   const isConflict = phase === "port_conflict";
   const isSidecarFailed = phase === "sidecar_failed";
   const isError = isConflict || isSidecarFailed;
@@ -86,6 +94,15 @@ export function StartupGuard({ phase, attempt, message, apiBaseUrl, onRetry }: S
         )}
 
         <div className="mt-6 flex items-center justify-end gap-3">
+          {isError && onExit && (
+            <button
+              type="button"
+              onClick={onExit}
+              className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 transition hover:bg-slate-700"
+            >
+              退出应用
+            </button>
+          )}
           <button
             type="button"
             onClick={onRetry}

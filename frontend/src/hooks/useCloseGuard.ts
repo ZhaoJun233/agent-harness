@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import type { AgentSlotState } from "../types/protocol";
+import type { BootPhase } from "./useHealthBootstrap";
+import { isSlotBusy } from "./useWorkbenchLayout";
+
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function computeEffectiveActiveWork(
+  bootPhase: BootPhase,
+  orchestratorRunning: boolean,
+  agents: readonly AgentSlotState[],
+): boolean {
+  return bootPhase === "ready" && (orchestratorRunning || agents.some(isSlotBusy));
 }
 
 export interface CloseGuardState {
@@ -9,6 +21,7 @@ export interface CloseGuardState {
   readonly forceClosing: boolean;
   readonly cancelClose: () => void;
   readonly confirmForceClose: () => Promise<void>;
+  readonly exitApp: () => Promise<void>;
 }
 
 export function shouldInterceptCloseRequest(
@@ -142,5 +155,22 @@ export function useCloseGuard(
     });
   }, []);
 
-  return { closeConfirmOpen, forceClosing, cancelClose, confirmForceClose };
+  const exitApp = useCallback(async (): Promise<void> => {
+    if (shouldInterceptCloseRequest(false, activeRef.current, forceClosingRef.current)) {
+      setCloseConfirmOpen(true);
+      return;
+    }
+    if (isTauriRuntime()) {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        await getCurrentWindow().destroy();
+      } catch (err) {
+        onErrorRef.current?.(err);
+      }
+      return;
+    }
+    if (typeof window !== "undefined") window.close();
+  }, []);
+
+  return { closeConfirmOpen, forceClosing, cancelClose, confirmForceClose, exitApp };
 }
