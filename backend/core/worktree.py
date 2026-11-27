@@ -83,7 +83,7 @@ class WorktreeManager:
         if plan.expected_branch_oid:
             await record_teardown_oid(self._repo_root, worktree_id, plan.expected_branch_oid)
         if plan.clean_dir:
-            await verify_teardown_pointers(self._repo_root, wt_path, allow_graft=True)
+            await verify_teardown_pointers(self._repo_root, wt_path, allow_graft=True, git=run_git)
             await ungraft_worktree_env(self._repo_root, worktree_id, wt_path, remove_manifest=False)
             await remove_git_worktree_with_backoff(self._repo_root, wt_path, plan, run_git)
         if plan.delete_branch and plan.expected_branch_oid:
@@ -137,11 +137,17 @@ class WorktreeManager:
                     graft_worktree_env(self._repo_root, worktree_id, wt_path, base_commit)
                 )
                 await ensure_harness_excluded(self._repo_root, grafted)
-            except BaseException:
+            except BaseException as exc:
                 if branch_created:
-                    await await_uninterruptible(
-                        self._rollback_create(worktree_id, wt_path, base_commit)
+                    ctx = (
+                        suppress(HarnessError, OSError)
+                        if isinstance(exc, asyncio.CancelledError)
+                        else nullcontext()
                     )
+                    with ctx:
+                        await await_uninterruptible(
+                            self._rollback_create(worktree_id, wt_path, base_commit)
+                        )
                 raise
             return WorktreeInfo(
                 worktree_id=worktree_id,

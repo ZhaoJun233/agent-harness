@@ -130,7 +130,7 @@ async def remove_git_worktree_with_backoff(
     for attempt in range(WT_REMOVE_RETRIES):
         if not await verify_backoff_teardown_target(repo, path.name, path, plan, git):
             return
-        await verify_teardown_pointers(repo, path, allow_graft=False)
+        await verify_teardown_pointers(repo, path, allow_graft=False, git=git)
         code, _, detail = await git(repo, ("worktree", "remove", "--force", str(path)), False)
         if code == 0 or not await asyncio.to_thread(os.path.lexists, path):
             return

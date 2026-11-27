@@ -133,7 +133,10 @@ class WorktreeService:
             return False, ref_res.detail or f"Git branch 'harness/{worktree_id}' still exists"
         if dir_exists:
             return False, f"Worktree directory '{worktree_id}' still exists"
-        await require_released_registration(self._worktrees.repo_root, worktree_id, run_git)
+        try:
+            await require_released_registration(self._worktrees.repo_root, worktree_id, run_git)
+        except HarnessError as exc:
+            return False, exc.message
         return True, ""
 
     async def _finish_removal(self, worktree_id: str, interrupted: bool) -> None:

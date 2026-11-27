@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Callable
 from pathlib import Path
 
 from core.events import EventBus
+from core.git_ops import run_git
 from core.lifecycle_guard import TaskLifecycleMutex
 from core.policy_rules import evaluate_command
 from core.task_logger import delete_task_log, read_clean_task_log
 from core.worktree import WorktreeManager
-from core.worktree_ownership import has_owned_worktree_artifact
+from core.worktree_create import await_uninterruptible
+from core.worktree_ownership import has_owned_worktree_artifact, query_ref_state
+from core.worktree_registration import require_released_registration
 from db.blackboard import ACTIVE_STATUSES, BlackboardDB
 from models.errors import HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.requests import (
@@ -74,6 +78,33 @@ class TaskBoardService:
                 ErrorCode.CONFLICT, f"Unmanaged branch: {worktree_id}", HTTP_CONFLICT
             )
 
+    async def _reconcile_removed_if_absent(self, existing: TaskSpec, wt_id: str) -> None:
+        if existing.worktree_id is None:
+            return
+        ref = await query_ref_state(self._worktrees.repo_root, f"refs/heads/harness/{wt_id}")
+        wt_dir = self._worktrees.repo_root / ".harness" / "worktrees" / wt_id
+        if ref.state != "absent" or await asyncio.to_thread(os.path.lexists, wt_dir):
+            return
+        try:
+            await require_released_registration(self._worktrees.repo_root, wt_id, run_git)
+        except HarnessError:
+            return
+        cleared = await self._db.update_task(
+            existing.task_id, TaskPatch(worktree_id=None, worktree_path=None)
+        )
+        await self._events.publish(TaskUpdatedEvent(payload=cleared))
+
+    async def _remove_task_worktree(
+        self, existing: TaskSpec, cleanup_wt_id: str, clear_now: bool
+    ) -> None:
+        try:
+            await self._remove_owned_worktree(cleanup_wt_id)
+        except asyncio.CancelledError:
+            await await_uninterruptible(self._reconcile_removed_if_absent(existing, cleanup_wt_id))
+            raise
+        if clear_now and existing.worktree_id is not None:
+            await await_uninterruptible(self._reconcile_removed_if_absent(existing, cleanup_wt_id))
+
     async def retry_task(
         self, task_id: str, req: RetryTaskRequest, active_worktree_ids: frozenset[str] = frozenset()
     ) -> TaskSpec:
@@ -98,7 +129,7 @@ class TaskBoardService:
                 )
             if cleanup_wt_id:
                 async with self._lifecycle.worktree_scope(cleanup_wt_id, retrying=True):
-                    await self._remove_owned_worktree(cleanup_wt_id)
+                    await self._remove_task_worktree(existing, cleanup_wt_id, clear_now=False)
             if "verify_cmd" in req.model_fields_set:
                 next_verify = (
                     req.verify_cmd.strip() or None if isinstance(req.verify_cmd, str) else None
@@ -116,7 +147,14 @@ class TaskBoardService:
                 snapshot_commit=None,
                 summary_result=None,
             )
-            updated = await self._db.update_task(task_id, patch)
+            try:
+                updated = await self._db.update_task(task_id, patch)
+            except asyncio.CancelledError:
+                if cleanup_wt_id and existing.worktree_id is not None:
+                    await await_uninterruptible(
+                        self._reconcile_removed_if_absent(existing, cleanup_wt_id)
+                    )
+                raise
         await self._events.publish(TaskUpdatedEvent(payload=updated))
         return updated
 
@@ -143,12 +181,7 @@ class TaskBoardService:
                 )
             async with self._lifecycle.delete_scope(task_id, cleanup_wt_id):
                 if cleanup_wt_id:
-                    await self._remove_owned_worktree(cleanup_wt_id)
-                    if existing.worktree_id is not None:
-                        cleared = await self._db.update_task(
-                            task_id, TaskPatch(worktree_id=None, worktree_path=None)
-                        )
-                        await self._events.publish(TaskUpdatedEvent(payload=cleared))
+                    await self._remove_task_worktree(existing, cleanup_wt_id, clear_now=True)
                 await delete_task_log(self._worktrees.repo_root, task_id)
                 await self._db.delete_task(task_id)
                 await asyncio.shield(

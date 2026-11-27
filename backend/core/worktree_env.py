@@ -22,6 +22,7 @@ from core.env_manifest import (
 from core.env_manifest import (
     is_private_env_name as is_private_env_name,
 )
+from core.teardown_pointers import is_repo_node_modules_pointer_sync
 from models.errors import ErrorCode, HarnessError
 
 UNGRAFT_MAX_RETRIES = 4
@@ -65,8 +66,15 @@ def _copy_local_env_files_sync(repo_root: Path, worktree_path: Path) -> list[str
     return sorted(copied)
 
 
-def _fallback_grafted_sync(repo_root: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    links = ("node_modules",) if (repo_root / "node_modules").is_dir() else ()
+def _fallback_grafted_sync(
+    repo_root: Path, worktree_path: Path | None = None
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    has_nm = (
+        is_repo_node_modules_pointer_sync(repo_root, worktree_path)
+        if worktree_path is not None and _is_link_or_junction(worktree_path / "node_modules")
+        else (repo_root / "node_modules").is_dir()
+    )
+    links = ("node_modules",) if has_nm else ()
     if not repo_root.is_dir():
         return links, ()
     with os.scandir(repo_root) as it:
@@ -182,7 +190,9 @@ def _ungraft_sync(
     manifest, valid = read_manifest_sync(manifest_file)
     known = valid and manifest.links_known
     links, copied = (
-        (manifest.links, manifest.copied_files) if known else _fallback_grafted_sync(repo_root)
+        (manifest.links, manifest.copied_files)
+        if known
+        else _fallback_grafted_sync(repo_root, worktree_path)
     )
     _clear_worktree_links_sync(worktree_path, links, copied, sweep_all=remove_manifest)
     if not has_manifest:
