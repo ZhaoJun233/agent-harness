@@ -36,8 +36,9 @@ fn record_sidecar_failure(app_handle: &tauri::AppHandle, reason: String) {
     let _ = app_handle.emit("harness://sidecar-failed", reason);
 }
 
-fn spawn_backend_sidecar(app: &tauri::App) -> Result<(CommandChild, u32), Box<dyn std::error::Error>> {
-    let pid = std::process::id();
+fn spawn_backend_sidecar(
+    app: &tauri::App, pid: u32,
+) -> Result<CommandChild, Box<dyn std::error::Error>> {
     let parent_pid = pid.to_string();
     let (mut rx, child) = app
         .shell()
@@ -75,7 +76,7 @@ fn spawn_backend_sidecar(app: &tauri::App) -> Result<(CommandChild, u32), Box<dy
             }
         }
     });
-    Ok((child, pid))
+    Ok(child)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -83,16 +84,23 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
-            let (child, expected_pid) = if !tauri::is_dev() {
-                let (c, pid) = spawn_backend_sidecar(app)?;
-                (Some(c), Some(pid))
+            let (child, expected_pid, init_error) = if !tauri::is_dev() {
+                let pid = std::process::id();
+                match spawn_backend_sidecar(app, pid) {
+                    Ok(c) => (Some(c), Some(pid), None),
+                    Err(err) => (
+                        None,
+                        Some(pid),
+                        Some(format!("内置后端引擎无法启动：{err}")),
+                    ),
+                }
             } else {
-                (None, None)
+                (None, None, None)
             };
             app.manage(SidecarGuard {
                 child: Mutex::new(child),
                 expected_parent_pid: expected_pid,
-                failure_reason: Mutex::new(None),
+                failure_reason: Mutex::new(init_error),
             });
             Ok(())
         })
@@ -102,13 +110,12 @@ pub fn run() {
             if let Some(pid) = guard.expected_parent_pid {
                 let _ = webview.eval(format!("window.__HARNESS_EXPECTED_PARENT_PID__ = {pid};"));
             }
-            if let Ok(slot) = guard.failure_reason.lock() {
-                if let Some(ref reason) = *slot {
-                    let escaped = escape_js_string(reason);
-                    let _ =
-                        webview.eval(format!("window.__HARNESS_SIDECAR_ERROR__ = \"{escaped}\";"));
-                }
-            };
+            let reason_opt = guard.failure_reason.lock().ok().and_then(|s| s.clone());
+            if let Some(reason) = reason_opt {
+                let escaped = escape_js_string(&reason);
+                let _ = webview.eval(format!("window.__HARNESS_SIDECAR_ERROR__ = \"{escaped}\";"));
+                let _ = app.emit("harness://sidecar-failed", reason);
+            }
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

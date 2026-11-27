@@ -5,6 +5,7 @@ import {
   WsEventSchema,
 } from "../types/protocol";
 import { DEFAULT_API_BASE_URL } from "./apiClient";
+import { readExpectedParentPid } from "./apiErrors";
 
 export type { WsConnectionState };
 
@@ -15,6 +16,11 @@ const WS_POLICY_VIOLATION_CODE = 1008;
 
 function toWsBaseUrl(httpBase: string): string {
   return httpBase.replace(/\/+$/, "").replace(/^http/i, "ws");
+}
+
+function appendOwnershipQuery(url: string): string {
+  const pid = readExpectedParentPid();
+  return pid === null ? url : `${url}?parent_pid=${pid}`;
 }
 
 function nextBackoffMs(attempt: number): number {
@@ -40,7 +46,9 @@ export interface EventsSocketOptions {
 }
 
 export function createEventsSocket(options: EventsSocketOptions): { readonly dispose: () => void } {
-  const wsUrl = `${toWsBaseUrl(options.baseUrl ?? DEFAULT_API_BASE_URL)}/ws/events`;
+  const wsUrl = appendOwnershipQuery(
+    `${toWsBaseUrl(options.baseUrl ?? DEFAULT_API_BASE_URL)}/ws/events`,
+  );
   let socket: WebSocket | null = null;
   let timer: number | null = null;
   let disposed = false;
@@ -135,7 +143,9 @@ export interface TerminalSocketHandle {
 }
 
 export function createTerminalSocket(options: TerminalSocketOptions): TerminalSocketHandle {
-  const wsUrl = `${toWsBaseUrl(options.baseUrl ?? DEFAULT_API_BASE_URL)}/ws/terminal/${encodeURIComponent(options.agentId)}`;
+  const wsUrl = appendOwnershipQuery(
+    `${toWsBaseUrl(options.baseUrl ?? DEFAULT_API_BASE_URL)}/ws/terminal/${encodeURIComponent(options.agentId)}`,
+  );
   let socket: WebSocket | null = null;
   let timer: number | null = null;
   let disposed = false;

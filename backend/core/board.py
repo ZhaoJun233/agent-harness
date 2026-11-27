@@ -7,10 +7,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 from core.events import EventBus
+from core.lifecycle_guard import TaskLifecycleMutex
 from core.policy_rules import evaluate_command
 from core.task_logger import delete_task_log, read_clean_task_log
 from core.worktree import WorktreeManager
-from core.worktree_guards import validate_parent_inheritable
+from core.worktree_ownership import has_owned_worktree_artifact
 from db.blackboard import ACTIVE_STATUSES, BlackboardDB
 from models.errors import HTTP_CONFLICT, HTTP_FORBIDDEN, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.requests import (
@@ -38,12 +39,18 @@ class TaskBoardService:
         db: BlackboardDB,
         worktrees: WorktreeManager,
         events: EventBus,
-        get_active_worktrees: Callable[[], frozenset[str]] | None = None,
+        lifecycle_or_active: TaskLifecycleMutex | Callable[[], frozenset[str]] | None = None,
     ) -> None:
         self._db = db
         self._worktrees = worktrees
         self._events = events
-        self._get_active_worktrees = get_active_worktrees
+        self._lifecycle = (
+            lifecycle_or_active
+            if isinstance(lifecycle_or_active, TaskLifecycleMutex)
+            else TaskLifecycleMutex(
+                db, lambda: worktrees.repo_root, get_active_worktrees=lifecycle_or_active
+            )
+        )
         self._op_lock = asyncio.Lock()
 
     async def _get_task_or_404(self, task_id: str) -> TaskSpec:
@@ -54,13 +61,7 @@ class TaskBoardService:
 
     async def create_task(self, req: CreateTaskRequest) -> TaskSpec:
         await asyncio.to_thread(_validate_verify_cmd, req.verify_cmd, self._worktrees.repo_root)
-        if req.depends_on:
-            by_id = {t.task_id: t for t in await self._db.list_tasks()}
-            for dep_id in req.depends_on:
-                parent = by_id.get(dep_id)
-                if parent is not None and parent.status == TaskStatus.COMPLETED:
-                    await validate_parent_inheritable(self._worktrees.repo_root, parent)
-        created = await self._db.create_task(req)
+        created = await self._lifecycle.create_task_locked(req)
         await self._events.publish(TaskUpdatedEvent(payload=created))
         return created
 
@@ -79,17 +80,19 @@ class TaskBoardService:
                     f"Only FAILED tasks can be retried (current: {existing.status})",
                     HTTP_CONFLICT,
                 )
-            busy = active_worktree_ids | (
-                self._get_active_worktrees() if self._get_active_worktrees else frozenset[str]()
-            )
-            if existing.worktree_id and existing.worktree_id in busy:
+            cleanup_wt_id = existing.worktree_id
+            if cleanup_wt_id is None and await has_owned_worktree_artifact(
+                self._worktrees.repo_root, task_id
+            ):
+                cleanup_wt_id = task_id
+            busy = active_worktree_ids | self._lifecycle.active_worktree_ids
+            if cleanup_wt_id and cleanup_wt_id in busy:
                 raise HarnessError(
-                    ErrorCode.CONFLICT,
-                    f"Worktree {existing.worktree_id} is still busy",
-                    HTTP_CONFLICT,
+                    ErrorCode.CONFLICT, f"Worktree {cleanup_wt_id} is still busy", HTTP_CONFLICT
                 )
-            if existing.worktree_id:
-                await self._worktrees.remove_worktree(existing.worktree_id)
+            if cleanup_wt_id:
+                async with self._lifecycle.worktree_scope(cleanup_wt_id, retrying=True):
+                    await self._worktrees.remove_worktree(cleanup_wt_id)
             if "verify_cmd" in req.model_fields_set:
                 next_verify = (
                     req.verify_cmd.strip() or None if isinstance(req.verify_cmd, str) else None
@@ -115,49 +118,32 @@ class TaskBoardService:
         self, task_id: str, active_worktree_ids: frozenset[str] = frozenset()
     ) -> DeleteTaskResponse:
         async with self._op_lock:
-            all_tasks = await self._db.list_tasks()
-            existing = next((t for t in all_tasks if t.task_id == task_id), None)
-            if existing is None:
-                msg = f"Task not found: {task_id}"
-                raise HarnessError(ErrorCode.NOT_FOUND, msg, HTTP_NOT_FOUND)
+            existing = await self._get_task_or_404(task_id)
             if existing.status in ACTIVE_STATUSES:
                 raise HarnessError(
                     ErrorCode.CONFLICT, f"Cannot delete active task {task_id}", HTTP_CONFLICT
                 )
-            dep_child = next(
-                (
-                    t.task_id
-                    for t in all_tasks
-                    if t.status != TaskStatus.COMPLETED and task_id in t.depends_on
-                ),
-                None,
-            )
-            if dep_child is not None:
-                raise HarnessError(
-                    ErrorCode.CONFLICT,
-                    f"Task {task_id} is required by unfinished task {dep_child}",
-                    HTTP_CONFLICT,
-                )
-            busy = active_worktree_ids | (
-                self._get_active_worktrees() if self._get_active_worktrees else frozenset[str]()
-            )
+            busy = active_worktree_ids | self._lifecycle.active_worktree_ids
             if existing.worktree_id and existing.worktree_id in busy:
                 raise HarnessError(
                     ErrorCode.CONFLICT,
                     f"Task {task_id} worktree is currently active",
                     HTTP_CONFLICT,
                 )
-            if existing.worktree_id:
-                await self._worktrees.remove_worktree(existing.worktree_id)
-                cleared = await self._db.update_task(
-                    task_id, TaskPatch(worktree_id=None, worktree_path=None)
+            async with self._lifecycle.delete_scope(task_id, existing.worktree_id):
+                if existing.worktree_id:
+                    await self._worktrees.remove_worktree(existing.worktree_id)
+                    cleared = await self._db.update_task(
+                        task_id, TaskPatch(worktree_id=None, worktree_path=None)
+                    )
+                    await self._events.publish(TaskUpdatedEvent(payload=cleared))
+                await delete_task_log(self._worktrees.repo_root, task_id)
+                await self._db.delete_task(task_id)
+                await asyncio.shield(
+                    self._events.publish(
+                        TaskDeletedEvent(payload=TaskDeletedPayload(task_id=task_id))
+                    )
                 )
-                await self._events.publish(TaskUpdatedEvent(payload=cleared))
-            await delete_task_log(self._worktrees.repo_root, task_id)
-            await self._db.delete_task(task_id)
-            await asyncio.shield(
-                self._events.publish(TaskDeletedEvent(payload=TaskDeletedPayload(task_id=task_id)))
-            )
         return DeleteTaskResponse(task_id=task_id, deleted=True)
 
     async def get_task_log(self, task_id: str) -> TaskLogResponse:

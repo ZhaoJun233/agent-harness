@@ -100,7 +100,19 @@ class WorkspaceLock:
         self._fd: int | None = None
 
     async def __aenter__(self) -> WorkspaceLock:
-        self._fd = await asyncio.to_thread(_acquire_sync, self._workspace_root, self._api_port)
+        fut = asyncio.ensure_future(
+            asyncio.to_thread(_acquire_sync, self._workspace_root, self._api_port)
+        )
+        try:
+            self._fd = await asyncio.shield(fut)
+        except BaseException:
+            fd: int | None = None
+            with suppress(BaseException):
+                fd = await asyncio.shield(fut)
+            if fd is not None:
+                owner_path = self._workspace_root / ".harness" / "workspace.owner.json"
+                await asyncio.shield(asyncio.to_thread(_release_sync, fd, owner_path))
+            raise
         return self
 
     async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:

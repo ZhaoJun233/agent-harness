@@ -26,8 +26,23 @@ describe("protocol schemas", () => {
         recent_workspaces: ["E:/repo"],
       },
       active_agents: 0,
+      parent_pid: null,
     });
     expect(valid.success).toBe(true);
+
+    const missingParentPid = HealthResponseSchema.safeParse({
+      status: "ok",
+      app: "agent-harness",
+      workspace: {
+        repo_root: "E:/repo",
+        branch: "main",
+        head_commit: "abc1234",
+        is_git_repo: true,
+        recent_workspaces: ["E:/repo"],
+      },
+      active_agents: 0,
+    });
+    expect(missingParentPid.success).toBe(false);
 
     const wrongApp = HealthResponseSchema.safeParse({
       status: "ok",
@@ -40,6 +55,7 @@ describe("protocol schemas", () => {
         recent_workspaces: [],
       },
       active_agents: 0,
+      parent_pid: null,
     });
     expect(wrongApp.success).toBe(false);
   });
@@ -72,6 +88,7 @@ describe("protocol schemas", () => {
           worktree_id: null,
           worktree_path: null,
           base_commit: null,
+          snapshot_commit: null,
           attempt_count: 0,
           summary_result: null,
           created_at: "2026-11-26T00:00:00Z",
@@ -124,6 +141,14 @@ describe("protocol schemas", () => {
     for (const evt of events) {
       expect(WsEventSchema.safeParse(evt).success).toBe(true);
     }
+    const missingSnapshot = WsEventSchema.safeParse({
+      ...events[1],
+      payload: {
+        ...(events[1] as { payload: Record<string, unknown> }).payload,
+        snapshot_commit: undefined,
+      },
+    });
+    expect(missingSnapshot.success).toBe(false);
   });
 
   it("validates TerminalClientFrame bounds and ApprovalRequest nullable fields", () => {

@@ -199,6 +199,15 @@ def _ungraft_sync(
         write_manifest_sync(manifest_file, updated)
 
 
+def _remove_manifest_sync(manifest_file: Path) -> None:
+    with suppress(FileNotFoundError):
+        os.unlink(manifest_file)
+
+
+async def remove_env_manifest(repo_root: Path, worktree_id: str) -> None:
+    await asyncio.to_thread(_remove_manifest_sync, manifest_path(repo_root, worktree_id))
+
+
 async def ungraft_worktree_env(
     repo_root: Path, worktree_id: str, worktree_path: Path, remove_manifest: bool = False
 ) -> None:

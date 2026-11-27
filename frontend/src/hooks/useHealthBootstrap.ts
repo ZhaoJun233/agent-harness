@@ -1,18 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type HarnessApiClient } from "../services/apiClient";
+import { readExpectedParentPid, readInitialSidecarError } from "../services/apiErrors";
 import type { WorkspaceInfo } from "../types/protocol";
 import type { HealthResponse } from "../types/requests";
 
 export type BootPhase = "connecting" | "port_conflict" | "sidecar_failed" | "ready";
-
-interface TauriBootGlobals {
-  readonly __HARNESS_EXPECTED_PARENT_PID__?: number;
-  readonly __HARNESS_SIDECAR_ERROR__?: string;
-}
-
-function readBootGlobals(): TauriBootGlobals {
-  return globalThis as unknown as TauriBootGlobals;
-}
 
 export function validateHealthOwnership(
   health: HealthResponse,
@@ -28,6 +20,7 @@ export interface HealthBootstrapResult {
   readonly bootAttempt: number;
   readonly bootMessage: string;
   readonly retryBootstrap: () => void;
+  readonly failOwnership: (reason: string) => void;
 }
 
 export function shouldRunBootstrapProbe(phase: BootPhase, probeNonce: number): boolean {
@@ -38,7 +31,7 @@ export function useHealthBootstrap(
   api: HarnessApiClient,
   onReady: (workspace: WorkspaceInfo) => void,
 ): HealthBootstrapResult {
-  const initialErr = readBootGlobals().__HARNESS_SIDECAR_ERROR__;
+  const initialErr = readInitialSidecarError();
   const [bootPhase, setBootPhase] = useState<BootPhase>(
     initialErr ? "sidecar_failed" : "connecting",
   );
@@ -48,6 +41,11 @@ export function useHealthBootstrap(
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
 
+  const failOwnership = useCallback((reason: string): void => {
+    setBootPhase("sidecar_failed");
+    setBootMessage(reason);
+  }, []);
+
   const retryBootstrap = useCallback((): void => {
     setBootPhase("connecting");
     setBootMessage("正在重新探测本地 Harness 引擎...");
@@ -55,32 +53,31 @@ export function useHealthBootstrap(
   }, []);
 
   useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<string>("harness://sidecar-failed", (event) => {
+          if (!disposed) failOwnership(event.payload);
+        }),
+      )
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [failOwnership]);
+
+  useEffect(() => {
     if (!shouldRunBootstrapProbe(bootPhase, probeNonce)) return;
     let cancelled = false;
     let timer: number | null = null;
     let activeController: AbortController | null = null;
-    let unlistenSidecar: (() => void) | null = null;
-
-    const failSidecar = (reason: string): void => {
-      if (cancelled) return;
-      cancelled = true;
-      activeController?.abort();
-      if (timer !== null) window.clearTimeout(timer);
-      setBootPhase("sidecar_failed");
-      setBootMessage(reason);
-    };
-
-    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-      void import("@tauri-apps/api/event")
-        .then(({ listen }) =>
-          listen<string>("harness://sidecar-failed", (event) => failSidecar(event.payload)),
-        )
-        .then((fn) => {
-          if (cancelled) fn();
-          else unlistenSidecar = fn;
-        })
-        .catch(() => {});
-    }
 
     const handleProbeError = (err: unknown): void => {
       if (cancelled) return;
@@ -104,12 +101,9 @@ export function useHealthBootstrap(
       try {
         const health = await api.checkHealth(activeController.signal);
         if (cancelled) return;
-        const mismatch = validateHealthOwnership(
-          health,
-          readBootGlobals().__HARNESS_EXPECTED_PARENT_PID__,
-        );
+        const mismatch = validateHealthOwnership(health, readExpectedParentPid());
         if (mismatch) {
-          failSidecar(mismatch);
+          failOwnership(mismatch);
           return;
         }
         onReadyRef.current(health.workspace);
@@ -123,10 +117,9 @@ export function useHealthBootstrap(
     return () => {
       cancelled = true;
       activeController?.abort();
-      unlistenSidecar?.();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [api, bootPhase, probeNonce]);
+  }, [api, bootPhase, failOwnership, probeNonce]);
 
-  return { bootPhase, bootAttempt, bootMessage, retryBootstrap };
+  return { bootPhase, bootAttempt, bootMessage, retryBootstrap, failOwnership };
 }

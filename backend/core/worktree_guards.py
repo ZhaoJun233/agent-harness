@@ -5,12 +5,21 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 
+from pydantic import BaseModel, ConfigDict
+
 from core.git_ops import git_commit_args, is_commit_ancestor, run_git
 from core.worktree_env import is_private_env_name
 from models.errors import HTTP_CONFLICT, HTTP_FORBIDDEN, ErrorCode, HarnessError
 from models.schemas import MergeResult, TaskSpec, TaskStatus
 
 PROTECTED_TOP_DIRS = frozenset({".harness", "node_modules"})
+
+
+class ParentSnapshotRef(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    commit_sha: str
+    merged_into_head: bool
 
 
 async def verify_clean_merge_target(repo_root: Path) -> str:
@@ -67,10 +76,12 @@ async def find_protected_paths_in_commits(
     extra_protected: Sequence[str] = (),
 ) -> tuple[str, ...]:
     extra_set = frozenset(p.replace("\\", "/").strip("/") for p in extra_protected if p)
-    _, out, _ = await run_git(
+    _, log_out, _ = await run_git(
         repo_root,
         (
             "log",
+            "-m",
+            "--root",
             "--format=",
             "--name-only",
             "--diff-filter=ACMRT",
@@ -78,40 +89,53 @@ async def find_protected_paths_in_commits(
             f"{base_ref}..{target_ref}",
         ),
     )
+    diff_code, diff_out, _ = await run_git(
+        repo_root,
+        ("diff", "--name-only", "--diff-filter=ACMRT", "-z", f"{base_ref}...{target_ref}"),
+        check=False,
+    )
+    raw = log_out + ("\0" + diff_out if diff_code == 0 and diff_out else "")
     hits = {
-        token for token in out.split("\0") if token and is_protected_commit_path(token, extra_set)
+        token for token in raw.split("\0") if token and is_protected_commit_path(token, extra_set)
     }
     return tuple(sorted(hits))
 
 
-async def validate_parent_inheritable(repo_root: Path, parent: TaskSpec) -> str | None:
+async def validate_parent_inheritable(
+    repo_root: Path, parent: TaskSpec
+) -> ParentSnapshotRef | None:
     if parent.status != TaskStatus.COMPLETED:
         return None
+    snap = parent.snapshot_commit
+    if not snap:
+        raise HarnessError(
+            ErrorCode.CONFLICT,
+            f"Parent task '{parent.task_id}' lacks a verified completion snapshot",
+            HTTP_CONFLICT,
+        )
+    v_code, _, _ = await run_git(
+        repo_root, ("rev-parse", "--verify", "--quiet", f"{snap}^{{commit}}"), check=False
+    )
+    if v_code != 0:
+        raise HarnessError(
+            ErrorCode.CONFLICT,
+            f"Parent task '{parent.task_id}' snapshot commit '{snap}' is missing",
+            HTTP_CONFLICT,
+        )
+    if await is_commit_ancestor(repo_root, snap, "HEAD"):
+        return ParentSnapshotRef(commit_sha=snap, merged_into_head=True)
     if parent.worktree_id:
-        branch = f"harness/{parent.worktree_id}"
-        code, _, _ = await run_git(
-            repo_root, ("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"), check=False
+        branch_ref = f"refs/heads/harness/{parent.worktree_id}"
+        b_code, _, _ = await run_git(
+            repo_root, ("rev-parse", "--verify", "--quiet", branch_ref), check=False
         )
-        if code == 0:
-            return branch
-        if parent.snapshot_commit and await is_commit_ancestor(
-            repo_root, parent.snapshot_commit, "HEAD"
-        ):
-            return "HEAD"
-        raise HarnessError(
-            ErrorCode.CONFLICT,
-            f"Parent task '{parent.task_id}' worktree branch '{branch}' is missing and unmerged",
-            HTTP_CONFLICT,
-        )
-    if parent.snapshot_commit:
-        if await is_commit_ancestor(repo_root, parent.snapshot_commit, "HEAD"):
-            return "HEAD"
-        raise HarnessError(
-            ErrorCode.CONFLICT,
-            f"Parent task '{parent.task_id}' has unmerged changes whose worktree was removed",
-            HTTP_CONFLICT,
-        )
-    return "HEAD"
+        if b_code == 0 and await is_commit_ancestor(repo_root, snap, branch_ref):
+            return ParentSnapshotRef(commit_sha=snap, merged_into_head=False)
+    raise HarnessError(
+        ErrorCode.CONFLICT,
+        f"Parent task '{parent.task_id}' has unmerged changes whose worktree branch is missing",
+        HTTP_CONFLICT,
+    )
 
 
 async def _collect_required_refs(
@@ -134,17 +158,13 @@ async def _collect_required_refs(
     return list(dict.fromkeys(refs))
 
 
-async def resolve_dependency_base(
-    repo_root: Path, parent_worktree_ids: Sequence[str | None]
-) -> str | None:
-    required_refs = await _collect_required_refs(repo_root, parent_worktree_ids)
-    if not required_refs or all(
-        [await is_commit_ancestor(repo_root, r, "HEAD") for r in required_refs]
-    ):
+async def resolve_commit_chain(repo_root: Path, required_refs: Sequence[str]) -> str | None:
+    deduped = list(dict.fromkeys(r for r in required_refs if r))
+    if not deduped or all([await is_commit_ancestor(repo_root, r, "HEAD") for r in deduped]):
         return None
-    for candidate in required_refs:
+    for candidate in deduped:
         if candidate != "HEAD" and all(
-            [await is_commit_ancestor(repo_root, r, candidate) for r in required_refs]
+            [await is_commit_ancestor(repo_root, r, candidate) for r in deduped]
         ):
             hits = await find_protected_paths_in_commits(repo_root, "HEAD", candidate)
             if hits:
@@ -156,9 +176,16 @@ async def resolve_dependency_base(
             return candidate
     raise HarnessError(
         ErrorCode.CONFLICT,
-        f"Incompatible unmerged parent branches: {', '.join(required_refs)}",
+        f"Incompatible unmerged parent branches: {', '.join(deduped)}",
         HTTP_CONFLICT,
     )
+
+
+async def resolve_dependency_base(
+    repo_root: Path, parent_worktree_ids: Sequence[str | None]
+) -> str | None:
+    required_refs = await _collect_required_refs(repo_root, parent_worktree_ids)
+    return await resolve_commit_chain(repo_root, required_refs)
 
 
 async def merge_branch_into_head(

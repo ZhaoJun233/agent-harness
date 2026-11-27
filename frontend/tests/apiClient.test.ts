@@ -35,10 +35,22 @@ describe("apiClient", () => {
         app: "agent-harness",
         workspace: VALID_WORKSPACE,
         active_agents: 0,
+        parent_pid: null,
       }),
     );
     const ok = await api.checkHealth();
     expect(ok.app).toBe("agent-harness");
+    expect(ok.parent_pid).toBeNull();
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        status: "ok",
+        app: "agent-harness",
+        workspace: VALID_WORKSPACE,
+        active_agents: 0,
+      }),
+    );
+    await expect(api.checkHealth()).rejects.toMatchObject({ code: "SCHEMA_ERROR" });
 
     fetchMock.mockResolvedValueOnce(jsonResponse({ status: "ok", app: "other-app" }));
     await expect(api.checkHealth()).rejects.toMatchObject({ code: "PORT_CONFLICT" });

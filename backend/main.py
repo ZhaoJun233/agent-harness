@@ -137,7 +137,7 @@ def create_app(
         allow_origins=sorted(ALLOWED_ORIGINS),
         allow_credentials=True,
         allow_methods=["*"],
-        allow_headers=["Content-Type", "X-Harness-Client"],
+        allow_headers=["Content-Type", "X-Harness-Client", "X-Harness-Parent-Pid"],
     )
     register_exception_handlers(app)
     app.include_router(workspace_public_router)

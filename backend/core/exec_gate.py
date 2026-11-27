@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from core.events import EventBus
-from core.git_ops import is_branch_merged_into_head, resolve_dependency_base
+from core.git_ops import is_branch_merged_into_head, is_commit_ancestor
 from core.local_endpoint import DEFAULT_PORT
 from core.policy import PolicyProxy, PolicySubject
 from core.policy_rules import evaluate_command
@@ -18,7 +18,7 @@ from core.pty_runner import PtyRunner, PtyRunResult
 from core.slot_registry import SlotRegistry
 from core.terminal_hub import TerminalHub
 from core.worktree import WorktreeManager
-from core.worktree_guards import validate_parent_inheritable
+from core.worktree_guards import resolve_commit_chain, validate_parent_inheritable
 from db.blackboard import BlackboardDB
 from models.errors import HTTP_FORBIDDEN, ErrorCode, HarnessError
 from models.requests import StartAgentRequest, TaskPatch
@@ -155,11 +155,15 @@ async def collect_protected_worktrees(repo_root: Path, tasks: Sequence[TaskSpec]
             parent = by_id.get(dep)
             if parent is None or not parent.worktree_id:
                 continue
-            branch = f"harness/{parent.worktree_id}"
-            if parent.status == TaskStatus.COMPLETED and await is_branch_merged_into_head(
-                repo_root, branch
-            ):
-                continue
+            if parent.status == TaskStatus.COMPLETED:
+                if parent.snapshot_commit and await is_commit_ancestor(
+                    repo_root, parent.snapshot_commit, "HEAD"
+                ):
+                    continue
+                if not parent.snapshot_commit and await is_branch_merged_into_head(
+                    repo_root, f"harness/{parent.worktree_id}"
+                ):
+                    continue
             dep_wt_ids.append(parent.worktree_id)
     return frozenset(dep_wt_ids)
 
@@ -170,21 +174,20 @@ async def resolve_task_base_ref(
     if not deps:
         return None
     by_id = {item.task_id: item for item in await db.list_tasks()}
-    parent_wt_ids: list[str | None] = []
-    for dep_id in deps:
+    required_refs: list[str] = []
+    for dep_id in dict.fromkeys(deps):
         parent = by_id.get(dep_id)
-        if parent is None:
-            parent_wt_ids.append(None)
-            continue
+        if parent is None or parent.status != TaskStatus.COMPLETED:
+            raise HarnessError(
+                ErrorCode.VALIDATION_ERROR,
+                f"Dependency task '{dep_id}' is missing or not completed",
+            )
         try:
-            ref = await validate_parent_inheritable(repo_root, parent)
+            snap_ref = await validate_parent_inheritable(repo_root, parent)
         except HarnessError as exc:
             raise HarnessError(ErrorCode.VALIDATION_ERROR, exc.message) from exc
-        if ref and ref.startswith("harness/"):
-            parent_wt_ids.append(ref.removeprefix("harness/"))
-        else:
-            parent_wt_ids.append(None)
-    return await resolve_dependency_base(repo_root, parent_wt_ids)
+        required_refs.append(snap_ref.commit_sha if snap_ref is not None else "HEAD")
+    return await resolve_commit_chain(repo_root, required_refs)
 
 
 async def defer_claimed_task(

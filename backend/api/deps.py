@@ -13,6 +13,7 @@ from core.policy import PolicyProxy
 from core.runtime import WorkspaceRuntime
 from core.terminal_hub import TerminalHub
 from core.worktree import WorktreeManager
+from core.worktree_service import WorktreeService
 
 
 def get_runtime(request: Request) -> WorkspaceRuntime:
@@ -34,6 +35,12 @@ def get_worktrees(
     return runtime.worktree
 
 
+def get_worktree_ops(
+    runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)],
+) -> WorktreeService:
+    return runtime.worktree_ops
+
+
 def get_policy(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)]) -> PolicyProxy:
     return runtime.policy
 
@@ -50,6 +57,7 @@ RuntimeDep = Annotated[WorkspaceRuntime, Depends(get_runtime)]
 BoardDep = Annotated[TaskBoardService, Depends(get_board)]
 OrchestratorDep = Annotated[Orchestrator, Depends(get_orchestrator)]
 WorktreeDep = Annotated[WorktreeManager, Depends(get_worktrees)]
+WorktreeOpsDep = Annotated[WorktreeService, Depends(get_worktree_ops)]
 PolicyDep = Annotated[PolicyProxy, Depends(get_policy)]
 TerminalHubDep = Annotated[TerminalHub, Depends(get_terminal_hub)]
 EventBusDep = Annotated[EventBus, Depends(get_events)]

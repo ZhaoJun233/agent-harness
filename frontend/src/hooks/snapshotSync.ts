@@ -7,6 +7,11 @@ export interface HarnessSnapshot {
   readonly approvals: readonly ApprovalRequest[];
 }
 
+export interface AgentSyncTicket {
+  readonly epoch: number;
+  readonly seq: number;
+}
+
 export function replayEventsOnSnapshot(
   snapshot: HarnessSnapshot,
   events: readonly WsEvent[],
@@ -47,4 +52,59 @@ export function replayAgentEvents(
     next = upsertAgent(next, payload);
   }
   return next;
+}
+
+export function createSnapshotCoordinator() {
+  let refreshEpoch = 0;
+  let refreshBuffer: WsEvent[] | null = null;
+  let nextAgentSeq = 0;
+  let appliedAgentSeq = 0;
+  const agentBuffers = new Map<number, AgentSlotState[]>();
+
+  return {
+    beginRefresh(): number {
+      refreshEpoch += 1;
+      refreshBuffer = [];
+      appliedAgentSeq = nextAgentSeq;
+      agentBuffers.clear();
+      return refreshEpoch;
+    },
+    finishRefresh(epoch: number, snapshot: HarnessSnapshot | null): HarnessSnapshot | null {
+      if (epoch !== refreshEpoch) return null;
+      const buffered = refreshBuffer ?? [];
+      refreshBuffer = null;
+      return snapshot ? replayEventsOnSnapshot(snapshot, buffered) : null;
+    },
+    beginAgentSync(): AgentSyncTicket {
+      const seq = ++nextAgentSeq;
+      agentBuffers.set(seq, []);
+      return { epoch: refreshEpoch, seq };
+    },
+    finishAgentSync(
+      ticket: AgentSyncTicket,
+      agents: readonly AgentSlotState[] | null,
+    ): readonly AgentSlotState[] | null {
+      if (ticket.epoch !== refreshEpoch) return null;
+      const buffered = agentBuffers.get(ticket.seq);
+      agentBuffers.delete(ticket.seq);
+      if (!agents || ticket.seq <= appliedAgentSeq) {
+        return null;
+      }
+      appliedAgentSeq = ticket.seq;
+      for (const pendingSeq of Array.from(agentBuffers.keys())) {
+        if (pendingSeq <= ticket.seq) agentBuffers.delete(pendingSeq);
+      }
+      return replayAgentEvents(agents, buffered ?? []);
+    },
+    recordEvent(event: WsEvent): void {
+      if (event.type !== "workspace_changed" && refreshBuffer !== null) {
+        refreshBuffer.push(event);
+      }
+      if (event.type === "agent_status") {
+        for (const buf of agentBuffers.values()) {
+          buf.push(event.payload);
+        }
+      }
+    },
+  };
 }

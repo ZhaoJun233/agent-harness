@@ -5,11 +5,10 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from contextlib import suppress
 from pathlib import Path
 
 from core.compressor import strip_ansi
-from models.errors import ErrorCode, HarnessError
+from models.errors import HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
 from models.schemas import SAFE_ID_PATTERN
 
 SAFE_TASK_ID_RE = re.compile(SAFE_ID_PATTERN)
@@ -35,9 +34,16 @@ def _read_clean_sync(log_path: Path) -> str:
 
 
 def _delete_log_sync(log_path: Path) -> None:
-    if log_path.is_file():
-        with suppress(OSError):
-            os.unlink(log_path)
+    try:
+        os.unlink(log_path)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise HarnessError(
+            ErrorCode.INTERNAL_ERROR,
+            f"Failed to delete task log '{log_path.name}': {exc}",
+            HTTP_INTERNAL_ERROR,
+        ) from exc
 
 
 async def append_round_banner(

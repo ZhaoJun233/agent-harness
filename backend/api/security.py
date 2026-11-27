@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Header, WebSocket, status
+from fastapi import Header, Request, WebSocket, status
 
-from models.errors import HTTP_FORBIDDEN, ErrorCode, HarnessError
+from models.errors import HTTP_CONFLICT, HTTP_FORBIDDEN, ErrorCode, HarnessError
 
 DESKTOP_CLIENT_HEADER = "desktop-ui"
 ALLOWED_HOOK_CLIENT_HEADERS = frozenset({"desktop-ui", "cli-hook"})
@@ -25,14 +25,41 @@ def is_allowed_origin(origin: str | None) -> bool:
     return bool(origin) and origin in ALLOWED_ORIGINS
 
 
+def _runtime_parent_pid(app: object) -> int | None:
+    state = getattr(app, "state", None)
+    runtime = getattr(state, "runtime", None)
+    pid = getattr(runtime, "parent_pid", None)
+    return pid if isinstance(pid, int) else None
+
+
+def _parse_pid_or_none(raw: str | None) -> int | None:
+    if raw is None or not raw.strip():
+        return None
+    return int(raw.strip())
+
+
 async def verify_client_header(
+    request: Request,
     x_harness_client: Annotated[str | None, Header()] = None,
+    x_harness_parent_pid: Annotated[str | None, Header()] = None,
 ) -> str:
     if x_harness_client != DESKTOP_CLIENT_HEADER:
         raise HarnessError(
             ErrorCode.FORBIDDEN,
             "Missing or invalid X-Harness-Client header",
             HTTP_FORBIDDEN,
+        )
+    try:
+        expected_pid = _parse_pid_or_none(x_harness_parent_pid)
+    except ValueError as exc:
+        raise HarnessError(
+            ErrorCode.VALIDATION_ERROR, "Invalid X-Harness-Parent-Pid header"
+        ) from exc
+    if expected_pid is not None and _runtime_parent_pid(request.app) != expected_pid:
+        raise HarnessError(
+            ErrorCode.CONFLICT,
+            "Backend instance belongs to a different desktop window",
+            HTTP_CONFLICT,
         )
     return x_harness_client
 
@@ -51,7 +78,22 @@ async def verify_hook_client_header(
 
 async def verify_ws_origin(websocket: WebSocket) -> bool:
     origin = websocket.headers.get("origin")
-    if is_allowed_origin(origin):
-        return True
-    await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Untrusted WebSocket origin")
-    return False
+    if not is_allowed_origin(origin):
+        await websocket.close(
+            code=status.WS_1008_POLICY_VIOLATION, reason="Untrusted WebSocket origin"
+        )
+        return False
+    raw_pid = websocket.query_params.get("parent_pid")
+    try:
+        expected_pid = _parse_pid_or_none(raw_pid)
+    except ValueError:
+        await websocket.close(
+            code=status.WS_1008_POLICY_VIOLATION, reason="Invalid parent_pid query"
+        )
+        return False
+    if expected_pid is not None and _runtime_parent_pid(websocket.app) != expected_pid:
+        await websocket.close(
+            code=status.WS_1008_POLICY_VIOLATION, reason="Instance parent_pid mismatch"
+        )
+        return False
+    return True

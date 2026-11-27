@@ -41,9 +41,32 @@ async def _is_backend_healthy(host: str, port: int) -> bool:
     return await fn(host, port)
 
 
+async def _wait_for_ports(
+    procs: Sequence[asyncio.subprocess.Process], host: str, backend_port: int
+) -> None:
+    fn = cast(
+        Callable[[Sequence[asyncio.subprocess.Process], str, int], Awaitable[None]],
+        _load_sibling("dev_probe").wait_for_ports,
+    )
+    await fn(procs, host, backend_port)
+
+
 def _attach_win_job(pid: int) -> WinJobObject | None:
     fn = cast(Callable[[int], "WinJobObject | None"], _load_sibling("win_job").attach_win_job)
     return fn(pid)
+
+
+def _create_win_job() -> WinJobObject:
+    fn = cast(Callable[[], "WinJobObject"], _load_sibling("win_job").create_win_job)
+    return fn()
+
+
+__all__ = (
+    "parse_host_triple",
+    "ensure_sidecar_placeholder",
+    "_attach_win_job",
+    "_is_backend_healthy",
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -54,8 +77,6 @@ SIDECAR_BASENAME = "agent-harness-backend"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_BACKEND_PORT = 18420
 FRONTEND_PORT = 5173
-READY_TIMEOUT_SEC = 30.0
-POLL_INTERVAL_SEC = 0.25
 TERM_GRACE_SEC = 2.5
 TERM_POLL_SEC = 0.05
 TERMINATE_WAIT_SEC = 3.0
@@ -63,13 +84,12 @@ MIN_PORT = 1
 MAX_PORT = 65535
 WIN_CREATE_NO_WINDOW = 0x08000000
 WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
+WIN_CREATE_SUSPENDED = 0x00000004
 
 
 def parse_host_triple(rustc_stdout: str) -> str:
-    for line in rustc_stdout.splitlines():
-        if line.startswith("host:") and (triple := line.split(":", 1)[1].strip()):
-            return triple
-    raise RuntimeError("Failed to parse host triple from `rustc -vV` output")
+    fn = cast(Callable[[str], str], _load_sibling("dev_probe")._parse_host_triple)
+    return fn(rustc_stdout)
 
 
 def ensure_sidecar_placeholder(binaries_dir: Path, triple: str) -> Path:
@@ -84,44 +104,46 @@ def ensure_sidecar_placeholder(binaries_dir: Path, triple: str) -> Path:
 
 
 def _build_env() -> dict[str, str]:
-    env = os.environ.copy()
-    py_dir = str(Path(sys.executable).resolve().parent)
-    fe_dir = str(FRONTEND_DIR / "node_modules/.bin")
-    env["PATH"] = os.pathsep.join(
-        [py_dir, fe_dir, str(Path.home() / ".cargo/bin"), env.get("PATH", "")]
-    )
-    return env
+    fn = cast(Callable[[], dict[str, str]], _load_sibling("dev_probe").build_env)
+    return fn()
 
 
 def _resolve_bin(binary: str, env: Mapping[str, str]) -> str:
-    resolved = shutil.which(binary, path=env.get("PATH"))
-    if resolved is None:
-        raise RuntimeError(f"Required executable not found in PATH: {binary}")
-    return resolved
+    fn = cast(Callable[[str, Mapping[str, str]], str], _load_sibling("dev_probe").resolve_bin)
+    return fn(binary, env)
 
 
 async def _detect_host_triple(env: Mapping[str, str]) -> str:
-    proc = await asyncio.create_subprocess_exec(
-        _resolve_bin("rustc", env),
-        "-vV",
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        env=dict(env),
+    fn = cast(
+        Callable[[Mapping[str, str]], Awaitable[str]],
+        _load_sibling("dev_probe").detect_host_triple,
     )
-    out, err = await proc.communicate()
-    if proc.returncode != 0:
-        raise RuntimeError(f"`rustc -vV` failed: {err.decode('utf-8', errors='replace').strip()}")
-    return parse_host_triple(out.decode("utf-8", errors="replace"))
+    return await fn(env)
 
 
 async def _spawn(
     cmd: Sequence[str], cwd: Path, env: Mapping[str, str]
 ) -> tuple[asyncio.subprocess.Process, WinJobObject | None]:
     if os.name == "nt":
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, cwd=str(cwd), env=dict(env), creationflags=WIN_CREATE_NO_WINDOW
-        )
-        return proc, await asyncio.to_thread(_attach_win_job, proc.pid)
+        job = await asyncio.to_thread(_create_win_job)
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(cwd),
+                env=dict(env),
+                creationflags=WIN_CREATE_NO_WINDOW | WIN_CREATE_SUSPENDED,
+            )
+            await asyncio.to_thread(job.assign_and_resume, proc.pid)
+        except BaseException:
+            if proc is not None and proc.returncode is None:
+                with suppress(ProcessLookupError):
+                    proc.kill()
+                with suppress(BaseException):
+                    await asyncio.shield(proc.wait())
+            await asyncio.shield(asyncio.to_thread(job.terminate_and_close))
+            raise
+        return proc, job
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=str(cwd), env=dict(env), start_new_session=True
     )
@@ -131,47 +153,11 @@ async def _spawn(
 async def _terminate_tree(
     proc: asyncio.subprocess.Process, job: WinJobObject | None = None
 ) -> None:
-    if sys.platform == "win32":
-        if job is not None:
-            await asyncio.to_thread(job.terminate_and_close)
-        if proc.returncode is None:
-            try:
-                devnull = asyncio.subprocess.DEVNULL
-                killer = await asyncio.create_subprocess_exec(
-                    "taskkill", "/F", "/T", "/PID", str(proc.pid), stdout=devnull, stderr=devnull
-                )
-                await asyncio.shield(killer.wait())
-            except OSError:
-                with suppress(ProcessLookupError):
-                    proc.kill()
-        with suppress(ProcessLookupError, TimeoutError):
-            await asyncio.wait_for(proc.wait(), timeout=TERMINATE_WAIT_SEC)
-        return
-    with suppress(ProcessLookupError, PermissionError):
-        os.killpg(proc.pid, signal.SIGTERM)
-        deadline = asyncio.get_running_loop().time() + TERM_GRACE_SEC
-        while asyncio.get_running_loop().time() < deadline:
-            os.killpg(proc.pid, 0)
-            await asyncio.sleep(TERM_POLL_SEC)
-        os.killpg(proc.pid, signal.SIGKILL)
-    with suppress(ProcessLookupError, TimeoutError):
-        await asyncio.wait_for(proc.wait(), timeout=TERMINATE_WAIT_SEC)
-
-
-async def _wait_for_ports(
-    procs: Sequence[asyncio.subprocess.Process], host: str, backend_port: int
-) -> None:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + READY_TIMEOUT_SEC
-    while loop.time() < deadline:
-        for proc in procs:
-            if proc.returncode is not None:
-                raise RuntimeError(f"Service process exited early with code {proc.returncode}")
-        be_ok = await _is_backend_healthy(host, backend_port)
-        if be_ok and await _is_port_open(DEFAULT_HOST, FRONTEND_PORT):
-            return
-        await asyncio.sleep(POLL_INTERVAL_SEC)
-    raise RuntimeError(f"Timed out waiting for {host}:{backend_port} and :{FRONTEND_PORT}")
+    fn = cast(
+        "Callable[[asyncio.subprocess.Process, WinJobObject | None], Awaitable[None]]",
+        _load_sibling("dev_probe").terminate_tree,
+    )
+    await fn(proc, job)
 
 
 async def _prepare_dev_env(args: argparse.Namespace) -> dict[str, str]:
@@ -185,15 +171,24 @@ async def _prepare_dev_env(args: argparse.Namespace) -> dict[str, str]:
         if await _is_port_open(host_chk, port_num):
             raise RuntimeError(f"{name} port {host_chk}:{port_num} is already in use")
     if not args.web_only:
-        triple = await _detect_host_triple(env)
-        await asyncio.to_thread(ensure_sidecar_placeholder, BINARIES_DIR, triple)
+        await asyncio.to_thread(
+            ensure_sidecar_placeholder, BINARIES_DIR, await _detect_host_triple(env)
+        )
     return env
 
 
 async def _run_dev(args: argparse.Namespace) -> int:
     env = await _prepare_dev_env(args)
-    be_cmd = [sys.executable, str(BACKEND_DIR / "main.py"), "--host", args.host]
-    be_cmd += ["--port", str(args.port), "--parent-pid", str(os.getpid())]
+    be_cmd = [
+        sys.executable,
+        str(BACKEND_DIR / "main.py"),
+        "--host",
+        args.host,
+        "--port",
+        str(args.port),
+        "--parent-pid",
+        str(os.getpid()),
+    ]
     if args.workspace:
         be_cmd.extend(["--workspace", args.workspace])
     fe_env = {**env, "VITE_HARNESS_API_URL": f"http://{args.host}:{args.port}"}
@@ -209,13 +204,12 @@ async def _run_dev(args: argparse.Namespace) -> int:
         print(f"[OK] Backend http://{args.host}:{args.port} & Frontend ready.", flush=True)
         if not args.web_only:
             tauri_bin = shutil.which("tauri", path=env.get("PATH"))
-            tauri_cmd = (
+            t_cmd = (
                 [tauri_bin, "dev"] if tauri_bin else [_resolve_bin("cargo", env), "tauri", "dev"]
             )
-            managed.append(await _spawn(tauri_cmd, REPO_ROOT, env))
+            managed.append(await _spawn(t_cmd, REPO_ROOT, env))
         done, pending = await asyncio.wait(
-            [asyncio.create_task(p.wait()) for p, _ in managed],
-            return_when=asyncio.FIRST_COMPLETED,
+            [asyncio.create_task(p.wait()) for p, _ in managed], return_when=asyncio.FIRST_COMPLETED
         )
         for pending_task in pending:
             pending_task.cancel()

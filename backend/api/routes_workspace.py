@@ -7,7 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends
 
-from api.deps import OrchestratorDep, RuntimeDep, WorktreeDep
+from api.deps import OrchestratorDep, RuntimeDep, WorktreeDep, WorktreeOpsDep
 from api.security import verify_client_header
 from core.fs_browser import browse_directory
 from core.presets import list_cli_presets
@@ -51,8 +51,10 @@ async def get_presets() -> list[CliPresetStatus]:
 
 
 @router.get("/worktrees/{worktree_id}/diff", response_model=WorktreeDiffResponse)
-async def get_worktree_diff(worktree_id: SafeIdStr, worktrees: WorktreeDep) -> WorktreeDiffResponse:
-    return await worktrees.get_diff(worktree_id)
+async def get_worktree_diff(
+    worktree_id: SafeIdStr, worktree_ops: WorktreeOpsDep
+) -> WorktreeDiffResponse:
+    return await worktree_ops.get_diff(worktree_id)
 
 
 @router.get("/agents/{agent_id}/diff", response_model=WorktreeDiffResponse)
@@ -68,10 +70,12 @@ async def get_agent_diff(
 
 
 @router.post("/worktrees/{worktree_id}/merge", response_model=MergeResult)
-async def post_worktree_merge(worktree_id: SafeIdStr, runtime: RuntimeDep) -> MergeResult:
-    return await runtime.worktree_ops.merge_worktree(worktree_id)
+async def post_worktree_merge(worktree_id: SafeIdStr, worktree_ops: WorktreeOpsDep) -> MergeResult:
+    return await worktree_ops.merge_worktree(worktree_id)
 
 
 @router.delete("/worktrees/{worktree_id}", response_model=RemoveWorktreeResponse)
-async def delete_worktree(worktree_id: SafeIdStr, runtime: RuntimeDep) -> RemoveWorktreeResponse:
-    return await runtime.worktree_ops.remove_worktree(worktree_id)
+async def delete_worktree(
+    worktree_id: SafeIdStr, worktree_ops: WorktreeOpsDep
+) -> RemoveWorktreeResponse:
+    return await worktree_ops.remove_worktree(worktree_id)

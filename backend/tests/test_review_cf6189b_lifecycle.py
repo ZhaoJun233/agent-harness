@@ -168,5 +168,7 @@ async def test_s11_and_recent_persistence(tmp_path: Path) -> None:
     rt2 = WorkspaceRuntime(repo_a, recent_store_path=store)
     info = await rt2.startup()
     await rt2.shutdown()
-    assert str(repo_a.resolve()) in info.recent_workspaces
-    assert str(repo_b.resolve()) in info.recent_workspaces
+    res_a = str(await asyncio.to_thread(repo_a.resolve))
+    res_b = str(await asyncio.to_thread(repo_b.resolve))
+    assert res_a in info.recent_workspaces
+    assert res_b in info.recent_workspaces

@@ -2,12 +2,25 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import sys
 from pathlib import Path
 
 import pytest
-from tests.test_architecture import REPO_ROOT
+from tests.test_architecture import REPO_ROOT, iter_source_files
+
+BLOCKING_PATH_METHODS = frozenset(
+    {
+        "mkdir",
+        "write_text",
+        "write_bytes",
+        "read_text",
+        "read_bytes",
+        "unlink",
+        "rmdir",
+    }
+)
 
 
 async def _run_node_budget(args: tuple[str, ...]) -> tuple[int, str]:
@@ -50,3 +63,42 @@ def test_tauri_lib_uses_is_dev_instead_of_debug_assertions() -> None:
     assert "tauri::is_dev()" in lib_rs
     assert sys.version_info >= (3, 12)
     assert pytest.__version__
+
+
+def _find_blocking_path_calls(fn_node: ast.AsyncFunctionDef) -> list[str]:
+    hits: list[str] = []
+
+    def _visit(node: ast.AST) -> None:
+        if isinstance(node, ast.FunctionDef):
+            return
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in BLOCKING_PATH_METHODS
+            and not (isinstance(node.func.value, ast.Name) and node.func.value.id in {"os", "self"})
+        ):
+            hits.append(f"{fn_node.name}:{node.lineno}:{node.func.attr}")
+        for child in ast.iter_child_nodes(node):
+            _visit(child)
+
+    for stmt in fn_node.body:
+        _visit(stmt)
+    return hits
+
+
+def test_async_functions_do_not_call_blocking_path_methods() -> None:
+    targets = [
+        p
+        for sub in ("models", "db", "core", "api")
+        for p in iter_source_files(REPO_ROOT / "backend" / sub, (".py",))
+    ]
+    targets.append(REPO_ROOT / "backend" / "main.py")
+    targets.extend(iter_source_files(REPO_ROOT / "scripts", (".py",)))
+    violations: list[str] = []
+    for path in targets:
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AsyncFunctionDef):
+                violations.extend(f"{rel}:{hit}" for hit in _find_blocking_path_calls(node))
+    assert not violations, f"Blocking Path I/O inside async def: {violations}"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -10,10 +11,14 @@ from pydantic import BaseModel, ConfigDict
 
 from core.board import TaskBoardService
 from core.events import EventBus
-from core.exec_gate import collect_protected_worktrees
-from core.orchestrator import Orchestrator
+from core.lifecycle_guard import TaskLifecycleMutex
+from core.orchestrator import DEFAULT_SLOTS, Orchestrator, OrchestratorDeps
+from core.policy import PolicyProxy
 from core.slot_registry import SlotRegistry
+from core.terminal_hub import TerminalHub
+from core.workspace_lock import WorkspaceLock
 from core.worktree import WorktreeManager
+from core.worktree_ownership import has_owned_worktree_artifact
 from db.blackboard import ACTIVE_STATUSES, BlackboardDB
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 from models.requests import RemoveWorktreeResponse, TaskPatch, WorktreeDiffResponse
@@ -21,15 +26,29 @@ from models.schemas import MergeResult, TaskStatus, WorkspaceInfo
 from models.ws import TaskUpdatedEvent, WorkspaceChangedEvent
 
 
-async def recover_orphaned_tasks(db: BlackboardDB) -> None:
-    patch = TaskPatch(
-        status=TaskStatus.FAILED,
-        assigned_agent_id=None,
-        summary_result="Interrupted by unexpected shutdown",
-    )
+async def recover_orphaned_tasks(db: BlackboardDB, repo_root: Path | None = None) -> None:
     for task in await db.list_tasks():
-        if task.status in ACTIVE_STATUSES:
-            await db.update_task(task.task_id, patch)
+        if task.status not in ACTIVE_STATUSES:
+            continue
+        wt_id = task.worktree_id
+        wt_path = task.worktree_path
+        if (
+            wt_id is None
+            and repo_root is not None
+            and await has_owned_worktree_artifact(repo_root, task.task_id)
+        ):
+            wt_id = task.task_id
+            candidate_dir = repo_root / ".harness" / "worktrees" / task.task_id
+            if await asyncio.to_thread(candidate_dir.is_dir):
+                wt_path = str(candidate_dir)
+        patch = TaskPatch(
+            status=TaskStatus.FAILED,
+            assigned_agent_id=None,
+            worktree_id=wt_id,
+            worktree_path=wt_path,
+            summary_result="Interrupted by unexpected shutdown",
+        )
+        await db.update_task(task.task_id, patch)
 
 
 async def assert_worktree_idle(db: BlackboardDB, slots: SlotRegistry, worktree_id: str) -> None:
@@ -48,6 +67,7 @@ class WorktreeServiceDeps(BaseModel):
     worktrees: WorktreeManager
     slots: SlotRegistry
     events: EventBus
+    lifecycle: TaskLifecycleMutex
     refresh_workspace: Callable[[], Awaitable[WorkspaceInfo]]
 
 
@@ -57,6 +77,7 @@ class WorktreeService:
         self._worktrees = deps.worktrees
         self._slots = deps.slots
         self._events = deps.events
+        self._lifecycle = deps.lifecycle
         self._refresh_workspace = deps.refresh_workspace
 
     async def get_diff(self, worktree_id: str) -> WorktreeDiffResponse:
@@ -72,16 +93,15 @@ class WorktreeService:
         return result
 
     async def remove_worktree(self, worktree_id: str) -> RemoveWorktreeResponse:
-        await assert_worktree_idle(self._db, self._slots, worktree_id)
-        all_tasks = await self._db.list_tasks()
-        protected = await collect_protected_worktrees(self._worktrees.repo_root, all_tasks)
-        await self._worktrees.remove_worktree(worktree_id, protected_ids=protected)
-        for task in all_tasks:
-            if task.worktree_id == worktree_id:
-                patch = TaskPatch(worktree_id=None, worktree_path=None)
-                cleared = await self._db.update_task(task.task_id, patch)
-                await self._events.publish(TaskUpdatedEvent(payload=cleared))
-        await self._slots.clear_worktree(worktree_id)
+        async with self._lifecycle.worktree_scope(worktree_id):
+            await self._worktrees.remove_worktree(worktree_id)
+            all_tasks = await self._db.list_tasks()
+            for task in all_tasks:
+                if task.worktree_id == worktree_id:
+                    patch = TaskPatch(worktree_id=None, worktree_path=None)
+                    cleared = await self._db.update_task(task.task_id, patch)
+                    await self._events.publish(TaskUpdatedEvent(payload=cleared))
+            await self._slots.clear_worktree(worktree_id)
         return RemoveWorktreeResponse(worktree_id=worktree_id, removed=True)
 
 
@@ -97,3 +117,64 @@ class WorkspaceBundle(BaseModel):
     orchestrator: Orchestrator
     effective_root: Path
     info: WorkspaceInfo
+
+
+class BundleBuildSpec(BaseModel):
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+
+    effective_root: Path
+    api_port: int
+    events: EventBus
+    hub: TerminalHub
+    policy: PolicyProxy
+    recent_snapshot: tuple[str, ...]
+    get_recent: Callable[[], list[str]]
+
+
+async def build_workspace_bundle(spec: BundleBuildSpec) -> WorkspaceBundle:
+    stack = AsyncExitStack()
+    try:
+        await stack.enter_async_context(WorkspaceLock(spec.effective_root, spec.api_port))
+        db = await stack.enter_async_context(
+            BlackboardDB(spec.effective_root / ".harness" / "blackboard.db")
+        )
+        await recover_orphaned_tasks(db, spec.effective_root)
+        slots = SlotRegistry(spec.events, DEFAULT_SLOTS)
+        repo_holder: list[Path] = [spec.effective_root]
+        lifecycle = TaskLifecycleMutex(db, lambda: repo_holder[0], slots=slots)
+        worktrees = WorktreeManager(spec.effective_root, guard=lifecycle.guard_worktree)
+        repo_holder[0] = worktrees.repo_root
+        info = await worktrees.inspect_repo(spec.recent_snapshot)
+        repo_holder[0] = Path(info.repo_root)
+        board = TaskBoardService(db, worktrees, spec.events, lifecycle)
+        wt_deps = WorktreeServiceDeps(
+            db=db,
+            worktrees=worktrees,
+            slots=slots,
+            events=spec.events,
+            lifecycle=lifecycle,
+            refresh_workspace=lambda: worktrees.inspect_repo(spec.get_recent()),
+        )
+        deps = OrchestratorDeps(
+            db=db,
+            worktrees=worktrees,
+            hub=spec.hub,
+            policy=spec.policy,
+            events=spec.events,
+            slots=slots,
+            api_port=spec.api_port,
+        )
+        return WorkspaceBundle(
+            stack=stack,
+            db=db,
+            worktrees=worktrees,
+            worktree_ops=WorktreeService(wt_deps),
+            board=board,
+            slots=slots,
+            orchestrator=Orchestrator(deps),
+            effective_root=spec.effective_root,
+            info=info,
+        )
+    except BaseException:
+        await asyncio.shield(stack.aclose())
+        raise

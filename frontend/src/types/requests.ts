@@ -43,7 +43,7 @@ export const HealthResponseSchema = z
     app: z.literal("agent-harness"),
     workspace: WorkspaceInfoSchema,
     active_agents: z.number().int().nonnegative(),
-    parent_pid: z.number().int().nullable().optional().default(null),
+    parent_pid: z.number().int().nullable(),
   })
   .readonly();
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;

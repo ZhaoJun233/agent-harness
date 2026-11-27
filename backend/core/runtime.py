@@ -10,19 +10,21 @@ from core.board import TaskBoardService
 from core.events import EventBus
 from core.git_ops import resolve_git_toplevel
 from core.local_endpoint import DEFAULT_PORT
-from core.orchestrator import DEFAULT_SLOTS, Orchestrator, OrchestratorDeps
+from core.orchestrator import Orchestrator
 from core.policy import PolicyProxy
-from core.recent_store import load_recent_workspaces, save_recent_workspaces
+from core.recent_store import (
+    load_recent_workspaces,
+    merge_recent_workspaces,
+    record_recent_workspace,
+)
 from core.slot_registry import SlotRegistry
 from core.terminal_hub import SessionBinding, TerminalHub
-from core.workspace_lock import WorkspaceLock
 from core.worktree import WorktreeManager
 from core.worktree_service import (
+    BundleBuildSpec,
     WorkspaceBundle,
     WorktreeService,
-    WorktreeServiceDeps,
-    assert_worktree_idle,
-    recover_orphaned_tasks,
+    build_workspace_bundle,
 )
 from db.blackboard import BlackboardDB
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
@@ -59,6 +61,7 @@ class WorkspaceRuntime:
         self._recent: list[str] = []
         self._switch_lock = asyncio.Lock()
         self._switching = False
+        self._switch_gen = 0
 
     def _require_ready[T](self, component: T | None, name: str) -> T:
         if self._switching:
@@ -66,6 +69,10 @@ class WorkspaceRuntime:
         if component is None:
             raise RuntimeError(f"WorkspaceRuntime {name} is not initialized")
         return component
+
+    @property
+    def parent_pid(self) -> int | None:
+        return self._parent_pid
 
     @property
     def events(self) -> EventBus:
@@ -95,10 +102,6 @@ class WorkspaceRuntime:
     def orchestrator(self) -> Orchestrator:
         return self._require_ready(self._orchestrator, "orchestrator")
 
-    def _record_recent(self, repo_root: Path) -> None:
-        text = str(repo_root)
-        self._recent = [text, *(x for x in self._recent if x != text)][:MAX_RECENT_WORKSPACES]
-
     async def _sync_approval_wait(self, agent_id: str, task_id: str | None, waiting: bool) -> None:
         if self._slots is not None:
             has_runner = bool(self._orchestrator and agent_id in self._orchestrator.live_runner_ids)
@@ -122,81 +125,45 @@ class WorkspaceRuntime:
         return await resolve_git_toplevel(resolved) or resolved
 
     async def _build_workspace_bundle(self, effective_root: Path) -> WorkspaceBundle:
-        next_recent = [str(effective_root), *(x for x in self._recent if x != str(effective_root))][
-            :MAX_RECENT_WORKSPACES
-        ]
-        stack = AsyncExitStack()
-        try:
-            await stack.enter_async_context(WorkspaceLock(effective_root, self._api_port))
-            db = await stack.enter_async_context(
-                BlackboardDB(effective_root / ".harness" / "blackboard.db")
-            )
-            await recover_orphaned_tasks(db)
-            slots = SlotRegistry(self._events, DEFAULT_SLOTS)
-            worktrees = WorktreeManager(
-                effective_root, active_guard=lambda wt_id: assert_worktree_idle(db, slots, wt_id)
-            )
-            info = await worktrees.inspect_repo(next_recent)
-            board = TaskBoardService(db, worktrees, self._events, lambda: slots.active_worktree_ids)
-            worktree_ops = WorktreeService(
-                WorktreeServiceDeps(
-                    db=db,
-                    worktrees=worktrees,
-                    slots=slots,
-                    events=self._events,
-                    refresh_workspace=lambda: worktrees.inspect_repo(self._recent),
-                )
-            )
-            deps = OrchestratorDeps(
-                db=db,
-                worktrees=worktrees,
+        next_recent = tuple(
+            merge_recent_workspaces(str(effective_root), self._recent, (), MAX_RECENT_WORKSPACES)
+        )
+        return await build_workspace_bundle(
+            BundleBuildSpec(
+                effective_root=effective_root,
+                api_port=self._api_port,
+                events=self._events,
                 hub=self._hub,
                 policy=self._policy,
-                events=self._events,
-                slots=slots,
-                api_port=self._api_port,
+                recent_snapshot=next_recent,
+                get_recent=lambda: self._recent,
             )
-            orchestrator = Orchestrator(deps)
-        except BaseException:
-            await asyncio.shield(stack.aclose())
-            raise
-        return WorkspaceBundle(
-            stack=stack,
-            db=db,
-            worktrees=worktrees,
-            worktree_ops=worktree_ops,
-            board=board,
-            slots=slots,
-            orchestrator=orchestrator,
-            effective_root=effective_root,
-            info=info,
         )
 
     def _activate_bundle(self, bundle: WorkspaceBundle) -> None:
-        self._stack = bundle.stack
-        self._db = bundle.db
-        self._worktrees = bundle.worktrees
-        self._worktree_ops = bundle.worktree_ops
-        self._board = bundle.board
-        self._slots = bundle.slots
-        self._orchestrator = bundle.orchestrator
-        self._workspace_root = bundle.effective_root
-        self._workspace_info = bundle.info
-        self._record_recent(bundle.effective_root)
+        self._stack, self._db = bundle.stack, bundle.db
+        self._worktrees, self._worktree_ops = bundle.worktrees, bundle.worktree_ops
+        self._board, self._slots, self._orchestrator = (
+            bundle.board,
+            bundle.slots,
+            bundle.orchestrator,
+        )
+        self._workspace_root, self._workspace_info = bundle.effective_root, bundle.info
+        self._switch_gen += 1
+        self._merge_recent_list([])
 
     async def startup(self) -> WorkspaceInfo:
-        if self._recent_store_path is not None:
-            self._recent = await load_recent_workspaces(
-                self._recent_store_path, MAX_RECENT_WORKSPACES
-            )
         effective_root = await self._resolve_effective_root(self._workspace_root)
         bundle = await self._build_workspace_bundle(effective_root)
         self._activate_bundle(bundle)
-        await save_recent_workspaces(self._recent_store_path, self._recent, MAX_RECENT_WORKSPACES)
-        return bundle.info
+        args = (self._recent_store_path, str(effective_root), self._recent, MAX_RECENT_WORKSPACES)
+        self._recent = await record_recent_workspace(*args)
+        self._workspace_info = self._with_recent(bundle.info)
+        return self._workspace_info
 
     async def shutdown(self) -> None:
         orch, stack = self._orchestrator, self._stack
+        self._switch_gen += 1
         self._db = self._worktrees = self._worktree_ops = self._board = self._slots = (
             self._orchestrator
         ) = self._stack = None
@@ -215,11 +182,26 @@ class WorkspaceRuntime:
             msg = "Cannot switch workspace while orchestrator or agents are active"
             raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
 
+    def _merge_recent_list(self, items: list[str]) -> list[str]:
+        active = str(self._workspace_root) if self._worktrees is not None else ""
+        self._recent = merge_recent_workspaces(active, items, self._recent, MAX_RECENT_WORKSPACES)
+        return self._recent
+
+    def _with_recent(self, info: WorkspaceInfo) -> WorkspaceInfo:
+        return info.model_copy(update={"recent_workspaces": tuple(self._recent)})
+
     async def switch_workspace(self, repo_root: Path) -> WorkspaceInfo:
         async with self._switch_lock:
             self._ensure_idle_for_switch()
             effective_root = await self._resolve_effective_root(repo_root)
             if self._worktrees is not None and effective_root == self._workspace_root:
+                args = (
+                    self._recent_store_path,
+                    str(effective_root),
+                    self._recent,
+                    MAX_RECENT_WORKSPACES,
+                )
+                self._recent = await record_recent_workspace(*args)
                 self._workspace_info = await self._worktrees.inspect_repo(self._recent)
                 return self._workspace_info
             bundle = await self._build_workspace_bundle(effective_root)
@@ -228,18 +210,35 @@ class WorkspaceRuntime:
                 self._ensure_idle_for_switch()
                 await self.shutdown()
                 self._activate_bundle(bundle)
+                my_gen = self._switch_gen
             except BaseException:
                 await asyncio.shield(bundle.stack.aclose())
                 raise
             finally:
                 self._switching = False
-        await save_recent_workspaces(self._recent_store_path, self._recent, MAX_RECENT_WORKSPACES)
-        await self._events.publish(WorkspaceChangedEvent(payload=bundle.info))
-        return bundle.info
+        recent = await record_recent_workspace(
+            self._recent_store_path, str(effective_root), self._recent, MAX_RECENT_WORKSPACES
+        )
+        async with self._switch_lock:
+            self._merge_recent_list(recent)
+            if my_gen != self._switch_gen or self._worktrees is None:
+                if self._workspace_info is not None:
+                    self._workspace_info = self._with_recent(self._workspace_info)
+                return self._workspace_info or self._with_recent(bundle.info)
+            self._workspace_info = self._with_recent(bundle.info)
+            await self._events.publish(WorkspaceChangedEvent(payload=self._workspace_info))
+            return self._workspace_info
 
     async def health(self) -> HealthResponse:
-        if self._worktrees is not None:
-            self._workspace_info = await self._worktrees.inspect_repo(self._recent)
+        gen_before, wt = self._switch_gen, self._worktrees
+        if self._recent_store_path is not None:
+            loaded = await load_recent_workspaces(self._recent_store_path, MAX_RECENT_WORKSPACES)
+            if self._switch_gen == gen_before:
+                self._merge_recent_list(loaded)
+        if wt is not None and self._switch_gen == gen_before:
+            inspected = await wt.inspect_repo(self._recent)
+            if self._switch_gen == gen_before:
+                self._workspace_info = inspected
         info = self._workspace_info or WorkspaceInfo(
             repo_root=str(self._workspace_root), is_git_repo=False
         )

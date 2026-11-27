@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { replayEventsOnSnapshot } from "../src/hooks/snapshotSync";
+import { describe, expect, it, vi } from "vitest";
+import { createSnapshotCoordinator, replayEventsOnSnapshot } from "../src/hooks/snapshotSync";
 import { shouldRunBootstrapProbe, validateHealthOwnership } from "../src/hooks/useHealthBootstrap";
 import { ApiError, createApiClient } from "../src/services/apiClient";
-import type { ApprovalRequest, TaskSpec, WsEvent } from "../src/types/protocol";
+import { createEventsSocket } from "../src/services/wsClient";
+import type { AgentSlotState, ApprovalRequest, TaskSpec, WsEvent } from "../src/types/protocol";
 
 function makeTask(id: string): TaskSpec {
   return {
@@ -36,6 +37,19 @@ function makeApproval(id: string): ApprovalRequest {
     approved: null,
     allow_task_similar: false,
     created_at: "2026-01-01T00:00:00Z",
+  };
+}
+
+function makeSlot(id: string, status: AgentSlotState["status"]): AgentSlotState {
+  return {
+    agent_id: id,
+    status,
+    pid: null,
+    current_task_id: null,
+    preset_id: "claude",
+    worktree_id: null,
+    worktree_path: null,
+    last_error: null,
   };
 }
 
@@ -95,5 +109,87 @@ describe("reviewRegressions", () => {
     expect(validateHealthOwnership(health, 1111)).toBeNull();
     expect(validateHealthOwnership(health, 2222)).not.toBeNull();
     expect(validateHealthOwnership(health, null)).toBeNull();
+  });
+
+  it("S13: isolates concurrent slot snapshots so out-of-order responses never regress state", () => {
+    const coordinator = createSnapshotCoordinator();
+    const ticket1 = coordinator.beginAgentSync();
+    const ticket2 = coordinator.beginAgentSync();
+    coordinator.recordEvent({
+      type: "agent_status",
+      payload: makeSlot("agent-1", "RUNNING"),
+    });
+    const secondApplied = coordinator.finishAgentSync(ticket2, [
+      makeSlot("agent-1", "IDLE"),
+      makeSlot("agent-2", "FAILED"),
+    ]);
+    expect(secondApplied?.map((s) => `${s.agent_id}:${s.status}`)).toEqual([
+      "agent-1:RUNNING",
+      "agent-2:FAILED",
+    ]);
+    const staleFirst = coordinator.finishAgentSync(ticket1, [
+      makeSlot("agent-1", "FAILED"),
+      makeSlot("agent-2", "IDLE"),
+    ]);
+    expect(staleFirst).toBeNull();
+  });
+
+  it("S15: injects X-Harness-Parent-Pid header and WS query param when desktop PID is set", async () => {
+    const host = globalThis as unknown as { __HARNESS_EXPECTED_PARENT_PID__?: number };
+    const origFetch = globalThis.fetch;
+    const origWs = globalThis.WebSocket;
+    const fetchMock = vi.fn<typeof fetch>(
+      async () =>
+        new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const openedUrls: string[] = [];
+    class FakeWs {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onclose: ((e: CloseEvent) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        openedUrls.push(url);
+      }
+      close(): void {}
+      send(): void {}
+    }
+    host.__HARNESS_EXPECTED_PARENT_PID__ = 43210;
+    globalThis.fetch = fetchMock;
+    globalThis.WebSocket = FakeWs as unknown as typeof WebSocket;
+    try {
+      const api = createApiClient("http://127.0.0.1:18420");
+      await api.listTasks();
+      const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+      expect(headers.get("X-Harness-Parent-Pid")).toBe("43210");
+      const sock = createEventsSocket({ baseUrl: "http://127.0.0.1:18420", onEvent: () => {} });
+      sock.dispose();
+      expect(openedUrls[0]).toBe("ws://127.0.0.1:18420/ws/events?parent_pid=43210");
+    } finally {
+      delete host.__HARNESS_EXPECTED_PARENT_PID__;
+      globalThis.fetch = origFetch;
+      globalThis.WebSocket = origWs;
+    }
+  });
+
+  it("R4: late prior-epoch agent sync (resolved or failed) never drops current-epoch WS updates", () => {
+    const coordinator = createSnapshotCoordinator();
+    const staleOk = coordinator.beginAgentSync();
+    const staleErr = coordinator.beginAgentSync();
+    coordinator.beginRefresh();
+    const current = coordinator.beginAgentSync();
+    const idleSlot = makeSlot("agent-1", "IDLE");
+    coordinator.recordEvent({
+      type: "agent_status",
+      payload: makeSlot("agent-1", "RUNNING"),
+    });
+    expect(coordinator.finishAgentSync(staleOk, [idleSlot])).toBeNull();
+    expect(coordinator.finishAgentSync(staleErr, null)).toBeNull();
+    expect(coordinator.finishAgentSync(current, [idleSlot])?.[0]?.status).toBe("RUNNING");
   });
 });

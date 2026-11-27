@@ -151,3 +151,27 @@ export function withTimeoutSignal(
   };
   return { signal: ctrl.signal, cleanup };
 }
+
+interface TauriBootGlobals {
+  readonly __HARNESS_EXPECTED_PARENT_PID__?: number;
+  readonly __HARNESS_SIDECAR_ERROR__?: string;
+}
+
+export function readExpectedParentPid(): number | null {
+  const pid = (globalThis as unknown as TauriBootGlobals).__HARNESS_EXPECTED_PARENT_PID__;
+  return typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+
+export function readInitialSidecarError(): string | undefined {
+  const err = (globalThis as unknown as TauriBootGlobals).__HARNESS_SIDECAR_ERROR__;
+  return typeof err === "string" && err.length > 0 ? err : undefined;
+}
+
+export function isInstanceMismatchError(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status === 409 &&
+    readExpectedParentPid() !== null &&
+    err.message.includes("different desktop window")
+  );
+}

@@ -47,6 +47,7 @@ import {
   fetchOrNetworkError,
   hasHarnessFingerprint,
   parseErrorResponse,
+  readExpectedParentPid,
   readJsonBodyOrThrow,
   throwClassifiedResponseError,
   withTimeoutSignal,
@@ -62,11 +63,15 @@ async function requestJson<T>(
   baseUrl: string,
   path: string,
   init: RequestInit,
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+  schema: z.ZodType<T>,
   timeoutMs?: number,
 ): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("X-Harness-Client", DESKTOP_CLIENT_HEADER);
+  const expectedPid = readExpectedParentPid();
+  if (expectedPid !== null) {
+    headers.set("X-Harness-Parent-Pid", String(expectedPid));
+  }
   if (init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -102,11 +107,11 @@ async function requestJson<T>(
 
 export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
   const base = baseUrl.replace(/\/+$/, "");
-  const get = <T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<T> =>
+  const get = <T>(path: string, schema: z.ZodType<T>): Promise<T> =>
     requestJson(base, path, { method: "GET" }, schema);
   const post = <T>(
     path: string,
-    schema: z.ZodType<T, z.ZodTypeDef, unknown>,
+    schema: z.ZodType<T>,
     body?: unknown,
     timeoutMs?: number,
   ): Promise<T> =>
@@ -117,7 +122,7 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
       schema,
       timeoutMs,
     );
-  const del = <T>(path: string, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<T> =>
+  const del = <T>(path: string, schema: z.ZodType<T>): Promise<T> =>
     requestJson(base, path, { method: "DELETE" }, schema);
 
   const checkHealth = async (externalSignal?: AbortSignal): Promise<HealthResponse> => {
