@@ -1,4 +1,4 @@
-"""工作区体检、目录浏览、热切仓库、CLI 预设与 Worktree Diff/合并/清理路由。"""
+"""工作区体检、目录浏览、热切仓库、只读文件预览、CLI 预设与 Worktree 操作路由。"""
 
 from __future__ import annotations
 
@@ -11,11 +11,14 @@ from api.deps import OrchestratorDep, RuntimeDep, WorktreeDep, WorktreeOpsDep
 from api.security import verify_client_header
 from core.fs_browser import browse_directory
 from core.presets import list_cli_presets
+from core.workspace_files import list_workspace_files, read_workspace_file
 from models.requests import (
     DirectoryBrowseResponse,
     HealthResponse,
     RemoveWorktreeResponse,
     SwitchWorkspaceRequest,
+    WorkspaceFilePreviewResponse,
+    WorkspaceFilesResponse,
     WorktreeDiffResponse,
 )
 from models.schemas import (
@@ -38,6 +41,20 @@ async def get_health(runtime: RuntimeDep) -> HealthResponse:
 @router.get("/workspace/browse", response_model=DirectoryBrowseResponse)
 async def get_workspace_browse(path: str | None = None) -> DirectoryBrowseResponse:
     return await browse_directory(path)
+
+
+@router.get("/workspace/files", response_model=WorkspaceFilesResponse)
+async def get_workspace_files(
+    worktrees: WorktreeDep, path: str = "", worktree_id: SafeIdStr | None = None
+) -> WorkspaceFilesResponse:
+    return await list_workspace_files(worktrees.repo_root, path, worktree_id)
+
+
+@router.get("/workspace/file", response_model=WorkspaceFilePreviewResponse)
+async def get_workspace_file(
+    path: str, worktrees: WorktreeDep, worktree_id: SafeIdStr | None = None
+) -> WorkspaceFilePreviewResponse:
+    return await read_workspace_file(worktrees.repo_root, path, worktree_id)
 
 
 @router.post("/workspace", response_model=WorkspaceInfo)

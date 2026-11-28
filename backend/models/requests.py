@@ -181,3 +181,37 @@ class PolicyCheckResponse(BaseModel):
     risk_level: RiskLevel
     allowed: bool
     reason: str = ""
+
+
+class WorkspaceFileEntry(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    rel_path: str
+    is_dir: bool
+    size: int = 0
+    is_sensitive: bool = False
+    is_ignored: bool = False
+
+
+class WorkspaceFilesResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    root_label: str
+    worktree_id: str | None = None
+    current_rel_path: str = ""
+    entries: tuple[WorkspaceFileEntry, ...] = ()
+
+
+class WorkspaceFilePreviewResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    rel_path: str
+    worktree_id: str | None = None
+    size: int
+    line_count: int
+    is_binary: bool = False
+    redacted: bool = False
+    truncated: bool = False
+    language_hint: str
+    content: str | None = None
