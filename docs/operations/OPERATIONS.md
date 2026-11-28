@@ -1,18 +1,17 @@
 # 运维指南与 Runbook：Agent Harness 本地桌面工作台
 
-> **适用基线**：`E:/item/myAgent`（`main @ 1983475`）。本文所有命令、路径与参数均基于仓库现有脚本核实（[dev.py](../../scripts/dev.py)、[verify.py](../../scripts/verify.py)、[build_sidecar.py](../../scripts/build_sidecar.py)）。不覆盖未配置的多环境云端发布或远端自动化流水线。
+> 本文所有命令、路径与参数均基于仓库现有脚本（[dev.py](../../scripts/dev.py)、[verify.py](../../scripts/verify.py)、[build_sidecar.py](../../scripts/build_sidecar.py)）编写，用于指导本地开发、验证、构建与日常运维排障。
 
 ---
 
 ## 1. 目的、范围与授权边界
 
 - **目的**：指导开发者与维护者完成依赖安装、开发态/纯浏览器/桌面生产态启动、全栈门禁验收、PyInstaller Python Sidecar 重建、Tauri 打包与常见异常排障。
-- **范围**：本机单人桌面工作环境（Windows `x86_64` 与 POSIX）。
-- **不包含**：未在仓库配置的远端服务器部署或未请求的远端 Git `push` 操作。
+- **范围**：本机单人桌面工作环境（Windows `x86_64` 与 POSIX）及 GitHub Actions 双平台 CI/Release 流水线。
 - **高影响动作边界**：
   - 本地依赖安装、测试运行、Sidecar 与 `--no-bundle` 构建可在仓库工作区内直接执行；
   - 对含 Windows Junction / POSIX Symlink 的 `.harness/worktrees/<id>` 目录执行人工清理前，必须先拆解链接指针再删目录，严禁直接递归删除；
-  - 严禁未经授权执行 `git push` 或修改历史评审归档目录（如跨仓评审证据目录）。
+  - 远端推送、标签发布与外部仓库操作需由维护者明确授权后再执行。
 
 ---
 
@@ -32,7 +31,7 @@
 
 ### 步骤 3.1：首次依赖安装
 
-- **工作目录**：仓库根目录 `E:/item/myAgent`（Windows/POSIX 通用）
+- **工作目录**：仓库根目录（Windows/POSIX 通用）
 - **命令**：
   ```bash
   uv sync --project backend --dev

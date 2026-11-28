@@ -1,6 +1,6 @@
 # API.md — Agent Harness 跨进程接口契约文档
 
-> **代码真源**：[backend/api/](../../backend/api/) · [backend/models/](../../backend/models/) · [frontend/src/types/](../../frontend/src/types/) · [frontend/src/services/](../../frontend/src/services/)（基线 `main @ 1983475`）。
+> **代码真源**：[backend/api/](../../backend/api/) · [backend/models/](../../backend/models/) · [frontend/src/types/](../../frontend/src/types/) · [frontend/src/services/](../../frontend/src/services/)。
 
 ---
 

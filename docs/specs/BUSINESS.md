@@ -1,6 +1,6 @@
 # BUSINESS.md — Agent Harness 业务规格与核心工作流
 
-> **适用基线**：`main @ 1983475`（Milestone 0–4 + Phase 0–5 全量交付）。本文定义 Agent Harness 的产品定位、业务边界、用户角色、状态流转与人机交互业务规则。相关技术与接口契约见 [ARCHITECTURE.md](./ARCHITECTURE.md)、[API.md](./API.md) 与 [SPEC.md](./SPEC.md)。
+> 本文定义 Agent Harness 的产品定位、业务边界、用户角色、状态流转与人机交互业务规则。相关技术与接口契约见 [ARCHITECTURE.md](./ARCHITECTURE.md)、[API.md](./API.md) 与 [SPEC.md](./SPEC.md)。
 
 ---
 

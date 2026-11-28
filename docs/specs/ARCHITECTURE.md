@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — 架构总览：Agent Harness
 
-> **核实基线**：`E:/item/myAgent`（`main @ 1983475`，2026-11-28）。本文按架构总览规范梳理当前系统边界、四层单向依赖架构、核心模块职责、数据持久化布局、关键并发安全不变量与自动化架构红线。接口逐字段契约详见 [API.md](./API.md)，运维与构建流程详见 [OPERATIONS.md](../operations/OPERATIONS.md)。
+> 本文梳理 Agent Harness 的系统边界、四层单向依赖架构、核心模块职责、数据持久化布局、关键并发安全不变量与自动化架构红线。接口逐字段契约详见 [API.md](./API.md)，运维与构建流程详见 [OPERATIONS.md](../operations/OPERATIONS.md)。
 
 ---
 
@@ -65,7 +65,7 @@ flowchart TB
 | **后端数据层** | `backend/db/{blackboard,schema}.py` | 当前 | `aiosqlite` WAL 模式异步 SQLite 封装，`BEGIN IMMEDIATE` + `json_each` 原子抢单、任务 CRUD、Patch 校验 |
 | **后端运行时与调度** | `backend/core/{runtime,slot_registry,board,orchestrator,task_executor,exec_gate,presets,compressor,task_logger,events,recent_store,workspace_lock,local_endpoint}.py` | 当前 | `WorkspaceRuntime`（`AsyncExitStack` 生命周期托管与工作区原子热切）、1–4 槽位注册、DAG 看板服务、并发抢单、Verify-on-Stop、1 轮回炉、CLI 体检与日志清洗 |
 | **后端终端与策略** | `backend/core/{terminal_hub,pty_runner,pty_adapter,line_guard,policy,policy_rules,policy_helpers,policy_parsers}.py` | 当前 | 跨平台伪终端（`pywinpty`/`ptyprocess`）、1MB 输出环形历史回放、输入/Resize 帧、行缓冲级指令拦截与三级安全策略代理 |
-| **后端隔离区与文件** | `backend/core/{worktree,worktree_create,worktree_commits,worktree_diff,worktree_env,env_manifest,worktree_guards,worktree_ownership,worktree_registration,worktree_service,teardown_pointers,git_ops,fs_browser,workspace_files}.py` | 当前 | `git worktree` 创建/并发锁/快照提交/嫁接清单管理/`--no-ff` 合并/六重防篡改拆解、`scandir` 目录浏览，以及 Phase 5 只读安全文件树/预览 |
+| **后端隔离区与文件** | `backend/core/{worktree,worktree_create,worktree_commits,worktree_diff,worktree_env,env_manifest,worktree_guards,worktree_ownership,worktree_registration,worktree_service,teardown_pointers,git_ops,fs_browser,workspace_files}.py` | 当前 | `git worktree` 创建/并发锁/快照提交/嫁接清单管理/`--no-ff` 合并/六重防篡改拆解、`scandir` 目录浏览，以及只读安全文件树与预览 |
 | **后端路由层** | `backend/{main,api/{deps,security,listener,watchdog,routes_workspace,routes_tasks,routes_agents,ws}}.py` | 当前 | `create_app` 工厂、CORS 与三档鉴权（公开 `/health`、`desktop-ui`、`cli-hook`）、父 PID 冲突校验与看门狗、23 个 REST 端点与 2 条 WS 通道 |
 | **前端契约层** | `frontend/src/types/{protocol,requests,diff,diffPath,statusMeta,terminalThemes,markdownPreview}.ts` | 当前 | 与 `backend/models/` 1:1 对齐的只读 Zod Schema、Unified Diff 解析与目标同步纯函数、全站状态元数据、Warm Dark/Light `ITheme`、无 `dangerouslySetInnerHTML` Markdown 解析器 |
 | **前端服务层** | `frontend/src/services/{apiClient,apiErrors,wsClient}.ts` | 当前 | 唯一 HTTP/WS 客户端出口：自动注入 `X-Harness-Client` 与 `X-Harness-Parent-Pid`、HTTP 超时与错码分类、WS 断线退避重连 |
@@ -130,5 +130,4 @@ flowchart TB
 ## 6. 关联文档与维护触发
 
 - **规范与接口文档**：[SPEC.md](./SPEC.md)、[CLEAN_CODE.md](./CLEAN_CODE.md)、[BUSINESS.md](./BUSINESS.md)、[API.md](./API.md)、[OPERATIONS.md](../operations/OPERATIONS.md)
-- **历史交付与重构记录**：[IMPLEMENTATION_PLAN.md](../plans/IMPLEMENTATION_PLAN.md)、[FRONTEND_REFACTOR_PLAN.md](../plans/FRONTEND_REFACTOR_PLAN.md)、[FIGMA_DESIGN_REVIEW.md](../design/FIGMA_DESIGN_REVIEW.md)
 - **维护触发**：每当新增/调整顶层运行模式、跨进程鉴权机制、四层模块划分、持久化 Schema 或安全架构红线时，须同步更新本文并通过 `uv run --project backend python scripts/verify.py`。
