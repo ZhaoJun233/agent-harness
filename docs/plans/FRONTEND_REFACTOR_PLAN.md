@@ -1,7 +1,7 @@
 # Agent Harness 前端重构计划（基于 `7807b14` 基线与 Orca 设计对标）
 
 > [!IMPORTANT]
-> **计划状态与决策基线（Phase 0–5 全量决定已批准锁定）**：本文件归档于 `docs/plans/FRONTEND_REFACTOR_PLAN.md`，承接原全链路实施计划 [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md)（Milestone 0–4 已于 `main @ 7807b14` 交付并通过技术与边界验收）。Owner 已于 `2026-11-28` 正式确认采纳第 9 章全部 8 项决定（**D1 修订 + D2–D8**：支持 Dark/Light/System 三态主题与 `xterm.js` 联动、窄窗折叠/展开/标签保活、左侧工作区及其 Agent 自由展开与原地重命名、右侧 Orca 式统一多标签检视面板、Orca 快捷键与 Agent 右键菜单；**Phase 0–4 严守纯前端改造，Phase 5 放开最小只读工作区文件浏览与预览接口**，全周期零业务 Rust、零 SQLite/WS 改动、零新增前端 npm 依赖）。视觉规范融合 **ElevenLabs UI（Dark 暖炭黑 ↔ Light 暖纸白）× Orca IDE**，已有 4 张暗色画板归档于 [Agent Harness — Frontend Refactor UI (v2)](https://www.figma.com/design/nSaVd5docRSQyuTNVefRz7)（Light 与文件预览画板 05/06 规格详见 [FIGMA_DESIGN_REVIEW.md](../design/FIGMA_DESIGN_REVIEW.md)）。文中严格区分**已核实事实（Verified Findings）**与**重构提议（Proposals）**；最终视觉签收仍须在重构落地重拍截图后，经独立批注工作台由人工完成。
+> **计划状态与交付验收基线（✅ Phase 0–5 已交付并经 Owner 确认通过）**：本文件归档于 `docs/plans/FRONTEND_REFACTOR_PLAN.md`，承接原全链路实施计划 [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md)（Milestone 0–4，`7807b14`）。Phase 0–5 已于 `2026-11-28` 完成交付与第二轮定向整改（本地提交 `6474b08` / `b3a93f5` / `7a8bd05`），通过全栈门禁 `scripts/verify.py`、13 态实机视觉复审（`13/13 PASS`、`console_errors = []`、`page_errors = []`）及 Owner 确认放行（详情见第 11 章）。全周期严守零业务 Rust、零 SQLite/WS 改动、零新增前端 npm 依赖，Phase 5 仅增补受保护的只读工作区文件列表与预览接口。视觉规范融合 **ElevenLabs UI（Dark 暖炭黑 ↔ Light 暖纸白）× Orca IDE**，设计稿归档于 [Agent Harness — Frontend Refactor UI (v2)](https://www.figma.com/design/nSaVd5docRSQyuTNVefRz7) 与 [FIGMA_DESIGN_REVIEW.md](../design/FIGMA_DESIGN_REVIEW.md)。
 
 ---
 
@@ -410,3 +410,22 @@ Owner 已于 **`2026-11-28`** 正式确认以下全部 8 项关键决策，决�
   - https://github.com/stablyai/orca/blob/main/src/renderer/src/components/native-chat/tools/tasks/NativeChatTaskList.tsx
   - https://github.com/stablyai/orca/blob/main/src/renderer/src/components/task-page/TaskPage.tsx
   - https://github.com/stablyai/orca/blob/main/src/renderer/src/components/task-page/ListBands.tsx
+
+---
+
+## 11. 交付与验收归档记录（2026-11-28）
+
+### 11.1 本地交付提交链（`main`）
+- `6474b08` — `docs: organize specs, plans, and frontend design assets under docs/`（文档体系、设计规范、Figma 与高保真交互原型资产）
+- `b3a93f5` — `feat(backend): add read-only workspace file listing and safe preview endpoints`（Phase 5 只读 `GET /api/workspace/files`、`GET /api/workspace/file` 及越界 symlink/敏感密钥/二进制/截断测试）
+- `7a8bd05` — `feat(frontend): implement dual-theme workbench, agent tree rename, keep-alive terminals, and right inspector`（Phase 0–5 全量前端实现、8 个 Vitest 测试套件及二轮复审缺陷修复）
+
+### 11.2 全栈自动化门禁实测（`uv run --project backend python scripts/verify.py`，退出码 `0`）
+- **架构与预算**：`158` 份源码通过行数（`<= 250`）、AST 形参（`<= 5`）、公开方法（`<= 5`）、四层单向依赖及零业务 Rust 检查。
+- **后端**：`ruff check` / `ruff format --check`（99 files）与 `pyright`（`0 errors, 0 warnings`）全通过；`pytest` **`153 passed, 2 skipped`**（2 项跳过为 Windows 下仅 POSIX 进程组用例）。
+- **前端与桌面**：`tsc`（app + test）与 `biome check`（78 files, `0 errors`）通过；`vitest` **`17 passed (17), 49 passed (49)`**；`check_ts_budgets.mjs`（59 files）通过；`vite build`（110 modules，`dist` 综合 SHA256: `466AE9876E7E291AFA015CB355755D8F4D5D05D564DA63619F3665CC2C3566AB`）通过；`cargo check` 通过。
+
+### 11.3 独立三轴复审、13 态实机核验与 Owner 放行
+- **三轴只读复审与整改闭环**：首轮复审检出并修复了 Agent 双挂重命名自失焦、`RightInspectorPanel` 与 `useWorktreeDiff` Tab 分裂、`useWorkspaceFiles` StrictMode 竞态、`workspace_files.py` 越界 symlink 目录泄漏与后缀遗漏、`1024×680` 顶栏主按钮裁剪、Windows ConPTY 首个可见输出判定、残留提示条遮挡及 Markdown 行内粗体渲染等全部 High/Medium 问题。
+- **13 态实机重拍视觉复审**：在线运行 `console_errors = []`、`page_errors = []`、13 项运行时交互断言全 `true`（含 `xterm_light_bg: "rgb(252, 251, 249)"`）；独立视觉复审子代理判定 **13/13 张 PASS，剩余 High = 0、Medium = 0**。
+- **Owner 确认放行**：`2026-11-28`（本地提交 `6474b08` / `b3a93f5` / `7a8bd05` 后），Owner 明确确认通过并批准更新文档验收状态（`decision: "Accepted"`, `user_statement: "确认通过，更新文档状态"`，`visual_annotations_saved: false` —— 直接确认放行，无独立打点批注落盘）。

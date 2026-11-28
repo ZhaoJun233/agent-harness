@@ -45,7 +45,7 @@ components/  ──▶  hooks/  ──▶  services/  ──▶  types/
 - **Prompt 落盘与环境嫁接安全**：多行任务 Prompt 统一写入 `.harness/prompts/<task_id>.md` 安全传入，严禁长文本拼接 Shell 命令；隔离区嫁接的 `node_modules`（Windows Junction / POSIX Symlink）与 `.env*` 必须登记至 `.harness/env-links/<id>.json`，合并前剥离防泄密，清理隔离区前**必须先拆解链接指针（如 `os.rmdir` / `unlink`）再递归删目录**，严禁误删主仓库依赖。
 
 ## 4. 自主执行与验收工作流
-1. **按阶段推进**：历史功能严格按照 `docs/specs/SPEC.md` 与 `docs/plans/IMPLEMENTATION_PLAN.md` 的 Milestone 0 至 4 顺序交付（基线 `7807b14`）；后续前端及最小只读预览重构严格按照 `docs/plans/FRONTEND_REFACTOR_PLAN.md` 的 Phase 0 至 5 顺序推进（Phase 0–4 纯前端，Phase 5 仅放开 `backend/core/workspace_files.py` 与只读文件浏览/预览接口；继续保持零业务 Rust、零 SQLite/WS 改动与双主题语义 Token），禁止跳步。
+1. **按阶段推进**：历史功能（Milestone 0–4）与前端及最小只读预览重构（Phase 0–5，见 `docs/plans/FRONTEND_REFACTOR_PLAN.md`）均已交付并经 Owner 验收通过（本地提交 `7807b14` / `6474b08` / `b3a93f5` / `7a8bd05`）；后续迭代须继续严守零业务 Rust、前后端四层单向依赖、Phase 5 只读边界与双主题语义 Token，禁止跳步。
 2. **测试驱动（TDD）**：每完成一个 `backend/db/`、`backend/core/` 或 `backend/api/` 模块，必须同步在 `backend/tests/` 下编写 `pytest` 测试，并保持 `test_architecture.py` 架构扫描全绿。
 3. **结束前强制门禁（Verify-on-Stop）**：每次修改代码后，必须运行跨阶段一键门禁脚本，直到全部检查项返回退出码 `0` 才允许汇报完成：
    ```bash
