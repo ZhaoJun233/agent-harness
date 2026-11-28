@@ -120,7 +120,7 @@ def _scan_pointers_sync(
 
 
 def _unlink_pointers_sync(pointers: Sequence[Path]) -> None:
-    # 先于 git worktree remove 断开内部指针，防 Windows 目标先删后悬空 Junction 失败
+    # 校验全部通过后先于 git worktree remove 断链，防悬空 Junction 或部分删除残留已提交 symlink 死锁
     for ptr in sorted(pointers, key=lambda p: len(p.parts), reverse=True):
         unlink_pointer_sync(ptr)
 
@@ -195,9 +195,10 @@ async def prepare_teardown_pointers(
             ErrorCode.CONFLICT, f"Cannot verify pointers: {exc}", HTTP_CONFLICT
         ) from exc
     await _verify_external_pointers(wt, external, git, allow_committed=allow_committed)
-    if internal:
+    to_unlink = [*internal, *(ptr for ptr, _, _ in external)]
+    if to_unlink:
         try:
-            await asyncio.to_thread(_unlink_pointers_sync, internal)
+            await asyncio.to_thread(_unlink_pointers_sync, to_unlink)
         except OSError as exc:
             raise HarnessError(
                 ErrorCode.CONFLICT, f"Cannot unlink pointer: {exc}", HTTP_CONFLICT

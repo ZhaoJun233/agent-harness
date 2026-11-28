@@ -32,10 +32,14 @@ def _drop_external_sync(ext_dir: Path) -> None:
 
 
 async def _partial_remove_once(
-    wt_path: Path, repo: Path, wt_id: str, real_git: GitRunner
+    wt_path: Path,
+    repo: Path,
+    wt_id: str,
+    real_git: GitRunner,
+    locked_name: str = "zzz_locked.txt",
 ) -> tuple[int, str, str]:
     if os.name == "nt":
-        handle = await asyncio.to_thread(open, wt_path / "zzz_locked.txt", "rb")
+        handle = await asyncio.to_thread(open, wt_path / locked_name, "rb")
         try:
             return await real_git(repo, ("worktree", "remove", "--force", str(wt_path)), False)
         finally:
@@ -180,3 +184,51 @@ async def test_partial_git_remove_rejects_replaced_dir_external_pointer_and_bran
     else:
         _, cur_oid, _ = await run_git(repo, ("rev-parse", "refs/heads/harness/partial-guard"))
         assert cur_oid.strip() == new_oid
+
+
+async def test_partial_git_remove_with_committed_external_symlink_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ext_file = tmp_path / "ext.txt"
+    ext_dir = tmp_path / "ext_dir"
+    await asyncio.to_thread(ext_file.write_bytes, b"keep-ext")
+    await asyncio.to_thread(ext_dir.mkdir)
+    await asyncio.to_thread((ext_dir / "keep.txt").write_bytes, b"keep-dir")
+    repo = tmp_path / "repo"
+    await init_repo(repo)
+    try:
+        await asyncio.to_thread(os.symlink, str(ext_file), str(repo / "zzz_ext_file"))
+        await asyncio.to_thread(os.symlink, str(ext_dir), str(repo / "zzz_ext_dir"), True)
+    except OSError:
+        pytest.skip("OS does not permit unprivileged symlink creation")
+    await run_git(repo, ("config", "core.symlinks", "true"))
+    await run_git(repo, ("-c", "core.symlinks=true", "add", "zzz_ext_file", "zzz_ext_dir"))
+    await run_git(repo, ("commit", "-m", "add committed external symlinks"))
+
+    manager = WorktreeManager(repo)
+    wt = await manager.create_worktree("lock-ext")
+    wt_path = Path(wt.worktree_path)
+    await asyncio.to_thread((wt_path / "aaa_locked.txt").write_text, "hold\n", encoding="utf-8")
+
+    orig_git = wt_mod.run_git
+    triggered = False
+
+    async def _lock_once(
+        cwd: Path, args: tuple[str, ...], check: bool = True
+    ) -> tuple[int, str, str]:
+        nonlocal triggered
+        if args[:2] == ("worktree", "remove") and not triggered:
+            triggered = True
+            return await _partial_remove_once(wt_path, repo, "lock-ext", orig_git, "aaa_locked.txt")
+        return await orig_git(cwd, args, check=check)
+
+    monkeypatch.setattr(wt_mod, "run_git", _lock_once)
+    assert await manager.remove_worktree("lock-ext") is True
+    assert triggered is True
+    assert not await asyncio.to_thread(os.path.lexists, wt_path)
+    assert not await asyncio.to_thread(os.path.lexists, manifest_path(repo, "lock-ext"))
+    ref = "refs/heads/harness/lock-ext"
+    code, _, _ = await run_git(repo, ("rev-parse", "--verify", ref), False)
+    assert code != 0
+    assert await asyncio.to_thread(ext_file.read_bytes) == b"keep-ext"
+    assert await asyncio.to_thread((ext_dir / "keep.txt").read_bytes) == b"keep-dir"
