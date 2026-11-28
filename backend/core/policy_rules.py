@@ -134,7 +134,7 @@ def _escapes_sandbox(
         candidate = extract_candidate_path(raw_tok)
         if candidate is None:
             continue
-        if candidate.startswith(("~", "\\\\")) or any(
+        if candidate.startswith(("~", "\\")) or any(
             m in candidate.upper() for m in ENV_ESCAPE_MARKERS
         ):
             return True

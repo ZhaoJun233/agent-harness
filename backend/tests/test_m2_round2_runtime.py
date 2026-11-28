@@ -184,8 +184,9 @@ async def test_hook_overrides_spoofed_task_id_and_win32_access_denied(
         return 0
 
     fake_k32 = SimpleNamespace(OpenProcess=_open_proc)
+    monkeypatch.setattr("main.sys.platform", "win32")
     monkeypatch.setattr("main._get_win32_kernel32", lambda: fake_k32)
-    monkeypatch.setattr("main.ctypes.get_last_error", lambda: 5)
+    monkeypatch.setattr("main.ctypes.get_last_error", lambda: 5, raising=False)
     assert backend_main.is_parent_alive_sync(1234) is True
-    monkeypatch.setattr("main.ctypes.get_last_error", lambda: 87)
+    monkeypatch.setattr("main.ctypes.get_last_error", lambda: 87, raising=False)
     assert backend_main.is_parent_alive_sync(1234) is False

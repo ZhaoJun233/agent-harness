@@ -40,7 +40,7 @@ class _RawPtyProtocol(Protocol):
     def read(self, size: int = 1024) -> str | bytes: ...
     def write(self, s: str) -> object: ...
     def setwinsize(self, rows: int, cols: int) -> None: ...
-    def wait(self) -> int: ...
+    def wait(self) -> int | None: ...
     def close(self, force: bool = True) -> None: ...
 
 
@@ -143,8 +143,13 @@ def _close_wait_sync(raw: _RawPtyProtocol) -> int:
     with suppress(*io_errors):
         raw.close(force=True)
     with suppress(*io_errors):
-        return raw.wait()
-    return raw.exitstatus if raw.exitstatus is not None else 1
+        waited = raw.wait()
+        if isinstance(waited, int):
+            return waited
+    if isinstance(raw.exitstatus, int):
+        return raw.exitstatus
+    sig = getattr(raw, "signalstatus", None)
+    return 128 + sig if isinstance(sig, int) and sig > 0 else 1
 
 
 async def _cleanup_aborted_spawn(spawn_fut: asyncio.Future[_RawPtyProtocol]) -> None:
