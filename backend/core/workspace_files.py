@@ -83,7 +83,7 @@ def _resolve_target_sync(base_root: Path, rel_path: str) -> tuple[Path, str]:
     candidate = root_resolved / normalized if normalized else root_resolved
     try:
         resolved = candidate.resolve()
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise HarnessError(
             ErrorCode.NOT_FOUND, f"Invalid path: {normalized}", HTTP_NOT_FOUND
         ) from exc
@@ -206,7 +206,8 @@ def _read_file_sync(
 
     stat_size = target.stat().st_size
     lang = _infer_language(target.name)
-    if is_sensitive_filename(target.name):
+    req_name = PurePosixPath(normalized).name
+    if is_sensitive_filename(target.name) or is_sensitive_filename(req_name):
         return _meta_preview("redacted", normalized, worktree_id, stat_size, lang)
 
     with target.open("rb") as fh:

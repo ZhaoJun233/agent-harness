@@ -178,3 +178,42 @@ async def test_workspace_files_worktree_resolution(tmp_path: Path) -> None:
             headers=DESKTOP_HEADERS,
         )
         assert missing_wt.status_code == 404
+
+
+async def test_workspace_files_symlink_loop_and_sensitive_link_name(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    outside = tmp_path / "outside.txt"
+    await _init_repo(repo, outside)
+    loop_ab = await asyncio.to_thread(_try_symlink_sync, repo / "loop_a", repo / "loop_b")
+    loop_ba = await asyncio.to_thread(_try_symlink_sync, repo / "loop_b", repo / "loop_a")
+    sens_alias = await asyncio.to_thread(
+        _try_symlink_sync, repo / ".env.alias", repo / "src" / "main.py"
+    )
+    app = create_app(repo)
+
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
+    ):
+        if loop_ab and loop_ba:
+            list_res = await client.get("/api/workspace/files", headers=DESKTOP_HEADERS)
+            assert list_res.status_code == 200
+            names = {item["name"] for item in list_res.json()["entries"]}
+            assert "loop_a" not in names
+            assert "loop_b" not in names
+            loop_res = await client.get(
+                "/api/workspace/file", params={"path": "loop_a"}, headers=DESKTOP_HEADERS
+            )
+            assert loop_res.status_code == 404
+
+        if sens_alias:
+            list_res = await client.get("/api/workspace/files", headers=DESKTOP_HEADERS)
+            assert list_res.status_code == 200
+            entries = {item["name"]: item for item in list_res.json()["entries"]}
+            assert entries[".env.alias"]["is_sensitive"] is True
+            alias_res = await client.get(
+                "/api/workspace/file", params={"path": ".env.alias"}, headers=DESKTOP_HEADERS
+            )
+            assert alias_res.status_code == 200
+            assert alias_res.json()["redacted"] is True
+            assert alias_res.json()["content"] is None
