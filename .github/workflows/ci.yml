@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Configure Git default branch
+        run: git config --global init.defaultBranch main
+
+      - name: Set up uv & Python 3.12
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "12.6.0"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: "frontend/pnpm-lock.yaml"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install frozen Python dependencies
+        run: uv sync --project backend --dev --frozen
+
+      - name: Install frozen Node dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+
+      - name: Run full verification gate
+        env:
+          RUFF_NO_CACHE: "true"
+        run: uv run --project backend python scripts/verify.py
+
+      - name: Check relative Markdown links in core docs
+        if: runner.os == 'Linux'
+        run: |
+          uv run --project backend python -B - << 'EOF'
+          import pathlib, re
+          docs = [
+              "README.md",
+              "docs/README.md",
+              "docs/specs/SPEC.md",
+              "docs/specs/BUSINESS.md",
+              "docs/specs/ARCHITECTURE.md",
+              "docs/specs/API.md",
+              "docs/operations/README.md",
+              "docs/operations/OPERATIONS.md",
+          ]
+          pat = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)")
+          broken = []
+          checked = 0
+          for d in docs:
+              text = pathlib.Path(d).read_text(encoding="utf-8")
+              for m in pat.findall(text):
+                  if m.startswith(("http://", "https://", "mailto:")):
+                      continue
+                  checked += 1
+                  if not (pathlib.Path(d).parent / m).resolve().exists():
+                      broken.append((d, m))
+          print(f"checked={checked} broken={len(broken)}", broken)
+          raise SystemExit(1 if broken else 0)
+          EOF

@@ -202,7 +202,22 @@ RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
 
 ---
 
-## 8. 回滚与维护触发
+## 8. CI / CD 自动化流水线（GitHub Actions）
+
+仓库已配置双工作流（见 `.github/workflows/`）：
+
+- **持续集成（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）**：
+  - **触发条件**：`push`（`main`）、`pull_request`（`main`）及手动触发（`workflow_dispatch`）；
+  - **运行矩阵**：`ubuntu-latest` + `windows-latest`（`fail-fast: false`）；
+  - **执行动作**：安装冻结依赖（`uv sync --project backend --dev --frozen` 与 `pnpm --dir frontend install --frozen-lockfile`）后运行全栈门禁 `scripts/verify.py`，并在 Linux runner 额外执行核心文档相对链接校验。
+- **桌面端打包与草稿发布（[.github/workflows/release.yml](../../.github/workflows/release.yml)）**：
+  - **触发条件**：推送 `v*` 标签或手动触发（`workflow_dispatch`）；
+  - **运行矩阵**：`ubuntu-latest`（构建 `.deb`）+ `windows-latest`（构建 `.exe` NSIS / `.msi`），依次执行 `scripts/build_sidecar.py` 与 `tauri build`；
+  - **产物保留与发布**：安装包作为 Workflow Artifacts 保留 14 天；若由 `v*` 标签触发，构建完成后自动创建/更新 GitHub Draft Release（`draft: true`）并附带全部安装包。
+
+---
+
+## 9. 回滚与维护触发
 
 - **代码与配置回滚**：仓库按功能阶段维护原子提交，可针对独立提交执行 `git revert <sha>` 回滚，并在回滚后重跑 `scripts/verify.py` 与 `scripts/build_sidecar.py`。
-- **更新触发**：当新增 CLI 参数、修改默认端口/Origin、调整构建脚本参数或变更数据落盘路径时，必须同步更新本手册与 [ARCHITECTURE.md](../specs/ARCHITECTURE.md)。
+- **更新触发**：当新增 CLI 参数、修改默认端口/Origin、调整构建脚本参数、修改 CI 工作流或变更数据落盘路径时，必须同步更新本手册与 [ARCHITECTURE.md](../specs/ARCHITECTURE.md)。

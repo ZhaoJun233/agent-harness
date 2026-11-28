@@ -1,5 +1,7 @@
 # Agent Harness — 本地多 Agent 并行隔离与真终端编排工作台
 
+[![CI](https://github.com/ZhaoJun233/agent-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/ZhaoJun233/agent-harness/actions/workflows/ci.yml)
+
 基于 **Tauri v2（零业务 Rust）+ React 19 (`xterm.js`) + Python 3.12 (`FastAPI` + `aiosqlite` WAL + `git worktree`)** 构建的本地多 CLI Agent 协作编排工作台。支持 `1~4` 个真终端分屏各自在独立 Git Worktree 隔离舱中并行执行任务、秒级嫁接 `node_modules` / `.env*`、自动验收与 1 轮带错自修、高危操作弹窗审批以及结构化红绿 Diff 审查合并。
 
 ## 1. 环境要求
@@ -49,6 +51,8 @@ cd frontend && pnpm dev
 ```bash
 uv run --project backend python scripts/verify.py
 ```
+
+远端 GitHub Actions CI（[ci.yml](./.github/workflows/ci.yml)）在每次推送 `main` 或发起 PR 时于 Ubuntu 与 Windows 双平台自动运行上述全量门禁；推送 `v*` 标签或手动触发 [release.yml](./.github/workflows/release.yml) 将自动构建 Sidecar 与各平台安装包并生成 Draft Release。
 
 打包独立桌面安装程序（先用 PyInstaller 构建单文件 Python Sidecar，再在**仓库根目录**执行 Tauri 打包）：
 
