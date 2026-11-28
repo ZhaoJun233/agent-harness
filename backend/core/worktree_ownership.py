@@ -10,8 +10,8 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from core.env_manifest import read_teardown_oid
-from core.git_ops import run_git
-from core.teardown_pointers import verify_teardown_pointers
+from core.git_ops import remove_dir_once_sync, run_git
+from core.teardown_pointers import dir_identity_sync, prepare_teardown_pointers
 from core.worktree_create import (
     RefQueryResult as RefQueryResult,
 )
@@ -72,6 +72,16 @@ async def verify_active_worktree_dir(
         raise _conflict(f"Worktree '{expected_wt}' failed gitdir ownership check")
 
 
+async def _verify_expected_branch_oid(
+    repo_base: Path, worktree_id: str, plan: TeardownPlan, run_git_fn: GitRunner
+) -> None:
+    if not plan.expected_branch_oid:
+        return
+    ref_res = await query_ref_state(repo_base, f"refs/heads/harness/{worktree_id}", run_git_fn)
+    if ref_res.state != "present" or ref_res.oid != plan.expected_branch_oid:
+        raise _conflict(f"Branch 'harness/{worktree_id}' changed during teardown")
+
+
 async def verify_backoff_teardown_target(
     repo_root: Path,
     worktree_id: str,
@@ -86,20 +96,11 @@ async def verify_backoff_teardown_target(
         return False
     expected_ref = f"refs/heads/harness/{worktree_id}"
     reg = await inspect_worktree_registration(repo_base, wt_path, expected_ref, run_git_fn)
-    valid_reg = (
-        reg.porcelain_ok
-        and reg.is_registered
-        and not reg.is_prunable
-        and not reg.is_locked
-        and not reg.ref_elsewhere
-        and reg.reg_ref == plan.expected_reg_ref
-    )
+    active = reg.porcelain_ok and reg.is_registered and not reg.is_prunable and not reg.is_locked
+    valid_reg = active and not reg.ref_elsewhere and reg.reg_ref == plan.expected_reg_ref
     if not valid_reg or not await _has_valid_gitfile(repo_base, wt_path, run_git_fn):
         raise _conflict(f"Worktree '{worktree_id}' registration changed during teardown")
-    if plan.expected_branch_oid:
-        ref_res = await query_ref_state(repo_base, expected_ref, run_git_fn)
-        if ref_res.state != "present" or ref_res.oid != plan.expected_branch_oid:
-            raise _conflict(f"Branch 'harness/{worktree_id}' changed during teardown")
+    await _verify_expected_branch_oid(repo_base, worktree_id, plan, run_git_fn)
     return True
 
 
@@ -123,17 +124,59 @@ async def _plan_absent_dir(
     )
 
 
+async def _attempt_registered_remove(
+    repo: Path, path: Path, plan: TeardownPlan, git: GitRunner
+) -> tuple[bool, str, tuple[int, int] | None]:
+    if not await verify_backoff_teardown_target(repo, path.name, path, plan, git):
+        return True, "", None
+    before_id = await asyncio.to_thread(dir_identity_sync, path)
+    await prepare_teardown_pointers(repo, path, git=git, allow_committed=True)
+    code, _, detail = await git(repo, ("worktree", "remove", "--force", str(path)), False)
+    if code == 0 or not await asyncio.to_thread(os.path.lexists, path):
+        return True, "", None
+    dot_git_exists = await asyncio.to_thread(os.path.lexists, path / ".git")
+    return False, detail, (None if dot_git_exists else before_id)
+
+
+async def _attempt_residual_remove(
+    repo: Path, path: Path, plan: TeardownPlan, dir_id: tuple[int, int], git: GitRunner
+) -> str | None:
+    repo_base = await asyncio.to_thread(repo.resolve)
+    if await asyncio.to_thread(has_redirected_worktree_segment_sync, repo_base, path.name):
+        raise _conflict(f"Worktree '{path.name}' redirected")
+    if not await asyncio.to_thread(os.path.lexists, path):
+        return None
+    same_dir = await asyncio.to_thread(dir_identity_sync, path) == dir_id
+    dot_git_gone = not await asyncio.to_thread(os.path.lexists, path / ".git")
+    ref_name = f"refs/heads/harness/{path.name}"
+    reg = await inspect_worktree_registration(repo_base, path, ref_name, git)
+    unregistered = reg.porcelain_ok and not reg.is_registered and not reg.ref_elsewhere
+    if not (same_dir and dot_git_gone and unregistered):
+        raise _conflict(f"Worktree '{path.name}' registration changed during teardown")
+    await _verify_expected_branch_oid(repo_base, path.name, plan, git)
+    await prepare_teardown_pointers(repo, path, git=git, allow_committed=False)
+    try:
+        await asyncio.to_thread(remove_dir_once_sync, path)
+    except OSError as exc:
+        return str(exc)
+    return None
+
+
 async def remove_git_worktree_with_backoff(
     repo: Path, path: Path, plan: TeardownPlan, git: GitRunner
 ) -> None:
     detail = ""
+    partial_dir_id: tuple[int, int] | None = None
     for attempt in range(WT_REMOVE_RETRIES):
-        if not await verify_backoff_teardown_target(repo, path.name, path, plan, git):
-            return
-        await verify_teardown_pointers(repo, path, allow_graft=False, git=git)
-        code, _, detail = await git(repo, ("worktree", "remove", "--force", str(path)), False)
-        if code == 0 or not await asyncio.to_thread(os.path.lexists, path):
-            return
+        if partial_dir_id is not None:
+            err = await _attempt_residual_remove(repo, path, plan, partial_dir_id, git)
+            if err is None or not await asyncio.to_thread(os.path.lexists, path):
+                return
+            detail = err
+        else:
+            done, detail, partial_dir_id = await _attempt_registered_remove(repo, path, plan, git)
+            if done:
+                return
         if attempt + 1 < WT_REMOVE_RETRIES:
             await asyncio.sleep(0.08 * (attempt + 1))
     raise _conflict(detail.strip() or f"Failed to remove git worktree '{path}'")

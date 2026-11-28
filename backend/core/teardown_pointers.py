@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import stat
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,6 +12,37 @@ from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 
 if TYPE_CHECKING:
     from core.worktree_registration import GitRunner
+
+
+def unlink_pointer_sync(path: str | Path) -> bool:
+    if os.path.islink(path):
+        if os.name == "nt":
+            if os.path.isdir(path):
+                os.rmdir(path)
+            else:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    os.rmdir(path)
+        else:
+            os.unlink(path)
+        return True
+    if os.path.isjunction(path):
+        os.rmdir(path)
+        return True
+    return False
+
+
+def dir_identity_sync(path: Path) -> tuple[int, int] | None:
+    if os.path.islink(path) or os.path.isjunction(path):
+        return None
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st.st_mode) or st.st_ino == 0:
+        return None
+    return (st.st_dev, st.st_ino)
 
 
 def _norm_path(path: Path) -> str:
@@ -53,37 +86,43 @@ def _points_inside_wt_sync(path: Path, wt_resolved: Path) -> bool:
         return False
     try:
         resolved = target.resolve(strict=False)
-    except OSError:
+    except (OSError, RuntimeError):
         return False
     return resolved.is_relative_to(wt_resolved)
 
 
-def _is_permitted_pointer_sync(repo: Path, wt: Path, path: Path, allow_node: bool) -> bool:
-    if allow_node and _is_repo_node_modules_pointer_sync(repo, wt, path):
-        return True
-    return _points_inside_wt_sync(path, wt.resolve())
-
-
-def _collect_external_pointers_sync(
+def _scan_pointers_sync(
     repo: Path, wt: Path, allow_graft: bool
-) -> list[tuple[Path, str, bool]]:
+) -> tuple[list[tuple[Path, str, bool]], list[Path]]:
     manifest, valid = read_manifest_sync(manifest_path(repo, wt.name))
     allow_node = allow_graft and (
         not valid or not manifest.links_known or "node_modules" in manifest.links
     )
+    wt_resolved = wt.resolve()
     external: list[tuple[Path, str, bool]] = []
+    internal: list[Path] = []
     pending = [wt]
     while pending:
         with os.scandir(pending.pop()) as entries:
             for entry in entries:
                 path = Path(entry.path)
                 if entry.is_symlink() or os.path.isjunction(path):
-                    if not _is_permitted_pointer_sync(repo, wt, path, allow_node):
+                    if allow_node and _is_repo_node_modules_pointer_sync(repo, wt, path):
+                        continue
+                    if _points_inside_wt_sync(path, wt_resolved):
+                        internal.append(path)
+                    else:
                         rel = path.relative_to(wt).as_posix()
                         external.append((path, rel, os.path.isjunction(path)))
                 elif entry.is_dir(follow_symlinks=False):
                     pending.append(path)
-    return external
+    return external, internal
+
+
+def _unlink_pointers_sync(pointers: Sequence[Path]) -> None:
+    # 先于 git worktree remove 断开内部指针，防 Windows 目标先删后悬空 Junction 失败
+    for ptr in sorted(pointers, key=lambda p: len(p.parts), reverse=True):
+        unlink_pointer_sync(ptr)
 
 
 def _parse_head_symlinks(ls_tree_out: str) -> frozenset[str]:
@@ -118,18 +157,48 @@ async def _verify_committed_symlinks(
             raise HarnessError(ErrorCode.CONFLICT, f"Unmanaged pointer: {ptr_path}", HTTP_CONFLICT)
 
 
+async def _verify_external_pointers(
+    wt: Path, external: list[tuple[Path, str, bool]], git: GitRunner | None, allow_committed: bool
+) -> None:
+    if not external:
+        return
+    if not allow_committed:
+        raise HarnessError(
+            ErrorCode.CONFLICT, f"Unmanaged pointer: {external[0][0]}", HTTP_CONFLICT
+        )
+    if git is None:
+        from core.git_ops import run_git
+
+        git = run_git
+    await _verify_committed_symlinks(wt, external, git)
+
+
 async def verify_teardown_pointers(
     repo: Path, wt: Path, allow_graft: bool, git: GitRunner | None = None
 ) -> None:
     try:
-        external = await asyncio.to_thread(_collect_external_pointers_sync, repo, wt, allow_graft)
+        external, _ = await asyncio.to_thread(_scan_pointers_sync, repo, wt, allow_graft)
     except OSError as exc:
         raise HarnessError(
             ErrorCode.CONFLICT, f"Cannot verify pointers: {exc}", HTTP_CONFLICT
         ) from exc
-    if external:
-        if git is None:
-            from core.git_ops import run_git
+    await _verify_external_pointers(wt, external, git, allow_committed=True)
 
-            git = run_git
-        await _verify_committed_symlinks(wt, external, git)
+
+async def prepare_teardown_pointers(
+    repo: Path, wt: Path, git: GitRunner | None = None, allow_committed: bool = True
+) -> None:
+    try:
+        external, internal = await asyncio.to_thread(_scan_pointers_sync, repo, wt, False)
+    except OSError as exc:
+        raise HarnessError(
+            ErrorCode.CONFLICT, f"Cannot verify pointers: {exc}", HTTP_CONFLICT
+        ) from exc
+    await _verify_external_pointers(wt, external, git, allow_committed=allow_committed)
+    if internal:
+        try:
+            await asyncio.to_thread(_unlink_pointers_sync, internal)
+        except OSError as exc:
+            raise HarnessError(
+                ErrorCode.CONFLICT, f"Cannot unlink pointer: {exc}", HTTP_CONFLICT
+            ) from exc

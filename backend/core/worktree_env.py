@@ -23,6 +23,7 @@ from core.env_manifest import (
     is_private_env_name as is_private_env_name,
 )
 from core.teardown_pointers import is_repo_node_modules_pointer_sync
+from core.teardown_pointers import unlink_pointer_sync as unlink_pointer_sync
 from models.errors import ErrorCode, HarnessError
 
 UNGRAFT_MAX_RETRIES = 4
@@ -31,25 +32,6 @@ WIN_CREATE_NO_WINDOW = 0x08000000
 
 def _is_link_or_junction(path: Path) -> bool:
     return os.path.islink(path) or os.path.isjunction(path)
-
-
-def unlink_pointer_sync(path: str | Path) -> bool:
-    if os.path.islink(path):
-        if os.name == "nt":
-            if os.path.isdir(path):
-                os.rmdir(path)
-            else:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    os.rmdir(path)
-        else:
-            os.unlink(path)
-        return True
-    if os.path.isjunction(path):
-        os.rmdir(path)
-        return True
-    return False
 
 
 def _copy_local_env_files_sync(repo_root: Path, worktree_path: Path) -> list[str]:

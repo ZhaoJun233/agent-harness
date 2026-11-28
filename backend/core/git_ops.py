@@ -185,7 +185,7 @@ def _on_rm_error(func: object, path: str, exc: BaseException) -> None:
         func(path)
 
 
-def _rmtree_sync(target: Path) -> None:
+def remove_dir_once_sync(target: Path) -> None:
     if not os.path.lexists(target) or unlink_pointer_sync(target):
         return
     shutil.rmtree(target, onexc=_on_rm_error)
@@ -194,7 +194,7 @@ def _rmtree_sync(target: Path) -> None:
 async def force_remove_dir(target: Path) -> None:
     for attempt in range(REMOVE_MAX_RETRIES):
         try:
-            await asyncio.to_thread(_rmtree_sync, target)
+            await asyncio.to_thread(remove_dir_once_sync, target)
             return
         except OSError:
             if attempt + 1 == REMOVE_MAX_RETRIES:
