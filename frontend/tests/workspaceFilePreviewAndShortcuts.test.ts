@@ -1,0 +1,238 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FilePreviewPane } from "../src/components/FilePreviewPane";
+import { shouldTriggerF2Rename, useWorkbenchShortcuts } from "../src/hooks/useWorkbenchShortcuts";
+import { parseInlineMarkdown, parseMarkdownBlocks } from "../src/types/markdownPreview";
+import type { WorkspaceFilePreviewResponse } from "../src/types/requests";
+import { hasPrintableTerminalOutput } from "../src/types/terminalThemes";
+
+function ShortcutHarness(props: {
+  readonly hasOpenContextMenu: boolean;
+  readonly isRenaming: boolean;
+  readonly hasSecurityModal?: boolean;
+  readonly hasNonSecurityModal: boolean;
+  readonly modalBusy?: boolean;
+  readonly isRightPanelOpen: boolean;
+  readonly onToggleSidebar: () => void;
+  readonly onToggleRightPanel: () => void;
+  readonly onCycleTheme: () => void;
+  readonly onStartRenameFocused: () => void;
+  readonly onCloseContextMenu: () => void;
+  readonly onCancelRename: () => void;
+  readonly onCloseModals: () => void;
+  readonly onCloseRightPanel: () => void;
+}) {
+  useWorkbenchShortcuts(props);
+  return createElement(
+    "div",
+    null,
+    createElement("input", { id: "plain-input" }),
+    createElement("div", { className: "xterm" }, createElement("div", { id: "term-inner" })),
+    createElement(
+      "div",
+      { "data-workspace-sidebar": "true" },
+      createElement("div", { id: "sidebar-row", tabIndex: 0 }),
+    ),
+    createElement("div", { id: "outside-btn", tabIndex: 0 }),
+  );
+}
+
+describe("workspaceFilePreviewAndShortcuts", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it("handles Ctrl+B / Ctrl+J / Ctrl+Shift+L / F2 guards and Escape layering", async () => {
+    const callbacks = {
+      onToggleSidebar: vi.fn(),
+      onToggleRightPanel: vi.fn(),
+      onCycleTheme: vi.fn(),
+      onStartRenameFocused: vi.fn(),
+      onCloseContextMenu: vi.fn(),
+      onCancelRename: vi.fn(),
+      onCloseModals: vi.fn(),
+      onCloseRightPanel: vi.fn(),
+    };
+
+    await act(async () =>
+      root.render(
+        createElement(ShortcutHarness, {
+          hasOpenContextMenu: false,
+          isRenaming: false,
+          hasNonSecurityModal: false,
+          isRightPanelOpen: true,
+          ...callbacks,
+        }),
+      ),
+    );
+
+    const inputEl = container.querySelector("#plain-input");
+    const xtermInner = container.querySelector("#term-inner");
+    const rowEl = container.querySelector("#sidebar-row");
+    const outsideEl = container.querySelector("#outside-btn");
+    expect(shouldTriggerF2Rename(inputEl)).toBe(false);
+    expect(shouldTriggerF2Rename(xtermInner)).toBe(false);
+    expect(shouldTriggerF2Rename(outsideEl)).toBe(false);
+    expect(shouldTriggerF2Rename(rowEl)).toBe(true);
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true }),
+      );
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true }),
+      );
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "L", ctrlKey: true, shiftKey: true, bubbles: true }),
+      );
+      rowEl?.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+
+    expect(callbacks.onToggleSidebar).toHaveBeenCalledTimes(1);
+    expect(callbacks.onToggleRightPanel).toHaveBeenCalledTimes(1);
+    expect(callbacks.onCycleTheme).toHaveBeenCalledTimes(1);
+    expect(callbacks.onStartRenameFocused).toHaveBeenCalledTimes(1);
+    expect(callbacks.onCloseRightPanel).toHaveBeenCalledTimes(1);
+
+    await act(async () =>
+      root.render(
+        createElement(ShortcutHarness, {
+          hasOpenContextMenu: false,
+          isRenaming: false,
+          hasSecurityModal: true,
+          hasNonSecurityModal: true,
+          modalBusy: true,
+          isRightPanelOpen: true,
+          ...callbacks,
+        }),
+      ),
+    );
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(callbacks.onCloseModals).not.toHaveBeenCalled();
+    expect(callbacks.onCloseRightPanel).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores ANSI VT control sequences when checking first printable terminal output", () => {
+    const esc = String.fromCharCode(0x1b);
+    expect(hasPrintableTerminalOutput(`${esc}[?25l${esc}]0;ConPTY${String.fromCharCode(7)}`)).toBe(
+      false,
+    );
+    expect(hasPrintableTerminalOutput(`${esc}[32mhello${esc}[0m\r\n`)).toBe(true);
+  });
+
+  it("parses inline bold, inline code, and ordered markdown lists safely", () => {
+    const tokens = parseInlineMarkdown("Supports **read-only** `file` preview");
+    expect(tokens.some((t) => t.kind === "bold" && t.value === "read-only")).toBe(true);
+    expect(tokens.some((t) => t.kind === "code" && t.value === "file")).toBe(true);
+    const blocks = parseMarkdownBlocks("1. First item\n2. Second item");
+    expect(blocks[0]).toEqual({
+      kind: "list",
+      ordered: true,
+      items: ["First item", "Second item"],
+    });
+  });
+
+  it("renders redacted guard, binary/truncation notices, safe Markdown toggle, and terminal path insertion", async () => {
+    const redactedPreview: WorkspaceFilePreviewResponse = {
+      rel_path: ".env.local",
+      worktree_id: null,
+      size: 64,
+      line_count: 0,
+      is_binary: false,
+      redacted: true,
+      truncated: false,
+      language_hint: "plaintext",
+      content: null,
+    };
+    const onInsert = vi.fn();
+
+    await act(async () =>
+      root.render(
+        createElement(FilePreviewPane, {
+          preview: redactedPreview,
+          loading: false,
+          onInsertToTerminal: onInsert,
+        }),
+      ),
+    );
+    expect(container.textContent).toContain("敏感凭据文件已受保护脱敏");
+    const insertBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("插入聚焦终端"),
+    );
+    await act(async () => {
+      insertBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(onInsert).toHaveBeenCalledWith(".env.local");
+
+    const mdPreview: WorkspaceFilePreviewResponse = {
+      rel_path: "README.md",
+      worktree_id: "wt-1",
+      size: 1024,
+      line_count: 3,
+      is_binary: false,
+      redacted: false,
+      truncated: true,
+      language_hint: "markdown",
+      content: "# Title\n\n<script>alert(1)</script>\n```ts\nconst x = 1;\n```",
+    };
+    await act(async () =>
+      root.render(
+        createElement(FilePreviewPane, {
+          preview: mdPreview,
+          loading: false,
+          onInsertToTerminal: onInsert,
+        }),
+      ),
+    );
+    expect(container.textContent).toContain("256 KB / 2000 行只读上限");
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.textContent).toContain("<script>alert(1)</script>");
+
+    const rawToggle = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("原文"),
+    );
+    await act(async () => {
+      rawToggle?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("# Title");
+
+    const binaryPreview: WorkspaceFilePreviewResponse = {
+      rel_path: "assets/logo.png",
+      worktree_id: null,
+      size: 4096,
+      line_count: 0,
+      is_binary: true,
+      redacted: false,
+      truncated: false,
+      language_hint: "plaintext",
+      content: null,
+    };
+    await act(async () =>
+      root.render(
+        createElement(FilePreviewPane, {
+          preview: binaryPreview,
+          loading: false,
+          onInsertToTerminal: onInsert,
+        }),
+      ),
+    );
+    expect(container.textContent).toContain("二进制文件");
+  });
+});

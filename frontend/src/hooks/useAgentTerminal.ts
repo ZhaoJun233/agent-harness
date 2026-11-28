@@ -1,8 +1,17 @@
 import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
+import { type ITheme, Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createTerminalSocket } from "../services/wsClient";
+import { createTerminalSocket, type TerminalSocketHandle } from "../services/wsClient";
 import type { WsConnectionState } from "../types/protocol";
+import { hasPrintableTerminalOutput, WARM_DARK_XTERM_THEME } from "../types/terminalThemes";
+
+export interface UseAgentTerminalOptions {
+  readonly agentId: string;
+  readonly activePid: number | null;
+  readonly xtermTheme?: ITheme;
+  readonly fontSize?: number;
+  readonly onRegisterWriter?: (agentId: string, writer: ((text: string) => void) | null) => void;
+}
 
 function fallbackExecCopy(text: string): boolean {
   const area = document.createElement("textarea");
@@ -77,9 +86,17 @@ function handleCopyKey(term: Terminal, event: KeyboardEvent, isAlive: () => bool
   return true;
 }
 
+function isWorkbenchGlobalChord(event: KeyboardEvent): boolean {
+  const mod = event.ctrlKey || event.metaKey;
+  if (!mod || event.altKey) return false;
+  const key = event.key.toLowerCase();
+  return (!event.shiftKey && (key === "b" || key === "j")) || (event.shiftKey && key === "l");
+}
+
 function attachSmartKeyHandler(term: Terminal, isAlive: () => boolean): void {
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
+    if (isWorkbenchGlobalChord(event)) return false;
     if (event.key.toLowerCase() === "c") return handleCopyKey(term, event, isAlive);
     if (isPasteChord(event)) {
       // 交由浏览器原生 paste 事件触发 xterm 括号粘贴，避免双重发送
@@ -89,11 +106,24 @@ function attachSmartKeyHandler(term: Terminal, isAlive: () => boolean): void {
   });
 }
 
-export function useAgentTerminal(agentId: string, activePid: number | null) {
+export function useAgentTerminal(options: UseAgentTerminalOptions) {
+  const {
+    agentId,
+    activePid,
+    xtermTheme = WARM_DARK_XTERM_THEME,
+    fontSize = 13,
+    onRegisterWriter,
+  } = options;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
+  const socketRef = useRef<TerminalSocketHandle | null>(null);
   const fitAndSendRef = useRef<((forceSend: boolean) => void) | null>(null);
+  const initialThemeRef = useRef<ITheme>(xtermTheme);
+  const initialFontSizeRef = useRef<number>(fontSize);
+  const hasOutputRef = useRef(false);
+  const prevPidRef = useRef<number | null>(activePid);
   const [wsStatus, setWsStatus] = useState<WsConnectionState>("connecting");
+  const [hasOutput, setHasOutput] = useState(false);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -101,15 +131,10 @@ export function useAgentTerminal(agentId: string, activePid: number | null) {
 
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 13,
+      fontSize: initialFontSizeRef.current,
       fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
       scrollback: 5000,
-      theme: {
-        background: "#020617",
-        foreground: "#e2e8f0",
-        cursor: "#38bdf8",
-        selectionBackground: "#1e3a5f",
-      },
+      theme: initialThemeRef.current,
     });
     let disposed = false;
     const fitAddon = new FitAddon();
@@ -140,6 +165,10 @@ export function useAgentTerminal(agentId: string, activePid: number | null) {
     const socket = createTerminalSocket({
       agentId,
       onData: (chunk) => {
+        if (!hasOutputRef.current && hasPrintableTerminalOutput(chunk)) {
+          hasOutputRef.current = true;
+          setHasOutput(true);
+        }
         term.write(chunk);
       },
       onStatusChange: setWsStatus,
@@ -150,6 +179,7 @@ export function useAgentTerminal(agentId: string, activePid: number | null) {
         fitAndSend(true);
       },
     });
+    socketRef.current = socket;
 
     const inputDisp = term.onData((data) => {
       socket.sendInput(data);
@@ -170,6 +200,7 @@ export function useAgentTerminal(agentId: string, activePid: number | null) {
     return () => {
       disposed = true;
       fitAndSendRef.current = null;
+      socketRef.current = null;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       inputDisp.dispose();
@@ -180,14 +211,38 @@ export function useAgentTerminal(agentId: string, activePid: number | null) {
   }, [agentId]);
 
   useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.theme = xtermTheme;
+    term.options.fontSize = fontSize;
+    fitAndSendRef.current?.(true);
+  }, [fontSize, xtermTheme]);
+
+  useEffect(() => {
+    if (!onRegisterWriter) return;
+    onRegisterWriter(agentId, (text: string) => {
+      socketRef.current?.sendInput(text);
+      termRef.current?.focus();
+    });
+    return () => onRegisterWriter(agentId, null);
+  }, [agentId, onRegisterWriter]);
+
+  useEffect(() => {
+    if (activePid !== null && activePid !== prevPidRef.current) {
+      hasOutputRef.current = false;
+      setHasOutput(false);
+    }
+    prevPidRef.current = activePid;
     if (activePid !== null) {
       fitAndSendRef.current?.(true);
     }
   }, [activePid]);
 
   const clearTerminal = useCallback((): void => {
+    hasOutputRef.current = false;
+    setHasOutput(false);
     termRef.current?.clear();
   }, []);
 
-  return { containerRef, wsStatus, clearTerminal };
+  return { containerRef, wsStatus, hasOutput, clearTerminal };
 }

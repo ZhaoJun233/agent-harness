@@ -1,16 +1,95 @@
 @import "tailwindcss";
 
+@theme {
+  --text-2xs: 0.6875rem;
+  --text-3xs: 0.625rem;
+}
+
+:root,
+[data-theme="dark"] {
+  --bg-canvas: #0c0a09;
+  --bg-sidebar: #110f0e;
+  --bg-chrome: #131110;
+  --bg-card: #171513;
+  --bg-elevated: #201d1a;
+  --bg-terminal: #090807;
+  --border-hairline: #24211e;
+  --border-subtle: #332e2a;
+  --text-primary: #fafaf9;
+  --text-secondary: #a8a29e;
+  --text-muted: #78716c;
+  --cta-primary-bg: #fafaf9;
+  --cta-primary-fg: #0c0a09;
+  --state-running: #38bdf8;
+  --state-completed: #34d399;
+  --state-warning: #f59e0b;
+  --state-verifying: #818cf8;
+  --state-danger: #fca5a5;
+  --cta-danger-bg: #2e1414;
+  --diff-add-bg: rgba(52, 211, 153, 0.12);
+  --diff-del-bg: rgba(239, 68, 68, 0.12);
+  --overlay-scrim: rgba(0, 0, 0, 0.72);
+  --scrollbar-thumb: #332e2a;
+  --scrollbar-track: #110f0e;
+  color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --bg-canvas: #fafaf9;
+  --bg-sidebar: #f5f5f4;
+  --bg-chrome: #ffffff;
+  --bg-card: #ffffff;
+  --bg-elevated: #f5f5f4;
+  --bg-terminal: #fcfbf9;
+  --border-hairline: #e7e5e4;
+  --border-subtle: #d6d3d1;
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --text-muted: #78716c;
+  --cta-primary-bg: #1c1917;
+  --cta-primary-fg: #fafaf9;
+  --state-running: #0284c7;
+  --state-completed: #059669;
+  --state-warning: #d97706;
+  --state-verifying: #4f46e5;
+  --state-danger: #dc2626;
+  --cta-danger-bg: #fef2f2;
+  --diff-add-bg: rgba(5, 150, 105, 0.1);
+  --diff-del-bg: rgba(220, 38, 38, 0.1);
+  --overlay-scrim: rgba(28, 25, 23, 0.36);
+  --scrollbar-thumb: #d6d3d1;
+  --scrollbar-track: #f5f5f4;
+  color-scheme: light;
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
-    background-color: #020617;
-    color: #f1f5f9;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: "Inter", "Noto Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #334155 #0f172a;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--state-running);
+    outline-offset: 1px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
   }
 }

@@ -9,9 +9,14 @@ import {
   DirectoryEntrySchema,
   NonBlankStrSchema,
   SafeIdSchema,
+  type TaskSpec,
   TaskSpecSchema,
   WorkspaceInfoSchema,
 } from "./protocol";
+
+export type TaskFormMode =
+  | { readonly kind: "create" }
+  | { readonly kind: "retry"; readonly task: TaskSpec };
 
 function validateCustomCmdRule(
   presetId: CliPresetId | undefined,
@@ -196,3 +201,40 @@ export type ResolveApprovalRequest = z.infer<typeof ResolveApprovalRequestSchema
 export const TaskListResponseSchema = z.array(TaskSpecSchema).readonly();
 export const PresetListResponseSchema = z.array(CliPresetStatusSchema).readonly();
 export const ApprovalListResponseSchema = z.array(ApprovalRequestSchema).readonly();
+
+export const WorkspaceFileEntrySchema = z
+  .object({
+    name: z.string(),
+    rel_path: z.string(),
+    is_dir: z.boolean(),
+    size: z.number().int().nonnegative(),
+    is_sensitive: z.boolean(),
+    is_ignored: z.boolean(),
+  })
+  .readonly();
+export type WorkspaceFileEntry = z.infer<typeof WorkspaceFileEntrySchema>;
+
+export const WorkspaceFilesResponseSchema = z
+  .object({
+    root_label: z.string(),
+    worktree_id: z.string().nullable(),
+    current_rel_path: z.string(),
+    entries: z.array(WorkspaceFileEntrySchema).readonly(),
+  })
+  .readonly();
+export type WorkspaceFilesResponse = z.infer<typeof WorkspaceFilesResponseSchema>;
+
+export const WorkspaceFilePreviewResponseSchema = z
+  .object({
+    rel_path: z.string(),
+    worktree_id: z.string().nullable(),
+    size: z.number().int().nonnegative(),
+    line_count: z.number().int().nonnegative(),
+    is_binary: z.boolean(),
+    redacted: z.boolean(),
+    truncated: z.boolean(),
+    language_hint: z.string(),
+    content: z.string().nullable(),
+  })
+  .readonly();
+export type WorkspaceFilePreviewResponse = z.infer<typeof WorkspaceFilePreviewResponseSchema>;

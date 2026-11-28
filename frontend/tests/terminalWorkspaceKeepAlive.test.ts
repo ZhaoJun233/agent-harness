@@ -1,0 +1,207 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TerminalWorkspace } from "../src/components/TerminalWorkspace";
+import { useLayoutPreferences } from "../src/hooks/useLayoutPreferences";
+import { clampTerminalFontSize, isSlotVisibleInWorkspace } from "../src/hooks/useWorkbenchLayout";
+import type { AgentSlotState } from "../src/types/protocol";
+import { WARM_DARK_XTERM_THEME, WARM_LIGHT_XTERM_THEME } from "../src/types/terminalThemes";
+
+const termMocks = vi.hoisted(() => ({
+  socketDispose: vi.fn(),
+  socketCtor: vi.fn(),
+  fitFn: vi.fn(),
+  termDispose: vi.fn(),
+  optionsList: [] as Array<{ theme?: unknown; fontSize?: number }>,
+}));
+
+vi.mock("@xterm/xterm", () => ({
+  Terminal: class MockTerminal {
+    cols = 80;
+    rows = 24;
+    options: { theme?: unknown; fontSize?: number } = {};
+    constructor() {
+      termMocks.optionsList.push(this.options);
+    }
+    loadAddon(): void {}
+    attachCustomKeyEventHandler(): void {}
+    open(): void {}
+    write(): void {}
+    clear(): void {}
+    reset(): void {}
+    hasSelection(): boolean {
+      return false;
+    }
+    getSelection(): string {
+      return "";
+    }
+    clearSelection(): void {}
+    focus(): void {}
+    onData() {
+      return { dispose: () => {} };
+    }
+    dispose(): void {
+      termMocks.termDispose();
+    }
+  },
+}));
+
+vi.mock("@xterm/addon-fit", () => ({
+  FitAddon: class MockFitAddon {
+    fit(): void {
+      termMocks.fitFn();
+    }
+  },
+}));
+
+vi.mock("../src/services/wsClient", () => ({
+  createTerminalSocket: (opts: unknown) => {
+    termMocks.socketCtor(opts);
+    return {
+      sendInput: vi.fn(),
+      sendResize: vi.fn(),
+      dispose: termMocks.socketDispose,
+    };
+  },
+}));
+
+const demoSlots: readonly AgentSlotState[] = [
+  {
+    agent_id: "agent-1",
+    status: "RUNNING",
+    pid: 111,
+    current_task_id: null,
+    preset_id: "codex",
+    worktree_id: null,
+    worktree_path: null,
+    last_error: null,
+  },
+  {
+    agent_id: "agent-2",
+    status: "IDLE",
+    pid: null,
+    current_task_id: null,
+    preset_id: "claude",
+    worktree_id: null,
+    worktree_path: null,
+    last_error: null,
+  },
+];
+
+function WorkspaceHarness({
+  expandedAgentId,
+  themeKind,
+}: {
+  readonly expandedAgentId: string | null;
+  readonly themeKind: "dark" | "light";
+}) {
+  const layout = useLayoutPreferences();
+  return createElement(TerminalWorkspace, {
+    currentRepo: "E:/repo",
+    slots: demoSlots,
+    aliases: { "agent-1": "前端助手" },
+    layout,
+    focusedAgentId: "agent-1",
+    expandedAgentId,
+    renamingAgentId: null,
+    busyKeys: new Set<string>(),
+    canStartManual: true,
+    xtermTheme: themeKind === "dark" ? WARM_DARK_XTERM_THEME : WARM_LIGHT_XTERM_THEME,
+    onFocusAgent: () => {},
+    onToggleExpandPane: () => {},
+    onStartRename: () => {},
+    onCommitRename: () => {},
+    onCancelRename: () => {},
+    onRegisterWriter: () => {},
+    onStartManual: () => {},
+    onKill: () => {},
+    onInspect: () => {},
+  });
+}
+
+describe("terminalWorkspaceKeepAlive", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe(): void {}
+        disconnect(): void {}
+      },
+    );
+    window.localStorage.clear();
+    termMocks.socketDispose.mockClear();
+    termMocks.socketCtor.mockClear();
+    termMocks.fitFn.mockClear();
+    termMocks.termDispose.mockClear();
+    termMocks.optionsList.length = 0;
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+
+  it("computes slot visibility for tabs/grid/expand and clamps fontSize", () => {
+    expect(clampTerminalFontSize(8)).toBe(11);
+    expect(clampTerminalFontSize(22)).toBe(16);
+    expect(
+      isSlotVisibleInWorkspace("agent-2", {
+        viewMode: "tabs",
+        expandedAgentId: null,
+        focusedAgentId: "agent-1",
+        forceTabs: false,
+      }),
+    ).toBe(false);
+    expect(
+      isSlotVisibleInWorkspace("agent-2", {
+        viewMode: "grid",
+        expandedAgentId: "agent-2",
+        focusedAgentId: "agent-1",
+        forceTabs: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("keeps PTY/WS alive across grid/tabs switch, pane zoom, font resize, and theme switch", async () => {
+    await act(async () =>
+      root.render(createElement(WorkspaceHarness, { expandedAgentId: null, themeKind: "dark" })),
+    );
+    expect(termMocks.socketCtor).toHaveBeenCalledTimes(2);
+
+    const tabsBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("标签模式"),
+    );
+    await act(async () => {
+      tabsBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    const slot2Wrap = container.querySelector('[data-slot-id="agent-2"]') as HTMLElement | null;
+    expect(slot2Wrap?.className).toContain("hidden");
+    expect(slot2Wrap?.inert).toBe(true);
+    expect(termMocks.socketDispose).not.toHaveBeenCalled();
+
+    const plusBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "A+",
+    );
+    await act(async () => {
+      plusBtn?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(termMocks.optionsList[0]?.fontSize).toBe(14);
+
+    await act(async () =>
+      root.render(
+        createElement(WorkspaceHarness, { expandedAgentId: "agent-1", themeKind: "light" }),
+      ),
+    );
+    expect(termMocks.optionsList[0]?.theme).toEqual(WARM_LIGHT_XTERM_THEME);
+    expect(termMocks.socketDispose).not.toHaveBeenCalled();
+  });
+});

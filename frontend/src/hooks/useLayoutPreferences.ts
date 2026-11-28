@@ -1,0 +1,108 @@
+import { useCallback, useState } from "react";
+
+const LAYOUT_PREFS_KEY = "ah.layoutPrefs.v1";
+
+export type InspectorTab = "files" | "diff" | "log";
+export type TerminalViewMode = "grid" | "tabs";
+
+export interface LayoutPreferences {
+  readonly sidebarOpen: boolean;
+  readonly sidebarWidth: number;
+  readonly rightPanelOpen: boolean;
+  readonly rightPanelWidth: number;
+  readonly activeInspectorTab: InspectorTab;
+  readonly expandedWorkspaceTree: boolean;
+  readonly expandedRecentWorkspaces: boolean;
+  readonly expandedTaskBoard: boolean;
+  readonly expandedAgentIds: readonly string[];
+  readonly viewMode: TerminalViewMode;
+  readonly terminalFontSize: number;
+}
+
+export const DEFAULT_LAYOUT_PREFS: LayoutPreferences = {
+  sidebarOpen: true,
+  sidebarWidth: 280,
+  rightPanelOpen: false,
+  rightPanelWidth: 440,
+  activeInspectorTab: "diff",
+  expandedWorkspaceTree: true,
+  expandedRecentWorkspaces: false,
+  expandedTaskBoard: true,
+  expandedAgentIds: [],
+  viewMode: "grid",
+  terminalFontSize: 13,
+};
+
+export function clampNumber(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function readBool(val: unknown, fallback: boolean): boolean {
+  return typeof val === "boolean" ? val : fallback;
+}
+
+function readTab(val: unknown): InspectorTab {
+  return val === "files" || val === "diff" || val === "log" ? val : "diff";
+}
+
+function readLayoutPrefs(): LayoutPreferences {
+  try {
+    const raw = window.localStorage.getItem(LAYOUT_PREFS_KEY);
+    if (!raw) return DEFAULT_LAYOUT_PREFS;
+    const p = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      sidebarOpen: readBool(p.sidebarOpen, DEFAULT_LAYOUT_PREFS.sidebarOpen),
+      sidebarWidth: clampNumber(Number(p.sidebarWidth ?? 280), 240, 420),
+      rightPanelOpen: readBool(p.rightPanelOpen, DEFAULT_LAYOUT_PREFS.rightPanelOpen),
+      rightPanelWidth: clampNumber(Number(p.rightPanelWidth ?? 440), 320, 680),
+      activeInspectorTab: readTab(p.activeInspectorTab),
+      expandedWorkspaceTree: readBool(p.expandedWorkspaceTree, true),
+      expandedRecentWorkspaces: readBool(p.expandedRecentWorkspaces, false),
+      expandedTaskBoard: readBool(p.expandedTaskBoard, true),
+      expandedAgentIds: Array.isArray(p.expandedAgentIds)
+        ? p.expandedAgentIds.filter((item): item is string => typeof item === "string")
+        : [],
+      viewMode: p.viewMode === "tabs" ? "tabs" : "grid",
+      terminalFontSize: clampNumber(Number(p.terminalFontSize ?? 13), 11, 16),
+    };
+  } catch {
+    return DEFAULT_LAYOUT_PREFS;
+  }
+}
+
+export function useLayoutPreferences() {
+  const [prefs, setPrefs] = useState<LayoutPreferences>(readLayoutPrefs);
+
+  const patchPrefs = useCallback(
+    (updater: (prev: LayoutPreferences) => LayoutPreferences): void => {
+      setPrefs((prev) => {
+        const next = updater(prev);
+        try {
+          window.localStorage.setItem(LAYOUT_PREFS_KEY, JSON.stringify(next));
+        } catch {
+          // 忽略受限存储异常
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const toggleAgentExpanded = useCallback(
+    (agentId: string): void => {
+      patchPrefs((prev) => {
+        const exists = prev.expandedAgentIds.includes(agentId);
+        const expandedAgentIds = exists
+          ? prev.expandedAgentIds.filter((id) => id !== agentId)
+          : [...prev.expandedAgentIds, agentId];
+        return { ...prev, expandedAgentIds };
+      });
+    },
+    [patchPrefs],
+  );
+
+  return { prefs, patchPrefs, toggleAgentExpanded };
+}
+
+export type LayoutPreferencesHandle = ReturnType<typeof useLayoutPreferences>;

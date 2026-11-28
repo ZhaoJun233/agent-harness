@@ -1,0 +1,110 @@
+// @vitest-environment happy-dom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type HarnessStateResult, useHarnessState } from "../src/hooks/useHarnessState";
+import type { AgentSlotState, WsEvent } from "../src/types/protocol";
+
+const mocks = vi.hoisted(() => ({
+  getAgents: vi.fn(),
+  socket: vi.fn<(options: { onEvent: (event: WsEvent) => void }) => { dispose(): void }>(),
+}));
+
+const workspace = {
+  repo_root: "E:/repo",
+  branch: "main",
+  head_commit: "abc1234",
+  is_git_repo: true,
+  recent_workspaces: [],
+};
+
+function makeSlot(id: string, status: AgentSlotState["status"]): AgentSlotState {
+  return {
+    agent_id: id,
+    status,
+    pid: status === "RUNNING" ? 1234 : null,
+    current_task_id: null,
+    preset_id: "codex",
+    worktree_id: null,
+    worktree_path: null,
+    last_error: null,
+  };
+}
+
+vi.mock("../src/services/apiClient", async (load) => ({
+  ...(await load<object>()),
+  createApiClient: () => ({
+    baseUrl: "http://127.0.0.1:18420",
+    checkHealth: async () => ({
+      status: "ok",
+      app: "agent-harness",
+      workspace,
+      active_agents: 0,
+      parent_pid: null,
+    }),
+    listTasks: async () => [],
+    listPresets: async () => [],
+    listApprovals: async () => [],
+    getAgents: mocks.getAgents,
+    stopOrchestrator: async () => ({
+      orchestrator_running: false,
+      auto_fix_enabled: true,
+      active_agent_ids: [],
+    }),
+  }),
+}));
+vi.mock("../src/services/wsClient", () => ({ createEventsSocket: mocks.socket }));
+
+let latestState: HarnessStateResult;
+function Probe() {
+  latestState = useHarnessState();
+  return null;
+}
+
+describe("orchestratorSync (D3)", () => {
+  let root: Root;
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-28T08:00:00Z"));
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    mocks.getAgents.mockResolvedValue({
+      agents: [makeSlot("agent-1", "IDLE")],
+      orchestrator_running: false,
+      auto_fix_enabled: true,
+    });
+    mocks.socket.mockReturnValue({ dispose: () => {} });
+    root = createRoot(document.createElement("div"));
+    await act(async () => root.render(createElement(Probe)));
+    expect(latestState.bootPhase).toBe("ready");
+    expect(latestState.orchestratorRunning).toBe(false);
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("throttles GET /api/agents sync when active agent_status arrives while idle", async () => {
+    mocks.getAgents.mockClear();
+    mocks.getAgents.mockResolvedValue({
+      agents: [makeSlot("agent-1", "RUNNING")],
+      orchestrator_running: true,
+      auto_fix_enabled: true,
+    });
+
+    const socket = mocks.socket.mock.lastCall?.[0];
+    expect(socket).toBeDefined();
+
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      socket?.onEvent({ type: "agent_status", payload: makeSlot("agent-1", "RUNNING") });
+      socket?.onEvent({ type: "agent_status", payload: makeSlot("agent-2", "VERIFYING") });
+    });
+
+    expect(mocks.getAgents).toHaveBeenCalledTimes(1);
+    expect(latestState.orchestratorRunning).toBe(true);
+  });
+});

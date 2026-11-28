@@ -1,4 +1,5 @@
 import type { AgentSlotState, ApprovalRequest, CliPresetId, TaskSpec } from "../types/protocol";
+import type { TerminalViewMode } from "./useLayoutPreferences";
 import type { DiffDrawerTarget } from "./useWorktreeDiff";
 
 export const SLOT_IDS = ["agent-1", "agent-2", "agent-3", "agent-4"] as const;
@@ -11,6 +12,29 @@ export function isSlotBusy(slot: AgentSlotState): boolean {
   return (
     slot.status === "RUNNING" || slot.status === "WAITING_APPROVAL" || slot.status === "VERIFYING"
   );
+}
+
+export function clampTerminalFontSize(size: number): number {
+  if (!Number.isFinite(size)) return 13;
+  return Math.min(16, Math.max(11, Math.round(size)));
+}
+
+export function isSlotVisibleInWorkspace(
+  slotId: string,
+  options: {
+    readonly viewMode: TerminalViewMode;
+    readonly expandedAgentId: string | null;
+    readonly focusedAgentId: string;
+    readonly forceTabs: boolean;
+  },
+): boolean {
+  if (options.forceTabs || options.viewMode === "tabs") {
+    return slotId === options.focusedAgentId;
+  }
+  if (options.expandedAgentId !== null) {
+    return slotId === options.expandedAgentId;
+  }
+  return true;
 }
 
 export function upsertTask(tasks: readonly TaskSpec[], next: TaskSpec): readonly TaskSpec[] {
@@ -86,15 +110,22 @@ export function resolveInspectorTarget(
       key: `task:${task.task_id}`,
       worktreeId: task.worktree_id,
       taskId: task.task_id,
+      agentId: task.assigned_agent_id,
+      taskStatus: task.status,
       title: `任务审查 · ${task.title}`,
     };
   }
   const slot = agents.find((item) => item.agent_id === ref.agentId);
   if (!slot) return null;
+  const linkedTask = slot.current_task_id
+    ? tasks.find((t) => t.task_id === slot.current_task_id)
+    : undefined;
   return {
     key: `agent:${slot.agent_id}`,
     worktreeId: slot.worktree_id,
     taskId: slot.current_task_id,
+    agentId: slot.agent_id,
+    taskStatus: linkedTask?.status ?? null,
     title: `工位审查 · ${slot.agent_id}`,
   };
 }

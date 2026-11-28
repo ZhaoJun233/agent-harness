@@ -37,6 +37,10 @@ import {
   TaskListResponseSchema,
   type TaskLogResponse,
   TaskLogResponseSchema,
+  type WorkspaceFilePreviewResponse,
+  WorkspaceFilePreviewResponseSchema,
+  type WorkspaceFilesResponse,
+  WorkspaceFilesResponseSchema,
   type WorktreeDiffResponse,
   WorktreeDiffResponseSchema,
 } from "../types/requests";
@@ -166,6 +170,24 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
     browseDirectory: (path?: string): Promise<DirectoryBrowseResponse> => {
       const qs = path ? `?path=${encodeURIComponent(path)}` : "";
       return get(`/api/workspace/browse${qs}`, DirectoryBrowseResponseSchema);
+    },
+    listWorkspaceFiles: (
+      path = "",
+      worktreeId?: string | null,
+    ): Promise<WorkspaceFilesResponse> => {
+      const params = new URLSearchParams();
+      if (path) params.set("path", path);
+      if (worktreeId) params.set("worktree_id", worktreeId);
+      const qs = params.toString();
+      return get(`/api/workspace/files${qs ? `?${qs}` : ""}`, WorkspaceFilesResponseSchema);
+    },
+    readWorkspaceFile: (
+      path: string,
+      worktreeId?: string | null,
+    ): Promise<WorkspaceFilePreviewResponse> => {
+      const params = new URLSearchParams({ path });
+      if (worktreeId) params.set("worktree_id", worktreeId);
+      return get(`/api/workspace/file?${params.toString()}`, WorkspaceFilePreviewResponseSchema);
     },
     switchWorkspace: (repoRoot: string): Promise<WorkspaceInfo> =>
       post("/api/workspace", WorkspaceInfoSchema, { repo_root: repoRoot }),

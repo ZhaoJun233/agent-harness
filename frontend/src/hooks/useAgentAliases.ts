@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useState } from "react";
+
+const ALIAS_STORAGE_KEY = "ah.agentAliases.v1";
+export const MAX_AGENT_ALIAS_LENGTH = 32;
+
+type AliasStore = Readonly<Record<string, Readonly<Record<string, string>>>>;
+
+function readAliasStore(): AliasStore {
+  try {
+    const raw = window.localStorage.getItem(ALIAS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as AliasStore;
+    }
+  } catch {
+    // 忽略受限环境或损坏的本地存储
+  }
+  return {};
+}
+
+function writeAliasStore(store: AliasStore): void {
+  try {
+    window.localStorage.setItem(ALIAS_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // 忽略存储配额限制
+  }
+}
+
+export function normalizeAliasInput(raw: string): string {
+  return raw.trim().slice(0, MAX_AGENT_ALIAS_LENGTH);
+}
+
+export function resolveAgentDisplayName(
+  agentId: string,
+  aliases?: Readonly<Record<string, string>>,
+): string {
+  const custom = aliases?.[agentId]?.trim();
+  return custom && custom.length > 0 ? custom : agentId;
+}
+
+export function formatAgentWithId(
+  agentId: string,
+  aliases?: Readonly<Record<string, string>>,
+): string {
+  const custom = aliases?.[agentId]?.trim();
+  return custom && custom.length > 0 ? `${custom} (${agentId})` : agentId;
+}
+
+export function useAgentAliases(repoRoot: string | null) {
+  const [store, setStore] = useState<AliasStore>(readAliasStore);
+
+  useEffect(() => {
+    setStore(readAliasStore());
+  }, []);
+
+  const aliases: Readonly<Record<string, string>> = (repoRoot ? store[repoRoot] : undefined) ?? {};
+
+  const setAlias = useCallback(
+    (agentId: string, rawName: string): void => {
+      if (!repoRoot) return;
+      const cleaned = normalizeAliasInput(rawName);
+      setStore((prev) => {
+        const repoMap = { ...(prev[repoRoot] ?? {}) };
+        if (cleaned.length === 0) {
+          delete repoMap[agentId];
+        } else {
+          repoMap[agentId] = cleaned;
+        }
+        const next: AliasStore = { ...prev, [repoRoot]: repoMap };
+        writeAliasStore(next);
+        return next;
+      });
+    },
+    [repoRoot],
+  );
+
+  const clearAlias = useCallback(
+    (agentId: string): void => {
+      setAlias(agentId, "");
+    },
+    [setAlias],
+  );
+
+  return { aliases, setAlias, clearAlias };
+}

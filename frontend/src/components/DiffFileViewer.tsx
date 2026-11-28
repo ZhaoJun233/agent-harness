@@ -1,15 +1,11 @@
+import { useState } from "react";
 import type { DiffLineKind, ParsedDiffFile } from "../types/diff";
+import type { DiffFileStat } from "../types/protocol";
+import { ChevronIcon, CopyIcon } from "./Icons";
 
 interface DiffFileViewerProps {
   readonly files: readonly ParsedDiffFile[];
 }
-
-const LINE_ROW_CLASS: Record<DiffLineKind, string> = {
-  add: "bg-emerald-950/45 text-emerald-200",
-  del: "bg-rose-950/45 text-rose-200",
-  context: "text-slate-300",
-  meta: "bg-slate-900/60 text-slate-400 italic",
-};
 
 const LINE_PREFIX: Record<DiffLineKind, string> = {
   add: "+",
@@ -18,70 +14,139 @@ const LINE_PREFIX: Record<DiffLineKind, string> = {
   meta: " ",
 };
 
+const FILE_STATUS_TAG: Record<
+  DiffFileStat["status"],
+  { readonly code: string; readonly cls: string }
+> = {
+  added: { code: "A", cls: "bg-emerald-500/15 text-[var(--state-completed)]" },
+  modified: { code: "M", cls: "bg-sky-500/15 text-[var(--state-running)]" },
+  deleted: { code: "D", cls: "bg-rose-500/15 text-[var(--state-danger)]" },
+  renamed: { code: "R", cls: "bg-amber-500/15 text-[var(--state-warning)]" },
+};
+
+function lineStyle(kind: DiffLineKind): { readonly cls: string; readonly bg?: string } {
+  if (kind === "add") return { cls: "text-[var(--text-primary)]", bg: "var(--diff-add-bg)" };
+  if (kind === "del") return { cls: "text-[var(--text-primary)]", bg: "var(--diff-del-bg)" };
+  if (kind === "meta") return { cls: "bg-[var(--bg-elevated)] text-[var(--text-muted)] italic" };
+  return { cls: "text-[var(--text-secondary)]" };
+}
+
 export function fileAnchorId(fileId: string): string {
   return `diff-${fileId}`;
+}
+
+function SingleDiffCard({ file }: { readonly file: ParsedDiffFile }) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const statusTag = FILE_STATUS_TAG[file.status];
+
+  const handleCopyPath = (): void => {
+    void navigator.clipboard
+      ?.writeText(file.path)
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1200);
+      })
+      .catch(() => {});
+  };
+
+  return (
+    <div
+      id={fileAnchorId(file.id)}
+      className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)]"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            aria-label={collapsed ? `展开 ${file.path}` : `折叠 ${file.path}`}
+            onClick={() => setCollapsed((prev) => !prev)}
+            className="rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]"
+          >
+            <ChevronIcon
+              className={`h-3 w-3 transition-transform ${collapsed ? "" : "rotate-90"}`}
+            />
+          </button>
+          <span
+            className={`shrink-0 rounded px-1 py-0.5 font-mono text-3xs font-semibold ${statusTag.cls}`}
+          >
+            {statusTag.code}
+          </span>
+          <span className="truncate font-mono text-xs font-medium text-[var(--text-primary)]">
+            {file.path}
+          </span>
+          <button
+            type="button"
+            title="复制文件路径"
+            onClick={handleCopyPath}
+            className="shrink-0 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          >
+            <CopyIcon className="h-3 w-3" />
+          </button>
+          {copied && <span className="text-3xs text-[var(--state-completed)]">已复制</span>}
+        </div>
+        <div className="flex shrink-0 items-center gap-2 font-mono text-2xs tabular-nums">
+          <span className="text-[var(--state-completed)]">+{file.additions}</span>
+          <span className="text-[var(--state-danger)]">-{file.deletions}</span>
+        </div>
+      </div>
+
+      {!collapsed &&
+        (file.isBinary ? (
+          <p className="px-4 py-3 text-xs text-[var(--text-muted)]">
+            二进制文件，已跳过文本逐行展示。
+          </p>
+        ) : file.hunks.length === 0 ? (
+          <p className="px-4 py-3 text-xs text-[var(--text-muted)]">空文件或仅权限元数据变更。</p>
+        ) : (
+          <div className="overflow-x-auto font-mono text-xs leading-5">
+            {file.hunks.map((hunk) => (
+              <div key={hunk.id}>
+                <div className="border-y border-[var(--border-hairline)] bg-[var(--bg-elevated)] py-1 pl-24 pr-3 text-2xs text-[var(--state-running)]">
+                  {hunk.header}
+                </div>
+                {hunk.lines.map((line) => {
+                  const visual = lineStyle(line.kind);
+                  return (
+                    <div
+                      key={line.id}
+                      style={visual.bg ? { backgroundColor: visual.bg } : undefined}
+                      className={`flex whitespace-pre ${visual.cls}`}
+                    >
+                      <span className="w-10 shrink-0 select-none border-r border-[var(--border-hairline)] pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
+                        {line.oldLine ?? ""}
+                      </span>
+                      <span className="w-10 shrink-0 select-none border-r border-[var(--border-hairline)] pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
+                        {line.newLine ?? ""}
+                      </span>
+                      <span className="w-4 shrink-0 select-none text-center">
+                        {LINE_PREFIX[line.kind]}
+                      </span>
+                      <span className="flex-1 pr-4">{line.content}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        ))}
+    </div>
+  );
 }
 
 export function DiffFileViewer({ files }: DiffFileViewerProps) {
   if (files.length === 0) {
     return (
-      <div className="flex h-full items-center justify-center p-8 text-xs text-slate-500">
+      <div className="flex h-full items-center justify-center p-8 text-xs text-[var(--text-muted)]">
         当前隔离区相对基准提交暂无代码变更。
       </div>
     );
   }
 
   return (
-    <div className="space-y-4 p-4">
+    <div className="space-y-3 p-3">
       {files.map((file) => (
-        <div
-          key={file.id}
-          id={fileAnchorId(file.id)}
-          className="overflow-hidden rounded-xl border border-slate-800 bg-slate-950"
-        >
-          <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-3.5 py-2">
-            <span className="truncate font-mono text-xs font-medium text-slate-100">
-              {file.path}
-            </span>
-            <div className="ml-2 flex shrink-0 items-center gap-2 font-mono text-[11px]">
-              <span className="text-emerald-400">+{file.additions}</span>
-              <span className="text-rose-400">-{file.deletions}</span>
-            </div>
-          </div>
-
-          {file.isBinary ? (
-            <p className="px-4 py-3 text-xs text-slate-400">二进制文件，已跳过文本逐行展示。</p>
-          ) : file.hunks.length === 0 ? (
-            <p className="px-4 py-3 text-xs text-slate-500">空文件或仅权限元数据变更。</p>
-          ) : (
-            <div className="overflow-x-auto font-mono text-[12px] leading-5">
-              {file.hunks.map((hunk) => (
-                <div key={hunk.id}>
-                  <div className="border-y border-slate-800/80 bg-slate-900/60 px-3 py-1 text-[11px] text-sky-300">
-                    {hunk.header}
-                  </div>
-                  {hunk.lines.map((line) => (
-                    <div
-                      key={line.id}
-                      className={`flex whitespace-pre ${LINE_ROW_CLASS[line.kind]}`}
-                    >
-                      <span className="w-11 shrink-0 select-none border-r border-slate-800/70 pr-2 text-right text-[11px] text-slate-500">
-                        {line.oldLine ?? ""}
-                      </span>
-                      <span className="w-11 shrink-0 select-none border-r border-slate-800/70 pr-2 text-right text-[11px] text-slate-500">
-                        {line.newLine ?? ""}
-                      </span>
-                      <span className="w-5 shrink-0 select-none text-center">
-                        {LINE_PREFIX[line.kind]}
-                      </span>
-                      <span className="flex-1 pr-4">{line.content}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <SingleDiffCard key={file.id} file={file} />
       ))}
     </div>
   );

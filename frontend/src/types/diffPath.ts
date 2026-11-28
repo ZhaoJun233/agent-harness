@@ -1,4 +1,4 @@
-import type { DiffFileStat } from "./protocol";
+import type { DiffFileStat, TaskStatus } from "./protocol";
 
 const MIN_AB_HEADER_LEN = 5;
 const OCTAL_RE = /^[0-7]{3}/;
@@ -110,6 +110,8 @@ export interface DiffDrawerTarget {
   readonly key: string;
   readonly worktreeId: string | null;
   readonly taskId: string | null;
+  readonly agentId?: string | null;
+  readonly taskStatus?: TaskStatus | null;
   readonly title: string;
 }
 

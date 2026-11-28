@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
 import type { TaskSpec } from "../types/protocol";
+import type { TaskFormMode } from "../types/requests";
 
-export type TaskFormMode =
-  | { readonly kind: "create" }
-  | { readonly kind: "retry"; readonly task: TaskSpec };
+export type { TaskFormMode };
 
 interface TaskFormModalProps {
   readonly mode: TaskFormMode | null;
@@ -50,10 +49,21 @@ export function TaskFormModal({
     }
   }, [mode]);
 
+  useEffect(() => {
+    if (!mode) return;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === "Escape" && !submitting) onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mode, onClose, submitting]);
+
   if (!mode) return null;
 
   const isRetry = mode.kind === "retry";
   const canSubmit = !submitting && prompt.trim().length > 0 && (isRetry || title.trim().length > 0);
+  const inputCls =
+    "mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]";
 
   const toggleDep = (taskId: string): void => {
     setDependsOn((prev) =>
@@ -82,19 +92,22 @@ export function TaskFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
+      style={{ backgroundColor: "var(--overlay-scrim)" }}
+    >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+        className="w-full max-w-xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 shadow-2xl"
       >
-        <h2 className="text-sm font-semibold text-slate-100">
+        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
           {isRetry ? `修改并重试任务：${mode.task.title}` : "新建任务"}
         </h2>
 
         <div className="mt-4 space-y-3">
           {!isRetry && (
             <div>
-              <label htmlFor="task-title" className="block text-xs text-slate-300">
+              <label htmlFor="task-title" className="block text-xs text-[var(--text-secondary)]">
                 任务标题
               </label>
               <input
@@ -104,13 +117,13 @@ export function TaskFormModal({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="例如：实现登录表单校验"
-                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                className={inputCls}
               />
             </div>
           )}
 
           <div>
-            <label htmlFor="task-prompt" className="block text-xs text-slate-300">
+            <label htmlFor="task-prompt" className="block text-xs text-[var(--text-secondary)]">
               任务提示词（支持多行）
             </label>
             <textarea
@@ -120,12 +133,12 @@ export function TaskFormModal({
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder="描述具体需求与边界约束..."
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+              className={inputCls}
             />
           </div>
 
           <div>
-            <label htmlFor="task-verify" className="block text-xs text-slate-300">
+            <label htmlFor="task-verify" className="block text-xs text-[var(--text-secondary)]">
               验收命令（可选，主进程退出 0 后自动执行）
             </label>
             <input
@@ -134,18 +147,20 @@ export function TaskFormModal({
               value={verifyCmd}
               onChange={(e) => setVerifyCmd(e.target.value)}
               placeholder="例如：pnpm test 或 pytest -q"
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+              className={`${inputCls} font-mono`}
             />
           </div>
 
           {!isRetry && existingTasks.length > 0 && (
             <div>
-              <span className="block text-xs text-slate-300">前置依赖任务（可选）</span>
-              <div className="mt-1.5 max-h-28 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950 p-2">
+              <span className="block text-xs text-[var(--text-secondary)]">
+                前置依赖任务（可选）
+              </span>
+              <div className="mt-1.5 max-h-28 space-y-1 overflow-y-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2">
                 {existingTasks.map((item) => (
                   <label
                     key={item.task_id}
-                    className="flex cursor-pointer items-center gap-2 text-xs text-slate-300"
+                    className="flex cursor-pointer items-center gap-2 text-xs text-[var(--text-secondary)]"
                   >
                     <input
                       type="checkbox"
@@ -153,8 +168,8 @@ export function TaskFormModal({
                       onChange={() => toggleDep(item.task_id)}
                       className="accent-sky-500"
                     />
-                    <span className="truncate">{item.title}</span>
-                    <span className="ml-auto text-[10px] text-slate-500">{item.status}</span>
+                    <span className="truncate text-[var(--text-primary)]">{item.title}</span>
+                    <span className="ml-auto text-3xs text-[var(--text-muted)]">{item.status}</span>
                   </label>
                 ))}
               </div>
@@ -165,17 +180,18 @@ export function TaskFormModal({
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+            className="rounded-lg px-3.5 py-1.5 text-xs text-[var(--text-secondary)] transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
           >
             取消
           </button>
           <button
             type="submit"
             disabled={!canSubmit}
-            className="rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+            className="rounded-lg bg-[var(--cta-primary-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--cta-primary-fg)] transition hover:opacity-90 disabled:opacity-40"
           >
-            {isRetry ? "确认重排" : "加入看板"}
+            {isRetry ? "确认重排" : "加入队列"}
           </button>
         </div>
       </form>

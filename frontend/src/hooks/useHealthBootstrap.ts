@@ -74,6 +74,7 @@ export function useHealthBootstrap(
   }, []);
 
   const retryBootstrap = useCallback((): void => {
+    setBootAttempt(0);
     setBootPhase("connecting");
     setBootMessage("正在重新探测本地 Harness 引擎...");
     setProbeNonce((prev) => prev + 1);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient } from "../services/apiClient";
-import { isInstanceMismatchError, readExpectedParentPid } from "../services/apiErrors";
+import { isInstanceMismatchError } from "../services/apiErrors";
 import { createEventsSocket, type WsConnectionState } from "../services/wsClient";
 import type {
   AgentSlotState,
@@ -14,9 +14,11 @@ import {
   type AgentsSnapshotPayload,
   createSnapshotCoordinator,
   dispatchWsEvent,
+  type HarnessSnapshot,
 } from "./snapshotSync";
 import { type CloseGuardState, computeEffectiveActiveWork, useCloseGuard } from "./useCloseGuard";
-import { type BootPhase, useHealthBootstrap, validateHealthOwnership } from "./useHealthBootstrap";
+import { useHarnessSync } from "./useHarnessSync";
+import { type BootPhase, useHealthBootstrap } from "./useHealthBootstrap";
 import { isSlotBusy, upsertAgent, upsertApproval, upsertTask } from "./useWorkbenchLayout";
 import { useWorkspaceMetadata } from "./useWorkspaceMetadata";
 
@@ -58,7 +60,6 @@ export function useHarnessState(): HarnessStateResult {
   const [approvals, setApprovals] = useState<readonly ApprovalRequest[]>([]);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
-  const inFlightRefreshRef = useRef<Promise<void> | null>(null);
   const syncRef = useRef<ReturnType<typeof createSnapshotCoordinator> | null>(null);
   if (syncRef.current === null) syncRef.current = createSnapshotCoordinator();
   const coordinator = syncRef.current;
@@ -100,69 +101,24 @@ export function useHarnessState(): HarnessStateResult {
     setAutoFixEnabled(next.auto_fix_enabled);
   }, []);
 
-  const refreshAll = useCallback((): Promise<void> => {
-    const epoch = coordinator.beginRefresh();
-    const startRevision = revision.current;
-    const task = (async () => {
-      let agentTicket: ReturnType<typeof coordinator.beginAgentSync> | null = null;
-      try {
-        const health = await api.checkHealth();
-        const mismatch = validateHealthOwnership(health, readExpectedParentPid());
-        if (mismatch) {
-          coordinator.finishRefresh(epoch, null);
-          clearWorkspaceData();
-          failOwnership(mismatch);
-          return;
-        }
-        agentTicket = coordinator.beginAgentSync();
-        const [presetList, taskList, agentSnap, approvalList] = await Promise.all([
-          api.listPresets(),
-          api.listTasks(),
-          api.getAgents(),
-          api.listApprovals(),
-        ]);
-        const merged = coordinator.finishRefresh(epoch, {
-          tasks: taskList,
-          agents: [],
-          approvals: approvalList,
-        });
-        if (!merged) return;
-        applyWorkspace(health.workspace, startRevision);
-        setPresets(presetList);
-        setTasks(merged.tasks);
-        applyAgentsPayload(coordinator.finishAgentsSnapshot(agentTicket, agentSnap));
-        agentTicket = null;
-        setApprovals(merged.approvals);
-      } catch (err) {
-        coordinator.finishRefresh(epoch, null);
-        reportError(err);
-      } finally {
-        coordinator.releaseAgentTicket(agentTicket);
-      }
-    })().finally(() => {
-      if (coordinator.isCurrentRefresh(epoch)) inFlightRefreshRef.current = null;
-    });
-    inFlightRefreshRef.current = task;
-    return task;
-  }, [
+  const applyMergedSnapshot = useCallback((merged: HarnessSnapshot): void => {
+    setTasks(merged.tasks);
+    setApprovals(merged.approvals);
+  }, []);
+
+  const sync = useHarnessSync({
     api,
-    applyAgentsPayload,
+    coordinator,
+    revision,
     applyWorkspace,
     clearWorkspaceData,
-    coordinator,
     failOwnership,
     reportError,
-    revision,
-  ]);
-
-  const syncAgentSnapshot = useCallback(async (): Promise<void> => {
-    const ticket = coordinator.beginAgentSync();
-    try {
-      applyAgentsPayload(coordinator.finishAgentsSnapshot(ticket, await api.getAgents()));
-    } catch {
-      coordinator.finishAgentsSnapshot(ticket, null);
-    }
-  }, [api, applyAgentsPayload, coordinator]);
+    applyAgentsPayload,
+    applyMergedSnapshot,
+  });
+  sync.onPresetsRef.current = setPresets;
+  const { refreshAll, syncAgentSnapshot, requestAgentSync, inFlightRefreshRef } = sync;
 
   const transitionWorkspace = useCallback(
     async (info: WorkspaceInfo): Promise<void> => {
@@ -177,7 +133,7 @@ export function useHarnessState(): HarnessStateResult {
         await refreshAll();
       }
     },
-    [root, applyWorkspace, clearWorkspaceData, refreshAll],
+    [root, applyWorkspace, clearWorkspaceData, inFlightRefreshRef, refreshAll],
   );
 
   const applyEvent = useCallback(
@@ -186,7 +142,11 @@ export function useHarnessState(): HarnessStateResult {
       dispatchWsEvent(event, {
         onAgentStatus: (slot) => {
           setAgents((prev) => upsertAgent(prev, slot));
-          if (orchestratorRunningRef.current && slot.status === "FAILED") void syncAgentSnapshot();
+          if (orchestratorRunningRef.current && slot.status === "FAILED") {
+            void syncAgentSnapshot();
+          } else if (!orchestratorRunningRef.current && isSlotBusy(slot)) {
+            requestAgentSync();
+          }
         },
         onTaskUpdated: (task) => setTasks((prev) => upsertTask(prev, task)),
         onTaskDeleted: (id) => setTasks((prev) => prev.filter((item) => item.task_id !== id)),
@@ -196,7 +156,7 @@ export function useHarnessState(): HarnessStateResult {
         onWorkspaceChanged: (ev) => void transitionWorkspace(ev.payload),
       });
     },
-    [coordinator, syncAgentSnapshot, transitionWorkspace],
+    [coordinator, requestAgentSync, syncAgentSnapshot, transitionWorkspace],
   );
 
   useEffect(() => {
