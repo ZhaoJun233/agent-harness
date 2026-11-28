@@ -1,7 +1,9 @@
 # Multi-Agent Harness 规范完善与全链路实施计划（双路子代理终审定稿版）
 
 > [!IMPORTANT]
-> **计划状态说明**：本文件为归档至工作区根目录的终审定稿计划文档。本计划已完成 `/grill-me` 需求对齐、五阶段逐站通俗复审（共新增 17 项体验与可靠性升级），并通过多轮只读子代理交叉终审闭环；项目原有文件仍保持未执行的初始基线状态，待确认后按 Milestone 0–4 依次推进。
+> **计划状态说明**：本文件已归档至 `docs/plans/IMPLEMENTATION_PLAN.md`。原规划的 **Milestone 0–4 已全部完成实现、多轮复审加固与人工边界验收（交付基线：`main @ 7807b14`）**，现作为系统基线与历史里程碑规范保留。
+>
+> 基于 `7807b14` 实测截图与 `stablyai/orca` 设计对标的后续前端与最小只读预览重构计划，详见同目录 **[FRONTEND_REFACTOR_PLAN.md](./FRONTEND_REFACTOR_PLAN.md)**（Phase 0–5；D1 修订 + D2–D8 决策已于 `2026-11-28` 获 Owner 批准锁定）。
 
 ---
 
@@ -42,16 +44,16 @@
 
 ## 3. Milestone 0：三份规范文档与配置修订细则
 
-1. **[AGENTS.md](./AGENTS.md)**：
+1. **[AGENTS.md](../../AGENTS.md)**：
    - 明确双模桌面壳职责（`lib.rs` 仅用官方 `ShellExt` 在生产态托管 `--parent-pid` Sidecar，零业务 Rust）、Biome 2.x 依赖锁定、CORS 与 WS 白名单 + `X-Harness-Client` 全接口防护；
    - 明确分层规则：**允许各上层向下引用共享契约层（后端 `models/`、前端 `types/`）**，严禁任何逆向导入以及跨过核心层的直连（禁止 `api -> db`、`components -> services`），并通过 Ruff `banned-api` 机械化卡点；
    - 补齐跨平台进程树清理（POSIX `os.killpg` / Windows `taskkill /F /T`）、Prompt 外部落盘、Junction 先拆指针再删目录、Ruff `ASYNC240`/`ASYNC109`/`PLR0913`（含 `self <= 5`）及一键门禁 `uv run --project backend python scripts/verify.py`。
-2. **[CLEAN_CODE.md](./CLEAN_CODE.md)**：
+2. **[CLEAN_CODE.md](../specs/CLEAN_CODE.md)**：
    - 明确 `WorkspaceRuntime`（`AsyncExitStack` 托管资源生命周期）与无状态前端 `services/` 工厂模式；
    - 回调类型统一为 `Callable[[str], Awaitable[None]]`；
    - 量化声明单文件 `<= 250 行`、单类公开方法 `<= 5 个`（`__init__`/`__aenter__`/`__aexit__` 与 `@property` 不计入方法数）由 `test_architecture.py` 自动强检。
-3. **[SPEC.md](./SPEC.md)**：完整同步下文架构图、1:1 数据契约、6 类 WS 事件、REST 路由全表与 Milestone 0–4 验收标准。
-4. **[backend/pyproject.toml](./backend/pyproject.toml) / [frontend/biome.json](./frontend/biome.json) / `.gitignore` / `README.md`**：
+3. **[SPEC.md](../specs/SPEC.md)**：完整同步下文架构图、1:1 数据契约、6 类 WS 事件、REST 路由全表与 Milestone 0–4 验收标准。
+4. **[backend/pyproject.toml](../../backend/pyproject.toml) / [frontend/biome.json](../../frontend/biome.json) / `.gitignore` / `README.md`**：
    - `pyproject.toml` 增补 `pythonpath = ["."]`、`packaging` 依赖组、`tests/**/*.py` 忽略 `PLR2004`、`flake8-tidy-imports.banned-api`；
    - `biome.json` 升级至 Biome 2.x（启用 `organizeImports` 与 `tailwindDirectives: true`）；
    - 创建 `.gitignore` 与 `README.md`。
@@ -177,7 +179,7 @@ flowchart TB
 | `api` | `backend/api/ws.py` | `/ws/terminal/{id}`, `/ws/events` | `0` | ~115 |
 | `entry` | `backend/main.py` | `create_app` + CORS（显式放行 `X-Harness-Client`）+ `--parent-pid` 看门狗 | `0` | ~135 |
 
-### 6.2 前端模块（严格归属 `types/services/hooks/components` 四目录，单文件均 `<= 190 行`）
+### 6.2 前端模块（M3/M4 初始基线；严格归属 `types/services/hooks/components` 四目录）
 
 - `types/`: `protocol.ts` (~190), `diff.ts` (~85)
 - `services/`: `apiClient.ts` (~165), `wsClient.ts` (~135)
@@ -185,12 +187,15 @@ flowchart TB
 - `components/`: `StartupGuard.tsx` (~95), `Toolbar.tsx` (~165), `WorkspacePickerModal.tsx` (~125), `TaskBoard.tsx` (~170), `TaskFormModal.tsx` (~135), `DiffDrawer.tsx` (~175), `TerminalPane.tsx` (~135), `ApprovalModal.tsx` (~125)
 - 入口：`App.tsx` + `main.tsx` (~115)
 
+> 现状 250 行预算盘点与后续前端拆分演进（`WorkbenchShell`、`WorkspaceSwitcher`、`RunControlGroup`、`TerminalWorkspace`、`SlotTabBar`、`DiffFileSidebar`、`StatusDot`、`Icons` 等）见 [FRONTEND_REFACTOR_PLAN.md](./FRONTEND_REFACTOR_PLAN.md) 第 2.2 节与第 6 章。
+
 ---
 
 ## 7. 里程碑执行顺序与一键门禁
 
-1. **Milestone 0（规范完善、配置升级与架构门禁初始化）**：修订三份规范与 `pyproject.toml`、升级 `biome.json` 至 Biome 2.x、创建 `.gitignore` / `README.md` / `scripts/verify.py` / `backend/tests/test_architecture.py`，完成 `git init -b main` 基线提交，跑通 `uv run --project backend python scripts/verify.py`。
-2. **Milestone 1（数据看板、依赖链与环境嫁接隔离舱）**：实现 `models/`、`db/`、`events.py`、`fs_browser.py`、`git_ops.py`、`worktree_env.py`、`worktree.py` 及对应单测，通过 `verify.py` 后 `git commit`。
-3. **Milestone 2（PTY、超时与 1 轮回炉编排、智能审批与 API）**：实现全部剩余 `core/` 与 `api/`、`main.py` 及集成测试，通过 `verify.py` 后 `git commit`。
-4. **Milestone 3（React 19 + xterm.js + Biome 2.x 前端工作台）**：实现全部前端四层模块并通过 `tsc --noEmit`、`biome check src` 与 `pnpm build` 后 `git commit`。
-5. **Milestone 4（Tauri v2 桌面壳、关窗守卫与 Sidecar 全链路收官）**：完成 `src-tauri/`（含 `core:window:allow-close/destroy` 权限与生产态 `ShellExt` 托管）、`scripts/dev.py`、`scripts/build_sidecar.py`，通过 `uv run --project backend python scripts/verify.py`（后端 + 前端 + 架构扫描 + `cargo check` 全绿）后完成最终提交。
+1. **✅ Milestone 0（规范完善、配置升级与架构门禁初始化）**：已完成（交付基线 `7807b14`）。修订规范与 `pyproject.toml`、升级 `biome.json` 至 Biome 2.x、创建 `.gitignore` / `README.md` / `scripts/verify.py` / `backend/tests/test_architecture.py`。
+2. **✅ Milestone 1（数据看板、依赖链与环境嫁接隔离舱）**：已完成（交付基线 `7807b14`）。实现 `models/`、`db/`、`events.py`、`fs_browser.py`、`git_ops.py`、`worktree_env.py`、`worktree.py` 及单测。
+3. **✅ Milestone 2（PTY、超时与 1 轮回炉编排、智能审批与 API）**：已完成（交付基线 `7807b14`）。实现剩余 `core/` 与 `api/`、`main.py` 及集成测试。
+4. **✅ Milestone 3（React 19 + xterm.js + Biome 2.x 前端工作台）**：已完成（交付基线 `7807b14`）。实现前端四层模块并通过 `tsc`、`biome` 与 `vite build`。
+5. **✅ Milestone 4（Tauri v2 桌面壳、关窗守卫与 Sidecar 全链路收官）**：已完成（交付基线 `7807b14`）。完成 `src-tauri/`、`scripts/dev.py`、`scripts/build_sidecar.py` 与多轮安全/生命周期复审加固。
+6. **⏭️ 后续阶段 · 前端体验、双主题与右侧只读检视重构（Phase 0–5，待实施）**：保持零业务 Rust 与零 SQLite/WS 契约改动，Phase 0–4 围绕窄窗适配、预设/编排态一致性、Dark/Light/System 三态主题与 `xterm.js` 联动、工作区/Agent 树自由展开与原地重命名、快捷键及统一右侧面板推进；Phase 5 放开最小只读工作区文件接口并补全右侧文件树预览，详见 [FRONTEND_REFACTOR_PLAN.md](./FRONTEND_REFACTOR_PLAN.md)（Owner 已锁定 D1 修订 + D2–D8）。

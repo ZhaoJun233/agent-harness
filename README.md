@@ -81,3 +81,12 @@ uv run --project backend --group packaging python scripts/build_sidecar.py
   - 隔离舱内常规读写删改直接返回 `{"risk_level": "SAFE", "allowed": true, "reason": "..."}`，零打扰放行；
   - 越界路径、`git push` 或敏感外网传输会自动挂起 HTTP 请求并在工作台弹出审批框（若 CLI 进程中断或断开连接，挂起审批将自动撤销）；
   - 系统级破坏命令直接返回 `{"risk_level": "BLOCKED", "allowed": false, "reason": "..."}` 拒绝执行。
+
+## 6. 项目文档目录
+
+除根目录保留的 [AGENTS.md](./AGENTS.md) 与本指南外，全部规范、计划与视觉设计资产已统一归档至 [docs/](./docs/README.md)：
+
+- **总索引**：[docs/README.md](./docs/README.md)
+- **技术规格与工程规范**：[docs/specs/SPEC.md](./docs/specs/SPEC.md)、[docs/specs/CLEAN_CODE.md](./docs/specs/CLEAN_CODE.md)
+- **实施与重构计划**：[docs/plans/IMPLEMENTATION_PLAN.md](./docs/plans/IMPLEMENTATION_PLAN.md)、[docs/plans/FRONTEND_REFACTOR_PLAN.md](./docs/plans/FRONTEND_REFACTOR_PLAN.md)
+- **视觉设计稿与渲染预览**：[docs/design/FIGMA_DESIGN_REVIEW.md](./docs/design/FIGMA_DESIGN_REVIEW.md)

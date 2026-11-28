@@ -1,0 +1,219 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" width="1440" height="900">
+  <defs>
+    <style>
+      .sans { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+      .mono { font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1440" height="900" fill="#020617" />
+
+  <!-- Top Toolbar (52px) -->
+  <rect x="0" y="0" width="1440" height="52" fill="#0f172a" />
+  <line x1="0" y1="52" x2="1440" y2="52" stroke="#1e293b" stroke-width="1" />
+
+  <!-- Left: Single WorkspaceSwitcher (merges repo badge + dropdown + browse) -->
+  <rect x="14" y="9" width="256" height="34" rx="8" fill="#020617" stroke="#334155" stroke-width="1" />
+  <text x="26" y="30" class="sans" font-size="12" font-weight="600" fill="#38bdf8">sandbox-repo</text>
+  <rect x="118" y="15" width="118" height="22" rx="5" fill="#10b981" fill-opacity="0.16" />
+  <text x="126" y="30" class="mono" font-size="11" font-weight="500" fill="#6ee7b7">main · ea56332</text>
+  <path d="M248 23 L253 29 L258 23" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+
+  <line x1="282" y1="14" x2="282" y2="38" stroke="#1e293b" stroke-width="1" />
+
+  <!-- Middle: CLI Preset Group + AutoFix -->
+  <rect x="294" y="9" width="346" height="34" rx="8" fill="#020617" stroke="#1e293b" stroke-width="1" />
+  <!-- claude -->
+  <circle cx="310" cy="26" r="3" fill="#34d399" />
+  <text x="318" y="30" class="mono" font-size="11" fill="#cbd5e1">claude</text>
+  <!-- codex (selected active) -->
+  <rect x="366" y="13" width="66" height="26" rx="6" fill="#0284c7" fill-opacity="0.24" stroke="#38bdf8" stroke-opacity="0.65" stroke-width="1" />
+  <circle cx="378" cy="26" r="3" fill="#34d399" />
+  <text x="386" y="30" class="mono" font-size="11" font-weight="600" fill="#e0f2fe">codex</text>
+  <!-- gemini (unavailable, readable muted contrast) -->
+  <circle cx="448" cy="26" r="3" fill="none" stroke="#64748b" stroke-width="1.2" />
+  <text x="456" y="30" class="mono" font-size="11" fill="#64748b">gemini</text>
+  <!-- pwsh -->
+  <circle cx="512" cy="26" r="3" fill="#34d399" />
+  <text x="520" y="30" class="mono" font-size="11" fill="#cbd5e1">pwsh</text>
+  <!-- custom -->
+  <circle cx="566" cy="26" r="3" fill="#34d399" />
+  <text x="574" y="30" class="mono" font-size="11" fill="#cbd5e1">custom</text>
+
+  <!-- Auto-fix with tooltip hint -->
+  <rect x="652" y="9" width="108" height="34" rx="8" fill="#020617" stroke="#1e293b" stroke-width="1" />
+  <rect x="662" y="19" width="14" height="14" rx="3" fill="#0284c7" />
+  <path d="M665 26 L668 29 L673 23" fill="none" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="682" y="30" class="sans" font-size="12" fill="#e2e8f0">自动回炉</text>
+  <circle cx="745" cy="26" r="6" fill="#1e293b" stroke="#475569" stroke-width="1" />
+  <text x="742" y="29" class="sans" font-size="9" fill="#94a3b8">?</text>
+
+  <!-- Right: Split + New Task + Stop All (D3 synced) + WS Status -->
+  <rect x="774" y="9" width="188" height="34" rx="8" fill="#020617" stroke="#1e293b" stroke-width="1" />
+  <text x="786" y="30" class="sans" font-size="11" fill="#94a3b8">1</text>
+  <rect x="806" y="13" width="46" height="26" rx="5" fill="#334155" />
+  <text x="814" y="30" class="sans" font-size="11" font-weight="600" fill="#f8fafc">2分屏</text>
+  <text x="866" y="30" class="sans" font-size="11" fill="#94a3b8">3</text>
+  <text x="892" y="30" class="sans" font-size="11" fill="#94a3b8">4</text>
+  <line x1="912" y1="15" x2="912" y2="37" stroke="#1e293b" stroke-width="1" />
+  <text x="922" y="30" class="sans" font-size="11" fill="#94a3b8">标签</text>
+
+  <rect x="974" y="9" width="100" height="34" rx="8" fill="#0ea5e9" fill-opacity="0.16" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1" />
+  <text x="990" y="30" class="sans" font-size="12" font-weight="600" fill="#bae6fd">+ 新建任务</text>
+
+  <rect x="1086" y="9" width="136" height="34" rx="8" fill="#e11d48" />
+  <text x="1104" y="30" class="sans" font-size="12" font-weight="600" fill="#ffffff">停止全部 (1/2)</text>
+
+  <circle cx="1340" cy="26" r="4" fill="#34d399" />
+  <text x="1352" y="30" class="sans" font-size="11" font-weight="500" fill="#cbd5e1">实时已连</text>
+
+  <!-- Left Collapsible & Resizable TaskBoard (304px) -->
+  <rect x="0" y="52" width="304" height="848" fill="#070d1b" />
+  <line x1="304" y1="52" x2="304" y2="900" stroke="#1e293b" stroke-width="1" />
+  <!-- Resize grab indicator -->
+  <rect x="302" y="446" width="4" height="44" rx="2" fill="#334155" />
+
+  <!-- TaskBoard Header (removed duplicate + 添加) -->
+  <text x="16" y="79" class="sans" font-size="13" font-weight="600" fill="#f1f5f9">任务看板</text>
+  <rect x="76" y="65" width="24" height="18" rx="9" fill="#1e293b" />
+  <text x="84" y="78" class="mono" font-size="11" fill="#cbd5e1">3</text>
+  <rect x="262" y="61" width="28" height="26" rx="6" fill="#0f172a" stroke="#334155" stroke-width="1" />
+  <path d="M279 70 L273 74 L279 78 M274 70 L268 74 L274 78" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+  <line x1="0" y1="96" x2="304" y2="96" stroke="#1e293b" stroke-width="1" />
+
+  <!-- Filter Tabs with tabular-nums counts -->
+  <rect x="12" y="104" width="64" height="26" rx="6" fill="#0284c7" fill-opacity="0.24" />
+  <text x="20" y="121" class="sans" font-size="11" font-weight="600" fill="#bae6fd">全部 3</text>
+  <text x="88" y="121" class="sans" font-size="11" fill="#94a3b8">进行中 1</text>
+  <text x="158" y="121" class="sans" font-size="11" fill="#94a3b8">已完成 1</text>
+  <text x="228" y="121" class="sans" font-size="11" fill="#94a3b8">失败 1</text>
+  <line x1="0" y1="138" x2="304" y2="138" stroke="#1e293b" stroke-width="1" />
+
+  <!-- Card 1: Running & Linked to agent-1 -->
+  <rect x="12" y="150" width="280" height="152" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5" />
+  <circle cx="28" cy="170" r="5" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="18 8" />
+  <text x="40" y="174" class="sans" font-size="12" font-weight="600" fill="#f8fafc">Codex Smoke: create hello.txt</text>
+  <rect x="228" y="159" width="52" height="20" rx="5" fill="#0ea5e9" fill-opacity="0.2" />
+  <text x="236" y="173" class="sans" font-size="10" font-weight="600" fill="#7dd3fc">运行中</text>
+  <text x="24" y="196" class="sans" font-size="11" fill="#94a3b8">Create hello.txt containing one line...</text>
+  <rect x="24" y="210" width="72" height="20" rx="4" fill="#020617" />
+  <text x="30" y="224" class="mono" font-size="10" fill="#94a3b8">#1467a50f</text>
+  <rect x="102" y="210" width="58" height="20" rx="4" fill="#0c4a6e" fill-opacity="0.7" />
+  <text x="110" y="224" class="mono" font-size="10" fill="#7dd3fc">agent-1</text>
+  <rect x="166" y="210" width="48" height="20" rx="4" fill="#1e293b" />
+  <text x="174" y="224" class="sans" font-size="10" fill="#cbd5e1">第 1 次</text>
+  <text x="224" y="224" class="mono" font-size="10" fill="#7dd3fc">00:18</text>
+  <text x="24" y="278" class="sans" font-size="10" fill="#38bdf8">● 已联动右终端</text>
+  <rect x="194" y="260" width="86" height="28" rx="6" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="208" y="278" class="sans" font-size="11" fill="#e2e8f0">Diff / 日志</text>
+
+  <!-- Card 2: Completed with D5 folded stderr warning -->
+  <rect x="12" y="314" width="280" height="172" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1" />
+  <circle cx="28" cy="334" r="5" fill="#10b981" fill-opacity="0.2" stroke="#34d399" stroke-width="1.4" />
+  <path d="M25.5 334 L27.3 336 L30.8 332" fill="none" stroke="#34d399" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="40" y="338" class="sans" font-size="12" font-weight="600" fill="#f1f5f9">优化启动健康检查</text>
+  <rect x="228" y="323" width="52" height="20" rx="5" fill="#10b981" fill-opacity="0.2" />
+  <text x="236" y="337" class="sans" font-size="10" font-weight="600" fill="#6ee7b7">已完成</text>
+  <text x="24" y="360" class="sans" font-size="11" fill="#94a3b8">增加探测失败阈值分层与诊断信息...</text>
+  <rect x="24" y="372" width="72" height="20" rx="4" fill="#020617" />
+  <text x="30" y="386" class="mono" font-size="10" fill="#94a3b8">#8c2a19d0</text>
+  <rect x="102" y="372" width="58" height="20" rx="4" fill="#1e293b" />
+  <text x="110" y="386" class="mono" font-size="10" fill="#94a3b8">agent-1</text>
+  <!-- D5 folded non-fatal stderr warning pill -->
+  <rect x="24" y="400" width="256" height="28" rx="6" fill="#78350f" fill-opacity="0.28" stroke="#f59e0b" stroke-opacity="0.4" stroke-width="1" />
+  <text x="34" y="418" class="sans" font-size="10" fill="#fcd34d">⚠ 含非致命 stderr 告警 · 点击查看日志</text>
+  <rect x="142" y="444" width="74" height="28" rx="6" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="155" y="462" class="sans" font-size="11" fill="#e2e8f0">查看日志</text>
+  <rect x="224" y="444" width="56" height="28" rx="6" fill="transparent" stroke="#334155" stroke-width="1" />
+  <text x="239" y="462" class="sans" font-size="11" fill="#94a3b8">删除</text>
+
+  <!-- Card 3: Failed -->
+  <rect x="12" y="498" width="280" height="140" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1" />
+  <circle cx="28" cy="518" r="5" fill="#e11d48" fill-opacity="0.2" stroke="#fb7185" stroke-width="1.4" />
+  <path d="M26 516 L30 520 M30 516 L26 520" fill="none" stroke="#fb7185" stroke-width="1.3" stroke-linecap="round" />
+  <text x="40" y="522" class="sans" font-size="12" font-weight="600" fill="#f1f5f9">补齐窄窗布局回归测试</text>
+  <rect x="236" y="507" width="44" height="20" rx="5" fill="#f43f5e" fill-opacity="0.2" />
+  <text x="246" y="521" class="sans" font-size="10" font-weight="600" fill="#fda4af">失败</text>
+  <text x="24" y="544" class="sans" font-size="11" fill="#94a3b8">验证 1024x680 下终端顶栏零折行...</text>
+  <rect x="24" y="556" width="72" height="20" rx="4" fill="#020617" />
+  <text x="30" y="570" class="mono" font-size="10" fill="#94a3b8">#3f91c0a2</text>
+  <rect x="102" y="556" width="48" height="20" rx="4" fill="#1e293b" />
+  <text x="110" y="570" class="sans" font-size="10" fill="#cbd5e1">第 2 次</text>
+  <rect x="142" y="596" width="74" height="28" rx="6" fill="#f59e0b" fill-opacity="0.16" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="1" />
+  <text x="155" y="614" class="sans" font-size="11" fill="#fde68a">改词重试</text>
+  <rect x="224" y="596" width="56" height="28" rx="6" fill="transparent" stroke="#334155" stroke-width="1" />
+  <text x="239" y="614" class="sans" font-size="11" fill="#94a3b8">删除</text>
+
+  <!-- Right Terminal Split Grid (2 Panes) -->
+  <!-- Pane 1: agent-1 (Focused & Running) -->
+  <rect x="316" y="64" width="550" height="824" rx="12" fill="#020617" stroke="#0284c7" stroke-width="1.5" />
+  <rect x="316" y="64" width="550" height="42" rx="12" fill="#0f172a" />
+  <rect x="316" y="94" width="550" height="12" fill="#0f172a" />
+  <line x1="316" y1="106" x2="866" y2="106" stroke="#1e293b" stroke-width="1" />
+
+  <text x="328" y="89" class="mono" font-size="12" font-weight="700" fill="#f8fafc">agent-1</text>
+  <circle cx="390" cy="85" r="4" fill="none" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="14 6" />
+  <rect x="400" y="75" width="48" height="20" rx="4" fill="#0ea5e9" fill-opacity="0.2" />
+  <text x="407" y="89" class="sans" font-size="10" font-weight="600" fill="#7dd3fc">运行中</text>
+  <rect x="454" y="75" width="46" height="20" rx="4" fill="#1e293b" />
+  <text x="462" y="89" class="mono" font-size="10" fill="#cbd5e1">codex</text>
+  <rect x="506" y="75" width="72" height="20" rx="4" fill="#0c4a6e" fill-opacity="0.65" />
+  <text x="513" y="89" class="mono" font-size="10" fill="#7dd3fc">#1467a50f</text>
+
+  <!-- Pane 1 right compact controls -->
+  <rect x="600" y="73" width="72" height="24" rx="5" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="610" y="89" class="sans" font-size="11" fill="#e2e8f0">Diff / 日志</text>
+  <rect x="678" y="73" width="46" height="24" rx="5" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="684" y="89" class="mono" font-size="10" fill="#cbd5e1">A-/A+</text>
+  <!-- clear icon -->
+  <rect x="730" y="73" width="26" height="24" rx="5" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <path d="M737 88 L749 88 M739 84 L747 84 M741 80 L745 80" stroke="#cbd5e1" stroke-width="1.3" stroke-linecap="round" />
+  <!-- expand icon -->
+  <rect x="762" y="73" width="26" height="24" rx="5" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <path d="M769 82 L769 78 L773 78 M781 82 L781 78 L777 78 M769 88 L769 92 L773 92 M781 88 L781 92 L777 92" fill="none" stroke="#cbd5e1" stroke-width="1.3" stroke-linecap="round" />
+  <!-- kill -->
+  <rect x="794" y="73" width="58" height="24" rx="5" fill="#e11d48" />
+  <text x="810" y="89" class="sans" font-size="11" font-weight="600" fill="#ffffff">强杀</text>
+
+  <!-- Pane 1 Terminal Stream -->
+  <text x="332" y="132" class="mono" font-size="12" fill="#38bdf8">$ codex exec --sandbox workspace-write</text>
+  <text x="332" y="154" class="mono" font-size="12" fill="#94a3b8">[worktree] E:\repo\.harness\worktrees\1467a50fbe77</text>
+  <text x="332" y="176" class="mono" font-size="12" fill="#94a3b8">[graft] linked node_modules (junction), copied .env</text>
+  <text x="332" y="206" class="mono" font-size="12" fill="#e2e8f0">OpenAI Codex v0.172.0 (model: gpt-5-codex)</text>
+  <text x="332" y="232" class="mono" font-size="12" fill="#cbd5e1">Reading workspace instructions...</text>
+  <text x="332" y="256" class="mono" font-size="12" fill="#7dd3fc">&gt; Writing hello.txt (1 line)</text>
+  <text x="332" y="280" class="mono" font-size="12" fill="#6ee7b7">+ hello from codex smoke test</text>
+  <text x="332" y="304" class="mono" font-size="12" fill="#cbd5e1">&gt; Verifying file contents...</text>
+  <rect x="332" y="320" width="8" height="15" fill="#38bdf8" />
+  <!-- Slim scrollbar -->
+  <rect x="858" y="114" width="4" height="220" rx="2" fill="#334155" />
+
+  <!-- Pane 2: agent-2 (Idle with guided overlay) -->
+  <rect x="878" y="64" width="550" height="824" rx="12" fill="#020617" stroke="#1e293b" stroke-width="1" />
+  <rect x="878" y="64" width="550" height="42" rx="12" fill="#0f172a" />
+  <rect x="878" y="94" width="550" height="12" fill="#0f172a" />
+  <line x1="878" y1="106" x2="1428" y2="106" stroke="#1e293b" stroke-width="1" />
+
+  <text x="890" y="89" class="mono" font-size="12" font-weight="700" fill="#e2e8f0">agent-2</text>
+  <circle cx="952" cy="85" r="4" fill="#64748b" />
+  <rect x="962" y="75" width="40" height="20" rx="4" fill="#1e293b" />
+  <text x="970" y="89" class="sans" font-size="10" fill="#cbd5e1">空闲</text>
+  <rect x="1008" y="75" width="76" height="20" rx="4" fill="#1e293b" />
+  <text x="1015" y="89" class="mono" font-size="10" fill="#94a3b8">预设: codex</text>
+
+  <rect x="1282" y="73" width="26" height="24" rx="5" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <path d="M1289 88 L1301 88 M1291 84 L1299 84 M1293 80 L1297 80" stroke="#94a3b8" stroke-width="1.3" stroke-linecap="round" />
+  <rect x="1314" y="73" width="26" height="24" rx="5" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <path d="M1321 82 L1321 78 L1325 78 M1333 82 L1333 78 L1329 78 M1321 88 L1321 92 L1325 92 M1333 88 L1333 92 L1329 92" fill="none" stroke="#94a3b8" stroke-width="1.3" stroke-linecap="round" />
+  <rect x="1346" y="73" width="70" height="24" rx="5" fill="#0284c7" />
+  <text x="1357" y="89" class="sans" font-size="11" font-weight="600" fill="#ffffff">启动终端</text>
+
+  <!-- Idle Guide Card inside Pane 2 -->
+  <rect x="983" y="380" width="340" height="176" rx="12" fill="#0b1222" stroke="#334155" stroke-dasharray="5 4" stroke-width="1" />
+  <text x="1153" y="420" text-anchor="middle" class="sans" font-size="14" font-weight="600" fill="#e2e8f0">agent-2 就绪待命</text>
+  <text x="1153" y="446" text-anchor="middle" class="sans" font-size="12" fill="#94a3b8">自动编排时将并发领取排队任务</text>
+  <text x="1153" y="470" text-anchor="middle" class="sans" font-size="11" fill="#64748b">选中文本 Ctrl+C 复制 · Ctrl+V 括号粘贴</text>
+  <rect x="1088" y="494" width="130" height="32" rx="7" fill="#0284c7" fill-opacity="0.2" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1" />
+  <text x="1153" y="514" text-anchor="middle" class="sans" font-size="12" font-weight="500" fill="#bae6fd">手动启动 codex</text>
+</svg>

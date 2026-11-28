@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 680" width="1024" height="680">
+  <defs>
+    <style>
+      .sans { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+      .mono { font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1024" height="680" fill="#020617" />
+
+  <!-- Single-Row Compact Topbar (48px, ZERO wrapping at 1024px) -->
+  <rect x="0" y="0" width="1024" height="48" fill="#0f172a" />
+  <line x1="0" y1="48" x2="1024" y2="48" stroke="#1e293b" stroke-width="1" />
+
+  <!-- Compact WorkspaceSwitcher -->
+  <rect x="12" y="8" width="250" height="32" rx="7" fill="#020617" stroke="#334155" stroke-width="1" />
+  <text x="22" y="28" class="sans" font-size="12" font-weight="600" fill="#38bdf8">sandbox-repo</text>
+  <rect x="112" y="13" width="116" height="22" rx="4" fill="#10b981" fill-opacity="0.16" />
+  <text x="170" y="28" text-anchor="middle" class="mono" font-size="11" fill="#6ee7b7">main · ea56332</text>
+  <path d="M240 22 L245 27 L250 22" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round" />
+
+  <!-- Compact Preset Switcher -->
+  <rect x="272" y="8" width="106" height="32" rx="7" fill="#020617" stroke="#334155" stroke-width="1" />
+  <circle cx="286" cy="24" r="3" fill="#34d399" />
+  <text x="295" y="28" class="mono" font-size="11" font-weight="600" fill="#e0f2fe">codex</text>
+  <path d="M358 22 L363 27 L368 22" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round" />
+
+  <!-- Compact AutoFix -->
+  <rect x="388" y="8" width="78" height="32" rx="7" fill="#020617" stroke="#1e293b" stroke-width="1" />
+  <rect x="397" y="17" width="14" height="14" rx="3" fill="#0284c7" />
+  <path d="M400 24 L403 27 L408 21" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round" />
+  <text x="417" y="28" class="sans" font-size="11" fill="#e2e8f0">回炉</text>
+
+  <!-- Grid / Tabs Mode Switch (Tabs active) -->
+  <rect x="476" y="8" width="112" height="32" rx="7" fill="#020617" stroke="#1e293b" stroke-width="1" />
+  <text x="490" y="28" class="sans" font-size="11" fill="#94a3b8">网格</text>
+  <rect x="530" y="11" width="54" height="26" rx="5" fill="#0284c7" fill-opacity="0.28" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1" />
+  <text x="544" y="28" class="sans" font-size="11" font-weight="600" fill="#bae6fd">标签</text>
+
+  <!-- New Task + Stop All + WS -->
+  <rect x="598" y="8" width="94" height="32" rx="7" fill="#0ea5e9" fill-opacity="0.16" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1" />
+  <text x="611" y="28" class="sans" font-size="11" font-weight="600" fill="#bae6fd">+ 新建任务</text>
+
+  <rect x="702" y="8" width="132" height="32" rx="7" fill="#e11d48" />
+  <text x="719" y="28" class="sans" font-size="12" font-weight="600" fill="#ffffff">停止全部 (1/2)</text>
+
+  <circle cx="932" cy="24" r="4" fill="#34d399" />
+  <text x="944" y="28" class="sans" font-size="11" font-weight="500" fill="#cbd5e1">实时已连</text>
+
+  <!-- Collapsed Left TaskBoard Rail (48px) -->
+  <rect x="0" y="48" width="48" height="632" fill="#070d1b" />
+  <line x1="48" y1="48" x2="48" y2="680" stroke="#1e293b" stroke-width="1" />
+  <!-- Expand button -->
+  <rect x="10" y="60" width="28" height="28" rx="6" fill="#0f172a" stroke="#334155" stroke-width="1" />
+  <path d="M18 70 L23 74 L18 78 M24 70 L29 74 L24 78" fill="none" stroke="#94a3b8" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+  <!-- Running / Total Badge -->
+  <rect x="10" y="102" width="28" height="52" rx="8" fill="#0f172a" stroke="#1e293b" stroke-width="1" />
+  <circle cx="24" cy="116" r="4" fill="#38bdf8" />
+  <text x="24" y="135" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#f1f5f9">1/3</text>
+  <text x="24" y="148" text-anchor="middle" class="sans" font-size="9" fill="#64748b">单</text>
+  <!-- Quick + button -->
+  <rect x="10" y="166" width="28" height="28" rx="6" fill="#0ea5e9" fill-opacity="0.16" stroke="#38bdf8" stroke-opacity="0.4" stroke-width="1" />
+  <path d="M24 174 L24 186 M18 180 L30 180" stroke="#7dd3fc" stroke-width="1.5" stroke-linecap="round" />
+
+  <!-- Right Full-Width Terminal Workspace (976px) -->
+  <!-- SlotTabBar (38px) -->
+  <rect x="48" y="48" width="976" height="38" fill="#0a1120" />
+  <line x1="48" y1="86" x2="1024" y2="86" stroke="#1e293b" stroke-width="1" />
+
+  <!-- Tab 1: agent-1 active -->
+  <rect x="58" y="53" width="224" height="28" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.6" stroke-width="1" />
+  <circle cx="72" cy="67" r="4" fill="none" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="12 5" />
+  <text x="82" y="71" class="mono" font-size="11" font-weight="600" fill="#f8fafc">agent-1 · codex · #1467a50f</text>
+
+  <!-- Tab 2: agent-2 -->
+  <rect x="290" y="53" width="128" height="28" rx="6" fill="#0f172a" fill-opacity="0.5" stroke="#1e293b" stroke-width="1" />
+  <circle cx="304" cy="67" r="3.5" fill="#64748b" />
+  <text x="314" y="71" class="mono" font-size="11" fill="#94a3b8">agent-2 · 空闲</text>
+
+  <!-- Tab 3: agent-3 -->
+  <rect x="426" y="53" width="128" height="28" rx="6" fill="#0f172a" fill-opacity="0.5" stroke="#1e293b" stroke-width="1" />
+  <circle cx="440" cy="67" r="3.5" fill="#64748b" />
+  <text x="450" y="71" class="mono" font-size="11" fill="#94a3b8">agent-3 · 空闲</text>
+
+  <!-- Keep-alive badge -->
+  <rect x="758" y="55" width="254" height="24" rx="5" fill="#0f172a" stroke="#1e293b" stroke-width="1" />
+  <text x="770" y="71" class="sans" font-size="10" fill="#94a3b8">非活跃槽位 hidden+inert 保活（WS 不断连）</text>
+
+  <!-- Active Full-Width TerminalPane (952px wide — zero wrapping!) -->
+  <rect x="60" y="96" width="952" height="572" rx="10" fill="#020617" stroke="#0284c7" stroke-width="1.5" />
+  <rect x="60" y="96" width="952" height="38" rx="10" fill="#0f172a" />
+  <rect x="60" y="124" width="952" height="10" fill="#0f172a" />
+  <line x1="60" y1="134" x2="1012" y2="134" stroke="#1e293b" stroke-width="1" />
+
+  <text x="74" y="119" class="mono" font-size="12" font-weight="700" fill="#f8fafc">agent-1</text>
+  <rect x="134" y="105" width="52" height="20" rx="4" fill="#0ea5e9" fill-opacity="0.2" />
+  <text x="143" y="119" class="sans" font-size="10" font-weight="600" fill="#7dd3fc">运行中</text>
+  <rect x="192" y="105" width="46" height="20" rx="4" fill="#1e293b" />
+  <text x="200" y="119" class="mono" font-size="10" fill="#cbd5e1">codex</text>
+  <rect x="244" y="105" width="76" height="20" rx="4" fill="#0c4a6e" fill-opacity="0.7" />
+  <text x="252" y="119" class="mono" font-size="10" fill="#7dd3fc">#1467a50f</text>
+  <text x="330" y="119" class="mono" font-size="11" fill="#94a3b8">耗时 00:18</text>
+
+  <!-- Spacious right controls in 952px pane -->
+  <rect x="740" y="103" width="76" height="24" rx="5" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="752" y="119" class="sans" font-size="11" fill="#e2e8f0">Diff / 日志</text>
+  <rect x="824" y="103" width="52" height="24" rx="5" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="833" y="119" class="mono" font-size="10" fill="#cbd5e1">A- / A+</text>
+  <rect x="884" y="103" width="48" height="24" rx="5" fill="#1e293b" stroke="#334155" stroke-width="1" />
+  <text x="896" y="119" class="sans" font-size="11" fill="#cbd5e1">清屏</text>
+  <rect x="940" y="103" width="58" height="24" rx="5" fill="#e11d48" />
+  <text x="956" y="119" class="sans" font-size="11" font-weight="600" fill="#ffffff">强杀</text>
+
+  <!-- Wide unbroken mono lines -->
+  <text x="78" y="164" class="mono" font-size="12" fill="#94a3b8">2026-11-28T05:38:30.559Z INFO session started in .harness\worktrees\1467a50fbe77</text>
+  <text x="78" y="188" class="mono" font-size="12" fill="#e2e8f0">Created hello.txt with exact single line: "hello from codex smoke test"</text>
+  <text x="78" y="212" class="mono" font-size="12" fill="#94a3b8">hook: Stop</text>
+  <text x="78" y="236" class="mono" font-size="12" fill="#6ee7b7">hook: Stop Completed</text>
+  <text x="78" y="260" class="mono" font-size="12" fill="#cbd5e1">tokens used: 25,472</text>
+
+  <!-- Callout Inset: Waiting-for-first-output state preview -->
+  <rect x="614" y="498" width="380" height="148" rx="10" fill="#0b1222" stroke="#38bdf8" stroke-dasharray="4 3" stroke-width="1" />
+  <rect x="626" y="510" width="170" height="20" rx="4" fill="#0284c7" fill-opacity="0.2" />
+  <text x="634" y="524" class="sans" font-size="10" font-weight="600" fill="#7dd3fc">首字节前等待态示意 (!hasOutput)</text>
+  <circle cx="644" cy="560" r="6" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="22 8" />
+  <text x="660" y="564" class="sans" font-size="13" font-weight="500" fill="#e2e8f0">正在启动 codex，等待首批输出…</text>
+  <text x="660" y="590" class="mono" font-size="11" fill="#94a3b8">已耗时 00:03 · PTY 连接已就绪</text>
+  <text x="660" y="616" class="sans" font-size="10" fill="#94a3b8">收到任意输出流后自动隐藏此提示层</text>
+</svg>
