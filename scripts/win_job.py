@@ -20,7 +20,7 @@ EXTENDED_LIMIT_INFO_SIZE = 144 if ctypes.sizeof(ctypes.c_void_p) == PTR_64_BYTES
 
 
 @functools.cache
-def _kernel32() -> ctypes.WinDLL | None:
+def _kernel32() -> ctypes.CDLL | None:
     if sys.platform != "win32":
         return None
     dll = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -47,7 +47,7 @@ def _kernel32() -> ctypes.WinDLL | None:
 
 
 @functools.cache
-def _ntdll() -> ctypes.WinDLL | None:
+def _ntdll() -> ctypes.CDLL | None:
     if sys.platform != "win32":
         return None
     dll = ctypes.WinDLL("ntdll", use_last_error=True)

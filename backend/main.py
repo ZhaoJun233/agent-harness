@@ -76,7 +76,7 @@ def resolve_initial_workspace(explicit: str | None, cwd: Path | None = None) -> 
 
 
 @functools.cache
-def _get_win32_kernel32() -> ctypes.WinDLL | None:
+def _get_win32_kernel32() -> ctypes.CDLL | None:
     if sys.platform != "win32":
         return None
     from ctypes import wintypes
@@ -94,16 +94,17 @@ def _get_win32_kernel32() -> ctypes.WinDLL | None:
 def is_parent_alive_sync(parent_pid: int) -> bool:
     if parent_pid <= 0:
         return False
-    kernel32 = _get_win32_kernel32()
-    if kernel32 is not None:
-        handle = kernel32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid)
-        if not handle:
-            return ctypes.get_last_error() == WIN_ERROR_ACCESS_DENIED
-        try:
-            wait_res = kernel32.WaitForSingleObject(handle, 0)
-            return int(wait_res) == WIN_WAIT_TIMEOUT
-        finally:
-            kernel32.CloseHandle(handle)
+    if sys.platform == "win32":
+        kernel32 = _get_win32_kernel32()
+        if kernel32 is not None:
+            handle = kernel32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid)
+            if not handle:
+                return ctypes.get_last_error() == WIN_ERROR_ACCESS_DENIED
+            try:
+                wait_res = kernel32.WaitForSingleObject(handle, 0)
+                return int(wait_res) == WIN_WAIT_TIMEOUT
+            finally:
+                kernel32.CloseHandle(handle)
     try:
         os.kill(parent_pid, 0)
         return True

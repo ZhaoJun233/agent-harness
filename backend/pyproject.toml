@@ -70,5 +70,7 @@ ban-relative-imports = "all"
 [tool.pyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"
 extraPaths = [".", "../scripts"]
 reportMissingTypeStubs = false

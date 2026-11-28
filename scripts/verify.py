@@ -103,8 +103,12 @@ def _scan_budgets() -> tuple[int, list[str]]:
 
 def _build_env() -> dict[str, str]:
     env = os.environ.copy()
+    py_bin = Path(sys.executable).resolve().parent
+    venv_root = py_bin.parent
+    if (venv_root / "pyvenv.cfg").is_file():
+        env["VIRTUAL_ENV"] = str(venv_root)
     extra_bins = [
-        str(Path(sys.executable).resolve().parent),
+        str(py_bin),
         str(Path.home() / ".cargo" / "bin"),
     ]
     current_path = env.get("PATH", "")
