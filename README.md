@@ -84,9 +84,11 @@ uv run --project backend --group packaging python scripts/build_sidecar.py
 
 ## 6. 项目文档目录
 
-除根目录保留的 [AGENTS.md](./AGENTS.md) 与本指南外，全部规范、计划与视觉设计资产已统一归档至 [docs/](./docs/README.md)：
+除根目录保留的 [AGENTS.md](./AGENTS.md) 与本指南外，全部业务、架构、接口、运维与视觉设计资产已统一归档至 [docs/](./docs/README.md)：
 
 - **总索引**：[docs/README.md](./docs/README.md)
-- **技术规格与工程规范**：[docs/specs/SPEC.md](./docs/specs/SPEC.md)、[docs/specs/CLEAN_CODE.md](./docs/specs/CLEAN_CODE.md)
+- **业务、架构与接口文档**：[docs/specs/BUSINESS.md](./docs/specs/BUSINESS.md)、[docs/specs/ARCHITECTURE.md](./docs/specs/ARCHITECTURE.md)、[docs/specs/API.md](./docs/specs/API.md)
+- **总规格与工程规范**：[docs/specs/SPEC.md](./docs/specs/SPEC.md)、[docs/specs/CLEAN_CODE.md](./docs/specs/CLEAN_CODE.md)
+- **运维与运行手册**：[docs/operations/OPERATIONS.md](./docs/operations/OPERATIONS.md)
 - **实施与重构计划**：[docs/plans/IMPLEMENTATION_PLAN.md](./docs/plans/IMPLEMENTATION_PLAN.md)、[docs/plans/FRONTEND_REFACTOR_PLAN.md](./docs/plans/FRONTEND_REFACTOR_PLAN.md)
 - **视觉设计稿与渲染预览**：[docs/design/FIGMA_DESIGN_REVIEW.md](./docs/design/FIGMA_DESIGN_REVIEW.md)

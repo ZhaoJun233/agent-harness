@@ -1,0 +1,134 @@
+# ARCHITECTURE.md — 架构总览：Agent Harness
+
+> **核实基线**：`E:/item/myAgent`（`main @ 1983475`，2026-11-28）。本文按架构总览规范梳理当前系统边界、四层单向依赖架构、核心模块职责、数据持久化布局、关键并发安全不变量与自动化架构红线。接口逐字段契约详见 [API.md](./API.md)，运维与构建流程详见 [OPERATIONS.md](../operations/OPERATIONS.md)。
+
+---
+
+## 1. 定位、范围与运行拓扑
+
+- **系统定位**：基于 **Tauri v2（零业务 Rust）+ React 19 + Python 3.12** 构建的本地桌面端多 CLI Agent 并行隔离工作台。
+- **范围内**：本地 Git 仓库检测与工作区热切、SQLite WAL 任务看板与 DAG 调度、Git Worktree 隔离与环境嫁接、跨平台伪终端 PTY 托管与 WS 流转发、三级命令安全网关、只读工作区/隔离区文件预览，以及受 `verify.py` 强制保护的前后端四层隔离。
+- **范围外**：远程服务端部署、多活跃仓库并发执行、浏览器内文件编辑与 Git 暂存、原生桌面端业务逻辑实现。
+- **三种运行模式**：
+  1. **桌面开发模式**：`scripts/dev.py` 并行启动 Python 后端（`127.0.0.1:18420`）、Vite 开发服务器（`127.0.0.1:5173`）与 `tauri dev` 窗口，自动注入 `--parent-pid` 并托管进程树清理；
+  2. **桌面生产模式**：`src-tauri/src/lib.rs` 通过 `tauri_plugin_shell`（`ShellExt`）拉起 PyInstaller 打包的 `agent-harness-backend` Sidecar，传入 `--host 127.0.0.1 --port 18420 --parent-pid <pid>`；后端看门狗每 `0.25s` 检测父进程存活；
+  3. **纯浏览器模式（`--web-only`）**：不依赖 Rust 工具链，允许通过 `--port` 指定自定义监听端口并通过 `VITE_HARNESS_API_URL` 联调前后端。
+
+---
+
+## 2. 分层架构与单向依赖边界
+
+```mermaid
+flowchart TB
+    subgraph Shell["桌面外壳与工程脚本 (Zero-Business-Rust)"]
+        Tauri["src-tauri/src/lib.rs\nSidecarGuard + ShellExt(--parent-pid)"]
+        Scripts["scripts/\nverify.py · dev.py · build_sidecar.py · check_ts_budgets.mjs"]
+    end
+
+    subgraph FE["frontend/src (React 19 · Strict TS · Tailwind v4 · Biome 2.x)"]
+        direction TB
+        FE_Comp["components/ (纯 UI 与 xterm 挂载容器)"]
+        FE_Hook["hooks/ (全局同步、主题/布局偏好、终端/Diff/文件状态)"]
+        FE_Svc["services/ (唯一允许 fetch & new WebSocket，Zod 运行时校验)"]
+        FE_Type["types/ (与后端 models 1:1 对齐的 Schema、Diff/Markdown 纯函数)"]
+        FE_Comp --> FE_Hook --> FE_Svc --> FE_Type
+    end
+
+    subgraph BE["backend/ (Python 3.12 · FastAPI · aiosqlite WAL · PTY)"]
+        direction TB
+        BE_Api["api/ (安全头部/Origin 校验、Depends 窄接口、REST/WS 路由)"]
+        BE_Core["core/ (运行时容器、任务调度、PTY、Worktree、安全策略、只读文件)"]
+        BE_Db["db/ (BlackboardDB · isolation_level=None + asyncio.Lock)"]
+        BE_Mod["models/ (frozen BaseModel · StrEnum · HarnessError)"]
+        BE_Api --> BE_Core --> BE_Db --> BE_Mod
+    end
+
+    Shell -. "dev: dev.py | prod: ShellExt" .-> BE
+    FE_Svc == "127.0.0.1:18420 HTTP REST + WS" ==> BE_Api
+```
+
+### 2.1 强制分层红线（自动化门禁守护）
+
+- **后端（`test_architecture.py`）**：仅允许 `api -> core -> db -> models` 自上而下引用（所有上层可引用 `models/`），**严禁 `api` 直接导入 `db`**、严禁 `db` 导入 `fastapi` 或 `subprocess`、严禁 `core` 导入 `fastapi`。
+- **前端（`test_architecture_fe_rust.py`）**：`frontend/src/` 顶层仅允许 `types/`、`services/`、`hooks/`、`components/` 与 5 个根文件（`App.tsx`、`main.tsx`、`vite-env.d.ts`、`index.css`、`App.css`）；严禁 `components/` 或 `App.tsx` 直接导入 `services/`、直接调用 `fetch` 或 `new WebSocket()`。
+- **桌面外壳（`test_architecture_fe_rust.py`）**：`src-tauri/src/` 仅允许 `lib.rs` 与 `main.rs`（`<= 250` 行），`capabilities/default.json` 仅授予 `core:default`、`core:window:allow-close`、`core:window:allow-destroy`，禁止 `shell:*` WebView 权限。
+
+---
+
+## 3. 全量模块分组与职责
+
+| 层级 | 目录 / 文件 | 状态 | 核心职责与关键交互对象 |
+| :--- | :--- | :--- | :--- |
+| **Rust 外壳** | `src-tauri/src/lib.rs`, `main.rs`, `tauri.conf.json` | 当前 | 生产态拉起 Sidecar、监听 `Stderr/Error/Terminated` 事件、注入 `window.__HARNESS_EXPECTED_PARENT_PID__` 与出错全局变量；零业务逻辑 |
+| **工程脚本** | `scripts/{verify,dev,dev_probe,win_job,build_sidecar}.py`, `check_ts_budgets.mjs` | 当前 | 一键体量与静态测试门禁、开发态双服并行与 Windows Job Object/POSIX 进程树清理、PyInstaller 单文件 Sidecar 打包 |
+| **后端模型层** | `backend/models/{schemas,requests,ws,errors}.py` | 当前 | 不可变 Pydantic 模型（`frozen=True`）、4 个 `StrEnum`、7 个 `ErrorCode` 与 `HarnessError`、6 类 WS 事件与终端控制帧 |
+| **后端数据层** | `backend/db/{blackboard,schema}.py` | 当前 | `aiosqlite` WAL 模式异步 SQLite 封装，`BEGIN IMMEDIATE` + `json_each` 原子抢单、任务 CRUD、Patch 校验 |
+| **后端运行时与调度** | `backend/core/{runtime,slot_registry,board,orchestrator,task_executor,exec_gate,presets,compressor,task_logger,events,recent_store,workspace_lock,local_endpoint}.py` | 当前 | `WorkspaceRuntime`（`AsyncExitStack` 生命周期托管与工作区原子热切）、1–4 槽位注册、DAG 看板服务、并发抢单、Verify-on-Stop、1 轮回炉、CLI 体检与日志清洗 |
+| **后端终端与策略** | `backend/core/{terminal_hub,pty_runner,pty_adapter,line_guard,policy,policy_rules,policy_helpers,policy_parsers}.py` | 当前 | 跨平台伪终端（`pywinpty`/`ptyprocess`）、1MB 输出环形历史回放、输入/Resize 帧、行缓冲级指令拦截与三级安全策略代理 |
+| **后端隔离区与文件** | `backend/core/{worktree,worktree_create,worktree_commits,worktree_diff,worktree_env,env_manifest,worktree_guards,worktree_ownership,worktree_registration,worktree_service,teardown_pointers,git_ops,fs_browser,workspace_files}.py` | 当前 | `git worktree` 创建/并发锁/快照提交/嫁接清单管理/`--no-ff` 合并/六重防篡改拆解、`scandir` 目录浏览，以及 Phase 5 只读安全文件树/预览 |
+| **后端路由层** | `backend/{main,api/{deps,security,listener,watchdog,routes_workspace,routes_tasks,routes_agents,ws}}.py` | 当前 | `create_app` 工厂、CORS 与三档鉴权（公开 `/health`、`desktop-ui`、`cli-hook`）、父 PID 冲突校验与看门狗、23 个 REST 端点与 2 条 WS 通道 |
+| **前端契约层** | `frontend/src/types/{protocol,requests,diff,diffPath,statusMeta,terminalThemes,markdownPreview}.ts` | 当前 | 与 `backend/models/` 1:1 对齐的只读 Zod Schema、Unified Diff 解析与目标同步纯函数、全站状态元数据、Warm Dark/Light `ITheme`、无 `dangerouslySetInnerHTML` Markdown 解析器 |
+| **前端服务层** | `frontend/src/services/{apiClient,apiErrors,wsClient}.ts` | 当前 | 唯一 HTTP/WS 客户端出口：自动注入 `X-Harness-Client` 与 `X-Harness-Parent-Pid`、HTTP 超时与错码分类、WS 断线退避重连 |
+| **前端 Hook 层** | `frontend/src/hooks/{useHarnessState,useHarnessSync,snapshotSync,useHarnessActions,useWorkspaceMetadata,useHealthBootstrap,useCloseGuard,useThemePreference,useLayoutPreferences,useAgentAliases,useWorkbenchSessionPrefs,useWorkbenchLayout,useWorkbenchShortcuts,useAgentTerminal,useWorktreeDiff,useWorktreeMutations,useWorkspaceFiles}.ts` | 当前 | 全局 REST+WS 防乱序同步（`snapshotSync`）、主题/布局/别名状态与快捷键控制、`xterm.js` 生命周期及动态换肤、Diff 合并与只读文件树状态 |
+| **前端组件层** | `frontend/src/App.tsx`, `index.css`, `main.tsx`, `components/{WorkbenchShell,WorkbenchModals,Toolbar,WorkspaceSwitcher,RunControlGroup,WorkspaceSidebar,WorkspaceTree,AgentTreeRow,AgentContextMenu,InlineRenameInput,TaskBoard,TaskCard,TerminalWorkspace,SlotTabBar,TerminalPane,TerminalEmptyOverlay,RightInspectorPanel,InspectorHeader,WorkspaceFilesTab,WorkspaceFileTree,FilePreviewPane,DiffFileSidebar,DiffFileViewer,StartupGuard,ApprovalModal,CloseConfirmModal,TaskFormModal,WorkspacePickerModal,StatusDot,Icons}.tsx` | 当前 | 双主题语义 CSS 变量（`index.css`）、纯声明式三栏工作台骨架、隐式保活分屏终端、右侧统一三标签检视面板与独立确认模态框 |
+
+---
+
+## 4. 数据存储与持久化布局
+
+### 4.1 仓库内部运行目录（`<repo_root>/.harness/`，默认写入 Git exclude）
+
+| 路径 | 职责与持久化方式 |
+| :--- | :--- |
+| `.harness/blackboard.db` (+ `-wal` / `-shm`) | SQLite WAL 数据库；仅包含 `tasks` 表（`task_id`, `title`, `prompt`, `verify_cmd`, `depends_on` JSON 字符串, `status`, `assigned_agent_id`, `worktree_id`, `worktree_path`, `base_commit`, `snapshot_commit`, `attempt_count`, `summary_result`, `created_at`, `updated_at`） |
+| `.harness/worktrees/<worktree_id>/` | `git worktree` 物理目录，对应分支 `harness/<worktree_id>`；挂载嫁接的 `node_modules` 与 `.env*` |
+| `.harness/env-links/<worktree_id>.json` | 隔离区环境嫁接清单 JSON（记录链接与复制文件，供 Diff 过滤、合并剥离与清理拆解使用） |
+| `.harness/prompts/<task_id>.md` | 落地保存的多行任务 Prompt 及 `Auto-Fix` 轮次失败上下文 |
+| `.harness/logs/<task_id>.log` | 主 CLI 与验收命令完整标准输出流及轮次分隔横幅 |
+
+### 4.2 本机用户目录与浏览器存储
+
+- **用户级数据目录**（Windows `%LOCALAPPDATA%\AgentHarness\`，POSIX `~/.agent-harness/`）：
+  - `recent_workspaces.json`（配 `.lock` 文件锁）：跨后端实例原子合并最近工作区列表（最多 `8` 条）；
+  - `workspace/`：无显式 `--workspace` 且当前工作目录不可写时的默认回退目录。
+- **浏览器 `localStorage`（纯前端 UI 状态，不耦合后端数据库）**：
+  - 主题模式与终端强制深色开关（`useThemePreference`）、侧栏与右侧检视面板开关/宽幅/分屏视图/终端字号（`useLayoutPreferences`）、按 `workspace.repo_root` 维度隔离的 Agent 别名映射（`useAgentAliases`）。
+
+---
+
+## 5. 关键架构不变量、安全边界与技术取舍
+
+### 5.1 核心架构与安全不变量
+
+1. **REST 快照与 WS 事件防乱序（`snapshotSync.ts`）**：工作区热切或首屏拉取快照期间缓存飞行中 WS 事件，待 `GET /api/tasks` / `GET /api/agents` / `GET /api/approvals` 快照落地后，按版本游标过滤旧工作区残留并重放有效增量。
+2. **Worktree 拆解防误删主仓与防篡改（`teardown_pointers.py` / `worktree_ownership.py` / `env_manifest.py`）**：
+   - 删除前先通过 `verify_teardown_pointers` 只读核对，确认不存在指向隔离区外且未登记在 Manifest 或已提交 Git 树中的异常 symlink/junction；
+   - `prepare_teardown_pointers` 先自深向浅安全 `unlink_pointer_sync` 已验证内部指针与已提交外部 symlink，再执行 `git worktree remove --force`；
+   - 若因临时文件锁导致 `git worktree remove` 删除半途中断并注销了工作区注册，`verify_backoff_teardown_target` 仍通过无重定向路径、非零 `(st_dev, st_ino)` 目录指纹、`.git` 消失且分支 OID 未漂移六重守卫，在安全前提下完成残留清退。
+3. **跨平台进程树清理**：POSIX 创建独立进程组（`start_new_session=True` + `os.killpg`），Windows 下采用 Job Object（`win_job.py`）与 `taskkill /F /T /PID` 确保超强杀/退出时子进程树无孤儿残留。
+4. **终端 HIDDEN 保活与动态主题**：`TerminalWorkspace` 使用 CSS `hidden` + `inert` 隐藏非展示槽位，配合 `ResizeObserver` 重新测量尺寸，避免分屏模式切换或单窗格展开造成 `xterm` 缓冲区丢失或 WS 断连。
+5. **只读文件接口防越界与脱敏（`workspace_files.py`）**：规范化拒绝绝对路径与 `..`，双重 `resolve().is_relative_to(base_root)` 阻止符号链接逃逸，捕获符号链接环 `RuntimeError`，对目标名和请求名双检敏感文件名（`.env` / `.env.*` / `id_rsa*` / `*.pem` / `*.key` 等）强制脱敏。
+
+### 5.2 信任与副作用边界
+
+| 边界 | 输入方 / 信任假设 | 允许的副作用 | 限制与验证机制 |
+| :--- | :--- | :--- | :--- |
+| **HTTP/WS 跨进程边界** | 同机受信任 Origin 与携带 `X-Harness-Client` 的客户端 | 触发任务、工作区热切、命令策略评估与终端输入 | 强制校验白名单 Origin（拒 `"null"`）、`X-Harness-Client`、桌面实例 `parent_pid` 与 `SAFE_ID_PATTERN` |
+| **CLI Hook 网关边界** | 本机 AI CLI 工具扩展脚本（`cli-hook`） | 挂起请求直到用户在桌面端审批 | 客户端断连后 `0.25s` 轮询触发撤销审批，不留幽灵弹窗 |
+| **Worktree 隔离区文件读写** | 沙箱内运行的本地 CLI 与只读文件预览器 | CLI 仅限隔离区目录工作；预览接口严格只读 | 禁止写入接口与 Git 暂存操作；预览脱敏、二进制拦截、256KB/2000 行截断 |
+
+### 5.3 关键选择与既有兼容义务
+
+- **关键取舍**：放弃 `asyncio`/`uvicorn` 热切换多仓库并存，坚持**单活跃 `WorkspaceRuntime` 热切模型**，以换取 `BlackboardDB` 事务与 PTY 会话归属简单清晰；前端仅用轻量纯函数解析 Markdown 与 Diff，零新增 npm 依赖。
+- **既有兼容义务**：
+  - REST 路由保留 `GET /api/agents/{agent_id}/diff` 作为 `GET /api/worktrees/{worktree_id}/diff` 的兼容映射端点；
+  - 前后端严格维持 `backend/models/` ⇄ `frontend/src/types/{protocol,requests}.ts` 的 1:1 只读数据结构兼容；
+  - 全库严守 [CLEAN_CODE.md](./CLEAN_CODE.md) 单文件 `<= 250` 行、函数参数 `<= 5`（含 `self`）、单类公开方法 `<= 5`、Ruff 圈复杂度 `<= 10` 与 Biome 认知复杂度 `<= 12` 预算。
+
+---
+
+## 6. 关联文档与维护触发
+
+- **规范与接口文档**：[SPEC.md](./SPEC.md)、[CLEAN_CODE.md](./CLEAN_CODE.md)、[BUSINESS.md](./BUSINESS.md)、[API.md](./API.md)、[OPERATIONS.md](../operations/OPERATIONS.md)
+- **历史交付与重构记录**：[IMPLEMENTATION_PLAN.md](../plans/IMPLEMENTATION_PLAN.md)、[FRONTEND_REFACTOR_PLAN.md](../plans/FRONTEND_REFACTOR_PLAN.md)、[FIGMA_DESIGN_REVIEW.md](../design/FIGMA_DESIGN_REVIEW.md)
+- **维护触发**：每当新增/调整顶层运行模式、跨进程鉴权机制、四层模块划分、持久化 Schema 或安全架构红线时，须同步更新本文并通过 `uv run --project backend python scripts/verify.py`。

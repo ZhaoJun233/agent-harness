@@ -1,28 +1,35 @@
 # SPEC.md — Zero-Business-Rust Tauri + Python Multi-Agent Harness 技术规格书
 
+> **权威专题文档导航**（基线 `main @ 1983475`）：
+> - **业务规则与流程**：[BUSINESS.md](./BUSINESS.md)
+> - **系统与分层架构**：[ARCHITECTURE.md](./ARCHITECTURE.md)
+> - **REST / WS / 模型契约**：[API.md](./API.md)
+> - **编码与结构红线**：[CLEAN_CODE.md](./CLEAN_CODE.md)
+> - **开发、打包与运维 Runbook**：[OPERATIONS.md](../operations/OPERATIONS.md)
+
 ## 1. 系统分层架构与目标目录结构
 
 ```mermaid
 flowchart TB
     subgraph Shell["src-tauri & scripts/ (Zero-Business-Rust Wrapper)"]
-        Scripts["scripts/verify.py, dev.py, build_sidecar.py"]
+        Scripts["scripts/verify.py, dev.py, dev_probe.py, win_job.py, build_sidecar.py, check_ts_budgets.mjs"]
         Tauri["tauri.conf.json + capabilities + lib.rs (ShellExt sidecar only)"]
     end
 
     subgraph FE["frontend/src (React 19 + Strict TS + Tailwind v4 + Biome 2.x)"]
         direction TB
-        Comp["components/ (StartupGuard, Toolbar, WorkspacePickerModal, TaskBoard, TaskFormModal, DiffDrawer, TerminalPane, ApprovalModal)"]
-        Hooks["hooks/ (useHarnessState, useHarnessActions, useWorktreeDiff, useAgentTerminal)"]
-        Svc["services/ (apiClient.ts, wsClient.ts)"]
-        Types["types/ (protocol.ts, diff.ts)"]
+        Comp["components/ (WorkbenchShell, Toolbar, WorkspaceSidebar, WorkspaceTree, AgentTreeRow, TaskBoard, TerminalWorkspace, RightInspectorPanel, FilePreviewPane, StartupGuard, ApprovalModal 等)"]
+        Hooks["hooks/ (useHarnessState, useHarnessSync, snapshotSync, useHarnessActions, useAgentTerminal, useWorktreeDiff, useWorkspaceFiles, useThemePreference 等)"]
+        Svc["services/ (apiClient.ts, apiErrors.ts, wsClient.ts)"]
+        Types["types/ (protocol.ts, requests.ts, diff.ts, diffPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts)"]
         Comp --> Hooks --> Svc --> Types
     end
 
     subgraph BE["backend/ (Python 3.12+ + FastAPI + aiosqlite WAL + PTY)"]
         direction TB
-        API["api/ (security, deps, routes_workspace, routes_tasks, routes_agents, ws)"]
-        Core["core/ (runtime, board, orchestrator, task_executor, terminal_hub, pty_runner, pty_adapter, worktree, worktree_diff, worktree_env, git_ops, fs_browser, task_logger, policy, policy_rules, line_guard, presets, compressor, events)"]
-        DB["db/ (blackboard.py - isolation_level=None + asyncio.Lock + json_each)"]
+        API["api/ (security, deps, listener, watchdog, routes_workspace, routes_tasks, routes_agents, ws)"]
+        Core["core/ (runtime, slot_registry, board, orchestrator, task_executor, exec_gate, terminal_hub, pty_runner, worktree*, teardown_pointers, policy*, line_guard, fs_browser, workspace_files 等)"]
+        DB["db/ (blackboard.py, schema.py - isolation_level=None + asyncio.Lock + json_each)"]
         Models["models/ (schemas.py, requests.py, ws.py, errors.py)"]
         API --> Core --> DB --> Models
     end
@@ -34,10 +41,12 @@ flowchart TB
 ```text
 agent-harness/
 ├── AGENTS.md / README.md
-├── docs/                        # README.md 总索引；specs/、plans/、design/
+├── docs/                        # README.md 总索引；specs/、plans/、design/、operations/
 ├── scripts/
 │   ├── verify.py                # 跨阶段一键门禁 + AST/TS 行数(<=250)与公开方法数(<=5)扫描
-│   ├── dev.py                   # 注入 ~/.cargo/bin、生成 Sidecar 占位并拉起开发态
+│   ├── check_ts_budgets.mjs     # TypeScript AST 预算扫描
+│   ├── dev.py / dev_probe.py    # 注入 ~/.cargo/bin、生成 Sidecar 占位并拉起开发态
+│   ├── win_job.py               # Windows Job Object 进程树托管
 │   └── build_sidecar.py         # 解析 rustc -vV target triple 并调用 PyInstaller 打包
 ├── src-tauri/
 │   ├── tauri.conf.json          # 窗口尺寸与 externalBin Sidecar 声明
@@ -47,21 +56,22 @@ agent-harness/
 │   ├── pyproject.toml
 │   ├── main.py                  # create_app 工厂 + CORS 白名单 + --parent-pid 看门狗
 │   ├── models/                  # schemas.py, requests.py, ws.py, errors.py
-│   ├── db/                      # blackboard.py (aiosqlite WAL + BEGIN IMMEDIATE)
-│   ├── core/                    # runtime, board, orchestrator, task_executor, terminal_hub,
-│   │                            # pty_runner, pty_adapter, worktree, worktree_diff, worktree_env,
-│   │                            # git_ops, fs_browser, task_logger, policy, policy_rules,
-│   │                            # line_guard, presets, compressor, events
-│   ├── api/                     # security, deps, routes_workspace, routes_tasks, routes_agents, ws
-│   └── tests/                   # test_architecture.py 及各子系统单测与集成测试
+│   ├── db/                      # blackboard.py, schema.py (aiosqlite WAL + BEGIN IMMEDIATE)
+│   ├── core/                    # runtime, slot_registry, board, orchestrator, task_executor,
+│   │                            # exec_gate, terminal_hub, pty_runner, pty_adapter, worktree*,
+│   │                            # teardown_pointers, env_manifest, git_ops, fs_browser,
+│   │                            # workspace_files, task_logger, policy*, line_guard, presets,
+│   │                            # compressor, events, recent_store, workspace_lock, local_endpoint
+│   ├── api/                     # security, deps, listener, watchdog, routes_workspace,
+│   │                            # routes_tasks, routes_agents, ws
+│   └── tests/                   # test_architecture*.py 及各子系统单测与安全回归测试
 └── frontend/
-    ├── package.json / tsconfig.json / biome.json
+    ├── package.json / tsconfig*.json / biome.json
     └── src/
-        ├── types/               # protocol.ts (Zod 1:1 契约), diff.ts (纯函数 Diff 解析)
-        ├── services/            # apiClient.ts, wsClient.ts
-        ├── hooks/               # useHarnessState, useHarnessActions, useWorktreeDiff, useAgentTerminal
-        └── components/          # StartupGuard, Toolbar, WorkspacePickerModal, TaskBoard,
-                                 # TaskFormModal, DiffDrawer, TerminalPane, ApprovalModal
+        ├── types/               # protocol.ts, requests.ts, diff.ts, diffPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts
+        ├── services/            # apiClient.ts, apiErrors.ts, wsClient.ts
+        ├── hooks/               # 17 个状态同步、终端保活、快捷键、主题、Diff 与只读文件预览 Hook
+        └── components/          # WorkbenchShell, Toolbar, WorkspaceSidebar, TerminalWorkspace, RightInspectorPanel 等
 ```
 
 ## 2. 前后端 1:1 共享数据契约 (`backend/models/` ⇄ `frontend/src/types/protocol.ts`)
@@ -73,12 +83,13 @@ agent-harness/
   - `RiskLevel`: `"SAFE" | "REQUIRES_APPROVAL" | "BLOCKED"`
   - `CliPresetId`: `"claude" | "codex" | "gemini" | "shell" | "custom"`
 - **核心实体字段摘要**：
-  - `TaskSpec`: `task_id: str`, `title: str`, `prompt: str`, `verify_cmd: str | None = None`, `depends_on: tuple[str, ...] = ()`, `status: TaskStatus = "PENDING"`, `assigned_agent_id: str | None = None`, `worktree_id: str | None = None`, `worktree_path: str | None = None`, `base_commit: str | None = None`, `attempt_count: int = 0`, `summary_result: str | None = None`, `created_at: str`, `updated_at: str`
+  - `TaskSpec`: `task_id: str`, `title: str`, `prompt: str`, `verify_cmd: str | None = None`, `depends_on: tuple[str, ...] = ()`, `status: TaskStatus = "PENDING"`, `assigned_agent_id: str | None = None`, `worktree_id: str | None = None`, `worktree_path: str | None = None`, `base_commit: str | None = None`, `snapshot_commit: str | None = None`, `attempt_count: int = 0`, `summary_result: str | None = None`, `created_at: str`, `updated_at: str`
   - `AgentSlotState`: `agent_id: str`, `status: AgentStatus`, `pid: int | None = None`, `current_task_id: str | None = None`, `preset_id: CliPresetId = "shell"`, `worktree_id: str | None = None`, `worktree_path: str | None = None`, `last_error: str | None = None`
   - `ApprovalRequest`: `request_id: str`, `agent_id: str`, `task_id: str | None = None`, `action_type: str`, `command: str`, `cwd: str`, `reason: str`, `approved: bool | None = None`, `allow_task_similar: bool = False`, `created_at: str`
   - `WorkspaceInfo`: `repo_root: str`, `branch: str | None = None`, `head_commit: str | None = None`, `is_git_repo: bool`, `recent_workspaces: tuple[str, ...] = ()`
   - `CliPresetStatus`: `preset_id: CliPresetId`, `label: str`, `executable: str`, `available: bool`, `resolved_path: str | None`
-  - **Phase 5 只读扩展文件契约（`FRONTEND_REFACTOR_PLAN.md` Phase 5 新增，`7807b14` 尚未启用）**：
+  - `HealthResponse`: `status: Literal["ok"] = "ok"`, `app: Literal["agent-harness"] = "agent-harness"`, `workspace: WorkspaceInfo`, `active_agents: int = 0`, `parent_pid: int | None = None`
+  - **Phase 5 只读扩展文件契约（已于 `b3a93f5` / `1983475` 启用）**：
     - `WorkspaceFileEntry`: `name: str`, `rel_path: str`, `is_dir: bool`, `size: int = 0`, `is_sensitive: bool = False`, `is_ignored: bool = False`
     - `WorkspaceFilesResponse`: `root_label: str`, `worktree_id: str | None = None`, `current_rel_path: str = ""`, `entries: tuple[WorkspaceFileEntry, ...] = ()`
     - `WorkspaceFilePreviewResponse`: `rel_path: str`, `worktree_id: str | None = None`, `size: int`, `line_count: int`, `is_binary: bool = False`, `redacted: bool = False`, `truncated: bool = False`, `language_hint: str`, `content: str | None = None`
@@ -94,14 +105,14 @@ agent-harness/
 
 ## 3. HTTP REST 路由与核心子系统规范
 
-### 3.1 HTTP REST 路由全表（除 `/api/health` 外全量校验 `X-Harness-Client`）
+### 3.1 HTTP REST 路由全表（除 `/api/health` 外全量校验 `X-Harness-Client`，详情见 [API.md](./API.md)）
 
 | 域 | 方法与路径 | 请求 / 响应模型 | 关键边界保障 |
 | :--- | :--- | :--- | :--- |
-| 系统与目录 | `GET /api/health` | `— -> HealthResponse` | 免头公开返回 `app: "agent-harness"`、`workspace`、`active_agents` |
+| 系统与目录 | `GET /api/health` | `— -> HealthResponse` | 免头公开返回 `app: "agent-harness"`、`workspace`、`active_agents`、`parent_pid` |
 | 系统与目录 | `GET /api/workspace/browse` | `?path=... -> DirectoryBrowseResponse` | `scandir` 捕获 `OSError` 跳过无权限系统目录，标记 `.git` 目录 |
 | 系统与目录 | `GET /api/workspace/files` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilesResponse` | **Phase 5 只读扩展**：`resolve()` 防越界/防 symlink 逃逸；单层懒加载目录，折叠/弱化 `.git`/`node_modules`/`.harness` |
-| 系统与目录 | `GET /api/workspace/file` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilePreviewResponse` | **Phase 5 只读扩展**：`.env*`/`*.pem`/`*.key` 拒返明文（`redacted: true`）；空字节/非 UTF-8 返 `is_binary: true`；限 256KB / 2000 行截断 |
+| 系统与目录 | `GET /api/workspace/file` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilePreviewResponse` | **Phase 5 只读扩展**：符号链接环返 `404`；请求名及解析目标名命中 `.env*`/`*.pem`/`*.key` 返 `redacted: true`；限 256KB / 2000 行 |
 | 系统与目录 | `POST /api/workspace` | `SwitchWorkspaceRequest -> WorkspaceInfo` | 有活跃进程或编排运行中返 `409`；写入 `--git-common-dir/info/exclude` |
 | 系统与目录 | `GET /api/presets` | `— -> list[CliPresetStatus]` | 清洗环境后 `shutil.which` 探测本机 CLI 可用状态与路径 |
 | 任务看板 | `GET /api/tasks` | `— -> list[TaskSpec]` | 返回含 `depends_on`、`attempt_count`、`worktree_id` 的任务列表 |
@@ -135,9 +146,9 @@ agent-harness/
 - **安全分级**：隔离舱内常规删改判 `SAFE`；越界访问、`git push`、外网敏感传输判 `REQUIRES_APPROVAL`（任务级免问缓存终态清空，手动终端禁用免问勾选）；系统破坏命令判 `BLOCKED`。
 
 ## 4. 前端工作台交互规范 (`frontend/src/`)
-- **双主题与自适应终端（`7807b14` 为 Slate-950 单暗色；重构后升级为 Dark/Light/System 三态主题）**：首屏通过 `StartupGuard` 核验 `app: "agent-harness"` 身份指纹并支持离线超时故障分层；支持「深色（暖炭黑）/ 浅色（暖纸白）/ 跟随系统」三态无闪烁切换，`xterm.js` 配色自动联动并附带「终端始终保持深色」偏好开关；顶栏整合单一 `WorkspaceSwitcher`、CLI 绿灯体检、`自动回炉`、分屏与 `全部启动/停止`。
+- **双主题与自适应终端（Dark / Light / System 三态主题，已于 `7a8bd05` 交付）**：首屏通过 `StartupGuard` 核验 `app: "agent-harness"` 身份指纹并支持离线超时故障分层；支持「深色（暖炭黑）/ 浅色（暖纸白）/ 跟随系统」三态无闪烁切换，`xterm.js` 配色自动联动并附带「终端始终保持深色」偏好开关；顶栏整合单一 `WorkspaceSwitcher`、CLI 绿灯体检、`自动回炉`、分屏与 `全部启动/停止`。
 - **左侧可折叠工作区树、Agent 重命名与任务队列**：保持单活跃仓库热切后端不变，左侧栏支持折叠/调宽（`240px–420px`）并分为「工作区与 Agent 树（支持工作区及各 `agent-N` 节点自由展开/折叠、快速筛选、右键菜单与双击/`F2`/CJK IME 安全防误触原地重命名）」与「可折叠任务队列（前置依赖、取消删除、一键重试、`tabular-nums` 统计）」两大区块。
-- **右侧 Orca 式统一多标签检视面板（原 `DiffDrawer` 升级为 `RightInspectorPanel`）**：支持折叠与左缘调宽（`320px–680px`），集成「文件预览」（主仓库/Agent Worktree 只读切换、行号、Markdown 安全预览、敏感/大文件拦截、复制路径与一键插入当前聚焦终端）、「变更 Diff」（`A/M/D/R` 角标与目标分支合并摘要）与「运行日志」三标签。
+- **右侧 Orca 式统一多标签检视面板（`RightInspectorPanel`）**：支持折叠与左缘调宽（`320px–680px`），集成「文件预览」（主仓库/Agent Worktree 只读切换、行号、Markdown 安全预览、敏感/大文件拦截、复制路径与一键插入当前聚焦终端）、「变更 Diff」（`A/M/D/R` 角标与目标分支合并摘要）与「运行日志」三标签。
 - **1~4 分屏真终端、全局快捷键与关窗守卫**：支持宽屏分屏/单窗格展开与窄屏槽位标签页（CSS `hidden + inert` PTY 保活）、字号缩放（`11–16px`）、智能 `Ctrl+C/V`、全局快捷键（`Ctrl/Cmd+B` 折叠左栏、`Ctrl/Cmd+J` 折叠右栏、`Ctrl/Cmd+Shift+L` 切换主题、`F2` 重命名、`Esc` 收起）及单例关窗二次确认守卫。
 
 ## 5. 里程碑执行与验收标准（Milestone 0–4）
