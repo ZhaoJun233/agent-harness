@@ -1,6 +1,12 @@
 # Agent Harness — 本地多 Agent 并行隔离与真终端编排工作台
 
-[![CI](https://github.com/ZhaoJun233/agent-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/ZhaoJun233/agent-harness/actions/workflows/ci.yml)
+![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?logo=tauri&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?logo=typescript&logoColor=white)
+![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)
+![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)
+![SQLite WAL](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)
 
 基于 **Tauri v2（零业务 Rust）+ React 19 (`xterm.js`) + Python 3.12 (`FastAPI` + `aiosqlite` WAL + `git worktree`)** 构建的本地多 CLI Agent 协作编排工作台。支持 `1~4` 个真终端分屏各自在独立 Git Worktree 隔离舱中并行执行任务、秒级嫁接 `node_modules` / `.env*`、自动验收与 1 轮带错自修、高危操作弹窗审批以及结构化红绿 Diff 审查合并。
 
