@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CliPresetId, CliPresetStatus } from "../types/protocol";
 import type { TaskFormMode } from "../types/requests";
-import { formatSafeTerminalPathToken } from "../types/shellPath";
+import { ensureSingleLineTerminalText, formatSafeTerminalPathToken } from "../types/shellPath";
 import { makeTerminalKey } from "../types/workspaces";
 import type { InspectorRef } from "./useWorkbenchLayout";
 
@@ -49,6 +49,16 @@ export function useWorkbenchSessionPrefs(
       const token = formatSafeTerminalPathToken(relPath);
       if (token === null) return;
       writersRef.current.get(makeTerminalKey(activeWorkspaceId, focusedAgentId))?.(token);
+    },
+    [activeWorkspaceId, focusedAgentId],
+  );
+
+  const insertSnippetToTerminal = useCallback(
+    (rawText: string): void => {
+      if (!activeWorkspaceId) return;
+      const safe = ensureSingleLineTerminalText(rawText);
+      if (safe === null) return;
+      writersRef.current.get(makeTerminalKey(activeWorkspaceId, focusedAgentId))?.(safe);
     },
     [activeWorkspaceId, focusedAgentId],
   );
@@ -125,6 +135,7 @@ export function useWorkbenchSessionPrefs(
     setInspectorRef,
     registerWriter,
     insertPathToTerminal,
+    insertSnippetToTerminal,
   };
 }
 

@@ -10,6 +10,7 @@ import { WorkspaceTree } from "./WorkspaceTree";
 
 export interface WorkspaceSidebarProps {
   readonly layout: LayoutPreferencesHandle;
+  readonly forceCollapsed?: boolean;
   readonly workspaceOrder: readonly string[];
   readonly workspacesById: Readonly<Record<string, WorkspaceSlice>>;
   readonly activeWorkspaceId: string | null;
@@ -113,7 +114,7 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     };
   }, [patchPrefs]);
 
-  if (!prefs.sidebarOpen) return null;
+  if (props.forceCollapsed || !prefs.sidebarOpen) return null;
 
   const menuCtx = resolveMenuContext(menu, props);
 

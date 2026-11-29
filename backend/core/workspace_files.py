@@ -1,62 +1,45 @@
-"""工作区与隔离区只读文件树枚举及受控内容预览（含防越界与密钥脱敏）。"""
+"""工作区与隔离区只读文件树枚举及受控内容预览（含防越界、密钥脱敏与乐观锁元信息）。"""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import re
 from pathlib import Path, PurePosixPath
 
+from core.env_manifest import is_grafted_path_sync
 from core.fs_browser import (
     assert_safe_preview_segments,
     decode_utf8_chunk,
     infer_language,
     map_preview_fs_error,
 )
+from core.fs_browser import has_symlink_component as has_symlink_component
 from core.fs_browser import is_sensitive_filename as is_sensitive_filename
+from core.fs_browser import normalize_rel_path as normalize_rel_path
 from core.git_ops import run_git
 from core.worktree_ownership import verify_active_worktree_dir
-from models.errors import (
-    HTTP_FORBIDDEN,
-    HTTP_NOT_FOUND,
-    ErrorCode,
-    HarnessError,
-)
-from models.requests import (
+from models.errors import HTTP_FORBIDDEN, HTTP_NOT_FOUND, ErrorCode, HarnessError
+from models.files import (
     WorkspaceFileEntry,
     WorkspaceFilePreviewResponse,
     WorkspaceFilesResponse,
 )
 from models.schemas import SAFE_ID_PATTERN
 
-MAX_PREVIEW_BYTES = 256 * 1024
-MAX_PREVIEW_LINES = 2000
+MAX_PREVIEW_BYTES = 512 * 1024
+MAX_PREVIEW_LINES = 5000
 MAX_DIR_ENTRIES = 2000
 SAFE_WT_RE = re.compile(SAFE_ID_PATTERN)
-WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:")
 IGNORED_NAMES = frozenset(
     {".git", "node_modules", ".harness", "__pycache__", ".venv", "dist", "target"}
 )
 
 
-def _normalize_rel_path(raw: str) -> str:
-    if "\r" in raw or "\n" in raw or "\x00" in raw:
-        raise HarnessError(ErrorCode.VALIDATION_ERROR, "Invalid control character in path")
-    cleaned = raw.strip().replace("\\", "/")
-    if not cleaned or cleaned == ".":
-        return ""
-    if cleaned.startswith("/") or WINDOWS_DRIVE_RE.match(cleaned):
-        raise HarnessError(ErrorCode.FORBIDDEN, "Absolute paths are not allowed", HTTP_FORBIDDEN)
-    posix = PurePosixPath(cleaned)
-    if ".." in posix.parts:
-        raise HarnessError(ErrorCode.FORBIDDEN, "Path traversal is not allowed", HTTP_FORBIDDEN)
-    parts = [p for p in posix.parts if p not in ("", ".")]
-    return "/".join(parts)
-
-
-def _resolve_target_sync(base_root: Path, rel_path: str) -> tuple[Path, str]:
+def resolve_target_sync(base_root: Path, rel_path: str) -> tuple[Path, str]:
     root_resolved = base_root.resolve()
-    normalized = _normalize_rel_path(rel_path)
+    normalized = normalize_rel_path(rel_path)
     assert_safe_preview_segments(normalized.split("/"))
     candidate = root_resolved / normalized if normalized else root_resolved
     try:
@@ -83,7 +66,7 @@ def _worktree_candidate_sync(repo_root: Path, worktree_id: str) -> tuple[Path, P
     return repo_base, wt_path
 
 
-async def _resolve_base_root(repo_root: Path, worktree_id: str | None) -> tuple[Path, str]:
+async def resolve_base_root(repo_root: Path, worktree_id: str | None) -> tuple[Path, str]:
     if worktree_id is None:
         resolved = await asyncio.to_thread(repo_root.resolve)
         return resolved, resolved.name or str(resolved)
@@ -121,7 +104,7 @@ def _list_dir_sync(
     base_root: Path, rel_path: str, worktree_id: str | None, root_label: str
 ) -> WorkspaceFilesResponse:
     root_resolved = base_root.resolve()
-    target, normalized = _resolve_target_sync(root_resolved, rel_path)
+    target, normalized = resolve_target_sync(root_resolved, rel_path)
     try:
         if not target.exists():
             raise HarnessError(
@@ -149,65 +132,97 @@ def _list_dir_sync(
 
 
 def _meta_preview(
-    mode: str, rel: str, wt: str | None, size: int, lang: str
+    mode: str, rel: str, wt: str | None, st: os.stat_result, lang: str
 ) -> WorkspaceFilePreviewResponse:
     return WorkspaceFilePreviewResponse(
         rel_path=rel,
         worktree_id=wt,
-        size=size,
+        size=st.st_size,
         line_count=0,
         redacted=mode == "redacted",
         is_binary=mode == "binary",
         language_hint=lang,
         content=None,
+        etag=None,
+        mtime_ns=st.st_mtime_ns,
+        editable=False,
+        readonly_reason="sensitive" if mode == "redacted" else "binary",
     )
 
 
-def _read_file_sync(
-    base_root: Path, rel_path: str, worktree_id: str | None
-) -> WorkspaceFilePreviewResponse:
-    target, normalized = _resolve_target_sync(base_root, rel_path)
+def _read_target_bytes_sync(target: Path, normalized: str) -> tuple[os.stat_result, bytes | None]:
     try:
         if not normalized or not target.exists():
             raise HarnessError(ErrorCode.NOT_FOUND, f"File not found: {normalized}", HTTP_NOT_FOUND)
         if not target.is_file():
             raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Not a regular file: {normalized}")
-        stat_size, lang = target.stat().st_size, infer_language(target.name)
+        st = target.stat()
         req_name = PurePosixPath(normalized).name
         if is_sensitive_filename(target.name) or is_sensitive_filename(req_name):
-            return _meta_preview("redacted", normalized, worktree_id, stat_size, lang)
+            return st, None
         with target.open("rb") as fh:
-            raw = fh.read(MAX_PREVIEW_BYTES + 1)
+            return st, fh.read(MAX_PREVIEW_BYTES + 1)
     except OSError as exc:
         raise map_preview_fs_error(exc, normalized) from exc
+
+
+def _read_editability(
+    root_resolved: Path, repo_root: Path, worktree_id: str | None, normalized: str
+) -> tuple[bool, str | None]:
+    if has_symlink_component(root_resolved, normalized):
+        return False, "symlink"
+    if is_grafted_path_sync(repo_root, worktree_id, normalized):
+        return False, "protected"
+    return True, None
+
+
+def _read_file_sync(
+    base_root: Path, rel_path: str, worktree_id: str | None, repo_root: Path
+) -> WorkspaceFilePreviewResponse:
+    root_resolved = base_root.resolve()
+    target, normalized = resolve_target_sync(root_resolved, rel_path)
+    st, raw = _read_target_bytes_sync(target, normalized)
+    lang = infer_language(target.name)
+    if raw is None:
+        return _meta_preview("redacted", normalized, worktree_id, st, lang)
     cut_bytes, chunk = len(raw) > MAX_PREVIEW_BYTES, raw[:MAX_PREVIEW_BYTES]
     text = None if b"\x00" in chunk else decode_utf8_chunk(chunk, cut_bytes)
     if text is None:
-        return _meta_preview("binary", normalized, worktree_id, stat_size, lang)
+        return _meta_preview("binary", normalized, worktree_id, st, lang)
     lines = text.splitlines()
     cut_lines = len(lines) > MAX_PREVIEW_LINES
-    if cut_lines:
-        lines = lines[:MAX_PREVIEW_LINES]
+    truncated = cut_bytes or cut_lines
+    content = "\n".join(lines[:MAX_PREVIEW_LINES]) if cut_lines else text
+    line_count = MAX_PREVIEW_LINES if cut_lines else len(lines)
+    if truncated:
+        editable, reason, etag = False, "truncated", None
+    else:
+        editable, reason = _read_editability(root_resolved, repo_root, worktree_id, normalized)
+        etag = hashlib.sha256(chunk).hexdigest()
     return WorkspaceFilePreviewResponse(
         rel_path=normalized,
         worktree_id=worktree_id,
-        size=stat_size,
-        line_count=len(lines),
-        truncated=cut_bytes or cut_lines,
+        size=st.st_size,
+        line_count=line_count,
+        truncated=truncated,
         language_hint=lang,
-        content="\n".join(lines),
+        content=content,
+        etag=etag,
+        mtime_ns=st.st_mtime_ns,
+        editable=editable,
+        readonly_reason=reason,
     )
 
 
 async def list_workspace_files(
     repo_root: Path, rel_path: str = "", worktree_id: str | None = None
 ) -> WorkspaceFilesResponse:
-    base_root, root_label = await _resolve_base_root(repo_root, worktree_id)
+    base_root, root_label = await resolve_base_root(repo_root, worktree_id)
     return await asyncio.to_thread(_list_dir_sync, base_root, rel_path, worktree_id, root_label)
 
 
 async def read_workspace_file(
     repo_root: Path, rel_path: str, worktree_id: str | None = None
 ) -> WorkspaceFilePreviewResponse:
-    base_root, _ = await _resolve_base_root(repo_root, worktree_id)
-    return await asyncio.to_thread(_read_file_sync, base_root, rel_path, worktree_id)
+    base_root, _ = await resolve_base_root(repo_root, worktree_id)
+    return await asyncio.to_thread(_read_file_sync, base_root, rel_path, worktree_id, repo_root)

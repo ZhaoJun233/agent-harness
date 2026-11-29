@@ -7,7 +7,7 @@ import os
 import re
 import stat
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from models.errors import (
@@ -22,6 +22,7 @@ from models.schemas import DirectoryEntry
 
 SKIPPED_DIR_NAMES = frozenset({"$recycle.bin", "system volume information", "recovery", "perflogs"})
 BARE_DRIVE_RE = re.compile(r"^[a-zA-Z]:$")
+WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:")
 MAX_BROWSE_ENTRIES = 500
 HIDDEN_SYS_ATTRS = getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 2) | getattr(
     stat, "FILE_ATTRIBUTE_SYSTEM", 4
@@ -69,6 +70,44 @@ def assert_safe_preview_segments(parts: tuple[str, ...] | list[str]) -> None:
         raise HarnessError(
             ErrorCode.FORBIDDEN, "Access to .git and .harness paths is forbidden", HTTP_FORBIDDEN
         )
+
+
+def _assert_safe_rel_parts(parts: list[str]) -> None:
+    if any(":" in part for part in parts):
+        raise HarnessError(ErrorCode.FORBIDDEN, "Invalid colon in path", HTTP_FORBIDDEN)
+    if os.name == "nt" and any(part.endswith((".", " ")) for part in parts):
+        raise HarnessError(
+            ErrorCode.FORBIDDEN,
+            "Trailing dot or space in path segment is not allowed",
+            HTTP_FORBIDDEN,
+        )
+
+
+def normalize_rel_path(raw: str) -> str:
+    if "\r" in raw or "\n" in raw or "\x00" in raw:
+        raise HarnessError(ErrorCode.VALIDATION_ERROR, "Invalid control character in path")
+    cleaned = raw.strip().replace("\\", "/")
+    if not cleaned or cleaned == ".":
+        return ""
+    if cleaned.startswith("/") or WINDOWS_DRIVE_RE.match(cleaned):
+        raise HarnessError(ErrorCode.FORBIDDEN, "Absolute paths are not allowed", HTTP_FORBIDDEN)
+    posix = PurePosixPath(cleaned)
+    if ".." in posix.parts:
+        raise HarnessError(ErrorCode.FORBIDDEN, "Path traversal is not allowed", HTTP_FORBIDDEN)
+    parts = [p for p in posix.parts if p not in ("", ".")]
+    _assert_safe_rel_parts(parts)
+    return "/".join(parts)
+
+
+def has_symlink_component(root_resolved: Path, normalized: str) -> bool:
+    if not normalized:
+        return False
+    cursor = root_resolved
+    for part in normalized.split("/"):
+        cursor = cursor / part
+        if os.path.islink(cursor) or os.path.isjunction(cursor):
+            return True
+    return False
 
 
 def map_preview_fs_error(exc: OSError, normalized: str) -> HarnessError:

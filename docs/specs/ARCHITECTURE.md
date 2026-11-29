@@ -7,8 +7,8 @@
 ## 1. 定位、范围与运行拓扑
 
 - **系统定位**：基于 **Tauri v2（零业务 Rust）+ React 19 + Python 3.12** 构建的本地桌面端多 CLI Agent 并行隔离工作台。
-- **范围内**：多本地 Git 仓库同屏常驻（最多 `8` 仓独立会话与按仓隔离 SQLite WAL / PTY / 策略代理）、任务看板与 DAG 调度、Git Worktree 隔离与环境嫁接、跨平台伪终端 PTY 托管与双键 WS 流转发、三级命令安全网关、只读工作区/隔离区文件预览，以及受 `verify.py` 强制保护的前后端四层隔离。
-- **范围外**：远程服务端部署、浏览器内文件编辑与 Git 暂存、原生桌面端业务逻辑实现。
+- **范围内**：多本地 Git 仓库同屏常驻（最多 `8` 仓独立会话与按仓隔离 SQLite WAL / PTY / 策略代理）、任务看板与 DAG 调度、Git Worktree 隔离与环境嫁接、跨平台伪终端 PTY 托管与双键 WS 流转发、三级命令安全网关、内置 CodeMirror 6 多标签代码编辑（含 SHA-256 乐观锁安全写入与选区/Diff 行回流终端），以及受 `verify.py` 强制保护的前后端四层隔离。
+- **范围外**：远程服务端部署、文件树新建/删除/重命名与浏览器内 Git 暂存、原生桌面端业务逻辑实现。
 - **三种运行模式**：
   1. **桌面开发模式**：`scripts/dev.py` 并行启动 Python 后端（`127.0.0.1:18420`）、Vite 开发服务器（`127.0.0.1:5173`）与 `tauri dev` 窗口，自动注入 `--parent-pid` 并托管进程树清理；
   2. **桌面生产模式**：`src-tauri/src/lib.rs` 通过 `tauri_plugin_shell`（`ShellExt`）拉起 PyInstaller 打包的 `agent-harness-backend` Sidecar，传入 `--host 127.0.0.1 --port 18420 --parent-pid <pid>`；后端看门狗每 `0.25s` 检测父进程存活；
@@ -61,16 +61,16 @@ flowchart TB
 | :--- | :--- | :--- |
 | **Rust 外壳** | `src-tauri/src/lib.rs`, `main.rs`, `tauri.conf.json` | 生产态拉起 Sidecar、监听 `Stderr/Error/Terminated` 事件、注入 `window.__HARNESS_EXPECTED_PARENT_PID__` 与出错全局变量；零业务逻辑 |
 | **工程脚本** | `scripts/{verify,dev,dev_probe,win_job,build_sidecar}.py`, `check_ts_budgets.mjs` | 一键体量与静态测试门禁、开发态双服并行与 Windows Job Object/POSIX 进程树清理、PyInstaller 单文件 Sidecar 打包 |
-| **后端模型层** | `backend/models/{schemas,requests,workspaces,ws,errors}.py` | 不可变 Pydantic 模型（`frozen=True`）、4 个 `StrEnum`、7 个 `ErrorCode` 与 `HarnessError`、多仓摘要/快照模型、7 类 WS 事件与终端控制帧 |
+| **后端模型层** | `backend/models/{schemas,requests,workspaces,files,ws,errors}.py` | 不可变 Pydantic 模型（`frozen=True`）、4 个 `StrEnum`、7 个 `ErrorCode` 与 `HarnessError`、多仓与文件读写契约、7 类 WS 事件与终端控制帧 |
 | **后端数据层** | `backend/db/{blackboard,schema}.py` | `aiosqlite` WAL 模式异步 SQLite 封装，`BEGIN IMMEDIATE` + `json_each` 原子抢单、任务 CRUD、Patch 校验 |
 | **后端运行时与调度** | `backend/core/{workspace_registry,workspace_queries,workspace_session,open_workspaces_store,runtime,runtime_guard,slot_registry,board,orchestrator,task_executor,exec_gate,manual_runner,lifecycle_guard,presets,compressor,task_logger,events,recent_store,workspace_lock,local_endpoint}.py` | `WorkspaceRegistry` 管理最多 `8` 个独立 `WorkspaceSession`（每仓独立 `AsyncExitStack`、`RequestDrainGate`、`BlackboardDB`、`PolicyProxy`、`TerminalHub` 与 `ScopedEventBus`）、1–4 槽位注册、DAG 看板服务、并发抢单、Verify-on-Stop、1 轮回炉与 CLI 体检 |
 | **后端终端与策略** | `backend/core/{terminal_hub,pty_runner,pty_adapter,pty_stream,line_guard,policy,policy_rules,policy_helpers,policy_parsers,policy_shell}.py` | 跨平台伪终端（`pywinpty`/`ptyprocess`）、`128 KB (131_072 字符)` 输出环形历史回放、输入/Resize 帧、行缓冲级指令拦截与三级安全策略代理 |
-| **后端隔离区与文件** | `backend/core/{worktree,worktree_create,worktree_commits,worktree_diff,worktree_env,env_manifest,worktree_guards,worktree_ownership,worktree_registration,worktree_service,teardown_pointers,git_ops,fs_browser,workspace_files}.py` | `git worktree` 创建/并发锁/快照提交/嫁接清单管理/`--no-ff` 合并/六重防篡改拆解、`scandir` 目录浏览，以及只读安全文件树与预览 |
-| **后端路由层** | `backend/{main,api/{deps,security,listener,watchdog,routes_workspaces,routes_workspace,routes_tasks,routes_agents,ws}}.py` | `create_app` 工厂、CORS 与三档鉴权（公开 `/health`、`desktop-ui`、`cli-hook`）、父 PID 冲突校验与看门狗、26 个 REST 端点（含 `/api/workspaces/{ws_id}/...`）与 2 条 WS 通道 |
-| **前端契约层** | `frontend/src/types/{protocol,requests,workspaces,diff,diffPath,shellPath,statusMeta,terminalThemes,markdownPreview}.ts` | 与 `backend/models/` 1:1 对齐的只读 Zod Schema（含多仓切片类型）、Unified Diff 与终端路径转义纯函数、全站状态元数据、Warm Dark/Light `ITheme`、无 `dangerouslySetInnerHTML` Markdown 解析器 |
-| **前端服务层** | `frontend/src/services/{apiTransport,apiClient,apiErrors,wsClient}.ts` | 唯一 HTTP/WS 客户端出口：自动注入 `X-Harness-Client` 与 `X-Harness-Parent-Pid`、按 `ws_id` 路由 REST 与 `/ws/terminal/{ws_id}/{agent_id}`、HTTP 超时分类与 WS 断线退避重连 |
-| **前端 Hook 层** | `frontend/src/hooks/{useMultiWorkspaceState,multiWorkspaceReducer,multiWorkspaceSelectors,useHarnessState,useHarnessSync,snapshotSync,useHarnessActions,useHealthBootstrap,useCloseGuard,useWorkbenchControllers,useThemePreference,useLayoutPreferences,useAgentAliases,useWorkbenchSessionPrefs,useWorkbenchLayout,useWorkbenchShortcuts,useAgentTerminal,terminalFit,terminalKeepAlive,useWorktreeDiff,useWorktreeMutations,useWorkspaceFiles}.ts` | 按 `workspace_id` 隔离的分片状态机与防乱序游标（`snapshotSync`）、跨仓终端保活、多仓关窗汇总、主题/布局/别名状态与快捷键控制、`xterm.js` 生命周期、Diff 合并与只读文件树状态 |
-| **前端组件层** | `frontend/src/App.tsx`, `index.css`, `main.tsx`, `components/{WorkbenchShell,WorkbenchModals,Toolbar,BackgroundApprovalBanner,WorkspaceSwitcher,RunControlGroup,WorkspaceSidebar,WorkspaceTree,WorkspaceTreeNode,AgentTreeRow,AgentContextMenu,InlineRenameInput,TaskBoard,TaskCard,TerminalWorkspace,SlotTabBar,TerminalPane,TerminalEmptyOverlay,RightInspectorPanel,InspectorHeader,WorkspaceFilesTab,WorkspaceFileTree,FilePreviewPane,DiffFileSidebar,DiffFileViewer,StartupGuard,ApprovalModal,CloseConfirmModal,TaskFormModal,WorkspacePickerModal,StatusDot,Icons}.tsx` | 双主题语义 CSS 变量（`index.css`）、多仓常驻左栏树、后台仓待审顶栏提示条、跨仓隐式保活分屏终端、右侧统一三标签检视面板与多仓关窗确认模态框 |
+| **后端隔离区与文件** | `backend/core/{worktree,worktree_create,worktree_commits,worktree_diff,worktree_env,env_manifest,worktree_guards,worktree_ownership,worktree_registration,worktree_service,teardown_pointers,git_ops,fs_browser,workspace_files,workspace_file_write}.py` | `git worktree` 创建/并发锁/快照提交/嫁接清单管理/`--no-ff` 合并/六重防篡改拆解、`scandir` 目录浏览、受控文件树预览与五重护栏乐观锁原子写入 |
+| **后端路由层** | `backend/{main,api/{deps,security,listener,watchdog,routes_workspaces,routes_workspace,routes_tasks,routes_agents,ws}}.py` | `create_app` 工厂、CORS 与三档鉴权（公开 `/health`、`desktop-ui`、`cli-hook`）、父 PID 冲突校验与看门狗、27 个 REST 端点（含 `/api/workspaces/{ws_id}/...`）与 2 条 WS 通道 |
+| **前端契约层** | `frontend/src/types/{protocol,requests,workspaces,workspaceFiles,editorThemes,diff,diffPath,shellPath,statusMeta,terminalThemes,markdownPreview}.ts` | 与 `backend/models/` 1:1 对齐的只读 Zod Schema、CodeMirror 6 双主题与懒加载语言映射、Unified Diff 与终端单行安全转义纯函数、状态元数据与无 `dangerouslySetInnerHTML` Markdown 解析器 |
+| **前端服务层** | `frontend/src/services/{apiTransport,apiClient,apiErrors,wsClient}.ts` | 唯一 HTTP/WS 客户端出口：自动注入 `X-Harness-Client` 与 `X-Harness-Parent-Pid`、按 `ws_id` 路由 REST（含 `PUT /file`）与 `/ws/terminal/{ws_id}/{agent_id}`、HTTP 超时分类与 WS 断线退避重连 |
+| **前端 Hook 层** | `frontend/src/hooks/{useMultiWorkspaceState,multiWorkspaceReducer,multiWorkspaceSelectors,useHarnessState,useHarnessSync,snapshotSync,useHarnessActions,useHealthBootstrap,useCloseGuard,useWorkbenchControllers,useCodeEditor,editorTabsState,useThemePreference,useLayoutPreferences,useAgentAliases,useWorkbenchSessionPrefs,useWorkbenchLayout,useWorkbenchShortcuts,useAgentTerminal,terminalFit,terminalKeepAlive,useWorktreeDiff,useWorktreeMutations,useWorkspaceFiles}.ts` | 按 `workspace_id` 隔离的分片状态机与防乱序游标（`snapshotSync`）、多 Tab 编辑器与 409 乐观锁状态、跨仓终端保活、多仓关窗汇总、主题/布局/别名与快捷键控制、`xterm.js` 与 Diff 状态 |
+| **前端组件层** | `frontend/src/App.tsx`, `index.css`, `main.tsx`, `components/{WorkbenchShell,WorkbenchModals,Toolbar,BackgroundApprovalBanner,WorkspaceSwitcher,RunControlGroup,WorkspaceSidebar,WorkspaceTree,WorkspaceTreeNode,AgentTreeRow,AgentContextMenu,InlineRenameInput,TaskBoard,TaskCard,TerminalWorkspace,SlotTabBar,TerminalPane,TerminalEmptyOverlay,RightInspectorPanel,InspectorHeader,WorkspaceFilesTab,WorkspaceFileTree,CodeEditorPane,CodeEditorChrome,CodeMirrorSurface,EditorTabBar,MarkdownPreviewView,FilePreviewPane,DiffFileSidebar,DiffFileViewer,StartupGuard,ApprovalModal,CloseConfirmModal,TaskFormModal,WorkspacePickerModal,StatusDot,Icons}.tsx` | 双主题语义 CSS 变量（`index.css`）、多仓常驻左栏树、后台仓待审顶栏提示条、跨仓隐式保活分屏终端、右侧统一三标签检视面板（CodeMirror 6 懒加载编辑、Diff 行回流、运行日志与宽视图）及多仓关窗确认模态框 |
 
 ---
 
@@ -110,15 +110,15 @@ flowchart TB
    - 若因临时文件锁导致 `git worktree remove` 删除半途中断并注销了工作区注册，`verify_backoff_teardown_target` 仍通过无重定向路径、非零 `(st_dev, st_ino)` 目录指纹、`.git` 消失且分支 OID 未漂移六重守卫，在安全前提下完成残留清退。
 3. **跨平台进程树清理**：POSIX 创建独立进程组（`start_new_session=True` + `os.killpg`），Windows 下采用 Job Object（`win_job.py`）与 `taskkill /F /T /PID` 确保超强杀/退出时子进程树无孤儿残留。
 4. **终端 HIDDEN 保活与动态主题**：`TerminalWorkspace` 使用 CSS `hidden` + `inert` 隐藏非展示槽位，配合 `ResizeObserver` 重新测量尺寸，避免分屏模式切换或单窗格展开造成 `xterm` 缓冲区丢失或 WS 断连。
-5. **只读文件接口防越界与脱敏（`workspace_files.py`）**：规范化拒绝绝对路径与 `..`，双重 `resolve().is_relative_to(base_root)` 阻止符号链接逃逸，捕获符号链接环 `RuntimeError`，对目标名和请求名双检敏感文件名（`.env` / `.env.*` / `id_rsa*` / `*.pem` / `*.key` 等）强制脱敏。
+5. **受控文件读写防越界、脱敏与乐观锁（`workspace_files.py` / `workspace_file_write.py`）**：规范化拒绝绝对路径、`..`、NTFS ADS 冒号与 Windows 尾部点/空格，双重 `resolve().is_relative_to(base_root)` 阻止符号链接逃逸，捕获符号链接环 `RuntimeError`，对目标名和请求名双检敏感文件名（`.env*`/`id_rsa*`/`*.pem`/`*.key` 等）强制脱敏/拒写；写入仅限已有常规文本文件，拒绝符号链接/只读/嫁接文件，校验 SHA-256 `expected_etag` 乐观锁（失配返 `409`）并通过同目录 `.tmp` + `fsync` + `os.replace` 原子落盘。
 
 ### 5.2 信任与副作用边界
 
 | 边界 | 输入方 / 信任假设 | 允许的副作用 | 限制与验证机制 |
 | :--- | :--- | :--- | :--- |
-| **HTTP/WS 跨进程边界** | 同机受信任 Origin 与携带 `X-Harness-Client` 的客户端 | 触发任务、工作区热切、命令策略评估与终端输入 | 强制校验白名单 Origin（拒 `"null"`）、`X-Harness-Client`、桌面实例 `parent_pid` 与 `SAFE_ID_PATTERN` |
+| **HTTP/WS 跨进程边界** | 同机受信任 Origin 与携带 `X-Harness-Client` 的客户端 | 触发任务、多仓挂载/聚焦/卸载、命令策略评估、受控文件保存与终端输入 | 强制校验白名单 Origin（拒 `"null"`）、`X-Harness-Client`、桌面实例 `parent_pid` 与 `SAFE_ID_PATTERN` |
 | **CLI Hook 网关边界** | 本机 AI CLI 工具扩展脚本（`cli-hook`） | 挂起请求直到用户在桌面端审批 | 客户端断连后 `0.25s` 轮询触发撤销审批，不留幽灵弹窗 |
-| **Worktree 隔离区文件读写** | 沙箱内运行的本地 CLI 与只读文件预览器 | CLI 仅限隔离区目录工作；预览接口严格只读 | 禁止写入接口与 Git 暂存操作；预览脱敏、二进制拦截、256KB/2000 行截断 |
+| **Worktree 隔离区文件读写** | 沙箱内运行的本地 CLI 与桌面端 CodeMirror 6 编辑器 | CLI 在隔离区目录工作；桌面端可编辑已有常规文本文件 | 禁止新建/删改名与 Git 暂存；硬阻断 `.git`/`.harness`/敏感/symlink/嫁接文件；`512 KB` 编辑读取上限、`1 MB` 写入上限与 SHA-256 `expected_etag` 乐观锁防覆盖 |
 
 ### 5.3 关键选择与既有兼容义务
 

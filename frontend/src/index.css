@@ -33,6 +33,14 @@
   --scrollbar-track: #110f0e;
   --selection-bg: rgba(56, 189, 248, 0.28);
   --selection-fg: #fafaf9;
+  --syntax-keyword: #c084fc;
+  --syntax-string: #86efac;
+  --syntax-number: #fdba74;
+  --syntax-comment: #78716c;
+  --syntax-type: #7dd3fc;
+  --syntax-func: #93c5fd;
+  --syntax-operator: #cbd5e1;
+  --syntax-tag: #fda4af;
   color-scheme: dark;
 }
 
@@ -63,6 +71,14 @@
   --scrollbar-track: #f5f5f4;
   --selection-bg: rgba(2, 132, 199, 0.22);
   --selection-fg: #1c1917;
+  --syntax-keyword: #7e22ce;
+  --syntax-string: #15803d;
+  --syntax-number: #c2410c;
+  --syntax-comment: #78716c;
+  --syntax-type: #0369a1;
+  --syntax-func: #1d4ed8;
+  --syntax-operator: #44403c;
+  --syntax-tag: #be123c;
   color-scheme: light;
 }
 

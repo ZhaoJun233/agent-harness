@@ -1,17 +1,20 @@
 import { formatAgentWithId } from "../hooks/useAgentAliases";
+import type { CodeEditorHandle } from "../hooks/useCodeEditor";
 import type { WorkspaceFilesHandle } from "../hooks/useWorkspaceFiles";
 import type { AgentSlotState, TaskSpec } from "../types/protocol";
-import { FilePreviewPane } from "./FilePreviewPane";
+import { CodeEditorPane } from "./CodeEditorPane";
 import { RefreshIcon } from "./Icons";
 import { WorkspaceFileTree } from "./WorkspaceFileTree";
 
 export interface WorkspaceFilesTabProps {
   readonly files: WorkspaceFilesHandle;
+  readonly editor: CodeEditorHandle;
   readonly slots: readonly AgentSlotState[];
   readonly tasks?: readonly TaskSpec[];
   readonly aliases: Readonly<Record<string, string>>;
   readonly compact?: boolean;
   readonly onInsertToTerminal: (relPath: string) => void;
+  readonly onInsertSnippetToTerminal?: (token: string) => void;
 }
 
 function buildWorktreeOptions(
@@ -42,13 +45,19 @@ function buildWorktreeOptions(
 
 export function WorkspaceFilesTab({
   files,
+  editor,
   slots,
   tasks = [],
   aliases,
   compact = false,
   onInsertToTerminal,
+  onInsertSnippetToTerminal,
 }: WorkspaceFilesTabProps) {
   const worktreeOptions = buildWorktreeOptions(slots, tasks, aliases);
+  const selectedTreePath =
+    editor.activeTab && editor.activeTab.worktreeId === files.sourceWorktreeId
+      ? editor.activeTab.relPath
+      : null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -90,16 +99,18 @@ export function WorkspaceFilesTab({
         <WorkspaceFileTree
           entriesByDir={files.entriesByDir}
           expandedDirs={files.expandedDirs}
-          selectedRelPath={files.selectedRelPath}
+          selectedRelPath={selectedTreePath}
           loading={files.treeLoading}
           compact={compact}
           onToggleDir={files.toggleDir}
-          onSelectFile={(rel) => void files.selectFile(rel)}
+          onSelectFile={(rel) => void editor.openFile(rel, files.sourceWorktreeId)}
         />
-        <FilePreviewPane
-          preview={files.preview}
-          loading={files.previewLoading}
+        <CodeEditorPane
+          editor={editor}
+          slots={slots}
+          aliases={aliases}
           onInsertToTerminal={onInsertToTerminal}
+          onInsertSnippetToTerminal={onInsertSnippetToTerminal}
         />
       </div>
     </div>

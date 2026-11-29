@@ -94,7 +94,8 @@ agent-harness/
   - **只读扩展文件契约**：
     - `WorkspaceFileEntry`: `name: str`, `rel_path: str`, `is_dir: bool`, `size: int = 0`, `is_sensitive: bool = False`, `is_ignored: bool = False`
     - `WorkspaceFilesResponse`: `root_label: str`, `worktree_id: str | None = None`, `current_rel_path: str = ""`, `entries: tuple[WorkspaceFileEntry, ...] = ()`
-    - `WorkspaceFilePreviewResponse`: `rel_path: str`, `worktree_id: str | None = None`, `size: int`, `line_count: int`, `is_binary: bool = False`, `redacted: bool = False`, `truncated: bool = False`, `language_hint: str`, `content: str | None = None`
+    - `WorkspaceFilePreviewResponse`: `rel_path: str`, `worktree_id: str | None = None`, `size: int`, `line_count: int`, `is_binary: bool = False`, `redacted: bool = False`, `truncated: bool = False`, `language_hint: str`, `content: str | None = None`, `etag: str | None = None`, `mtime_ns: int | None = None`, `editable: bool = False`, `readonly_reason: str | None = None`
+    - `WriteWorkspaceFileRequest` / `WriteWorkspaceFileResponse`: 安全乐观锁写盘契约（`path`, `worktree_id`, `content`, `expected_etag`, `force_overwrite` -> `rel_path`, `worktree_id`, `size`, `line_count`, `etag`, `mtime_ns`）
 - **WebSocket 协议**：
   - `WS /ws/terminal/{workspace_id}/{agent_id}`：按仓库与槽位双键路由，服务端推送 UTF-8 终端输出文本流（含 ANSI 序列）；前端发送 JSON 控制帧 `{"type": "input", "data": str}` 或 `{"type": "resize", "cols": int, "rows": int}`。
   - `WS /ws/events`（7 类判别联合事件，6 类业务事件均携带 `workspace_id: str`）：
@@ -118,8 +119,9 @@ agent-harness/
 | 系统与工作区 | `GET/POST /api/workspaces` | `OpenWorkspaceRequest -> WorkspacesSnapshotResponse` | 列表/挂载常驻仓库（上限 `8` 仓），写入 `--git-common-dir/info/exclude` 并持久化 `open_workspaces.json` |
 | 系统与工作区 | `POST /api/workspaces/{ws_id}/focus` | `— -> WorkspacesSnapshotResponse` | 自由切换聚焦仓库（其他仓有活跃 Agent 时亦不阻塞） |
 | 系统与工作区 | `DELETE /api/workspaces/{ws_id}` | `— -> CloseWorkspaceResponse` | 仅该仓自身活跃时返 `409`；独立排空该仓并卸载释放锁与数据库，零影响其他仓 |
-| 只读文件 | `GET /api/workspaces/{ws_id}/files` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilesResponse` | **只读文件树**：`resolve()` 防越界/防 symlink 逃逸；单层懒加载目录，折叠/弱化 `.git`/`node_modules`/`.harness` |
-| 只读文件 | `GET /api/workspaces/{ws_id}/file` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilePreviewResponse` | **只读文件预览**：符号链接环返 `404`；请求名及解析目标名命中 `.env*`/`*.pem`/`*.key` 返 `redacted: true`；限 256KB / 2000 行 |
+| 受控文件 | `GET /api/workspaces/{ws_id}/files` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilesResponse` | **文件树**：`resolve()` 防越界/防 symlink 逃逸；单层懒加载目录，折叠/弱化 `.git`/`node_modules`/`.harness` |
+| 受控文件 | `GET /api/workspaces/{ws_id}/file` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilePreviewResponse` | **文件读取**：符号链接环返 `404`；请求名及解析目标名命中 `.env*`/`*.pem`/`*.key` 返 `redacted: true`；限 512KB / 5000 行，附带 `etag` 与 `editable` |
+| 受控文件 | `PUT /api/workspaces/{ws_id}/file` | `WriteWorkspaceFileRequest -> WriteWorkspaceFileResponse` | **安全写入**：仅覆写已有常规文本文件，阻断 `.git`/`.harness`/敏感/symlink/只读/嫁接文件（`403`），校验 `expected_etag`（`409`），`os.replace` 原子落盘 |
 | 任务看板 | `GET/POST /api/workspaces/{ws_id}/tasks` | `CreateTaskRequest -> TaskSpec` | 返回或创建任务（服务端分配 UUID 防环路），广播带 `workspace_id` 的 `task_updated` |
 | 任务看板 | `POST /api/workspaces/{ws_id}/tasks/{id}/retry` | `RetryTaskRequest -> TaskSpec` | 仅限 `FAILED` 任务；安全清理旧重名隔离区后重排 `PENDING` |
 | 任务看板 | `DELETE /api/workspaces/{ws_id}/tasks/{id}` | `— -> DeleteTaskResponse` | 运行中或被未完成子任务依赖返 `409`；清理日志与隔离区并广播 `task_deleted` |
@@ -151,5 +153,5 @@ agent-harness/
 ## 4. 前端工作台交互规范 (`frontend/src/`)
 - **双主题与自适应终端（Dark / Light / System 三态主题）**：首屏通过 `StartupGuard` 核验 `app: "agent-harness"` 身份指纹并支持离线超时故障分层；支持「深色（暖炭黑）/ 浅色（暖纸白）/ 跟随系统」三态无闪烁切换，`xterm.js` 配色自动联动并附带「终端始终保持深色」偏好开关；顶栏整合单一 `WorkspaceSwitcher`、CLI 绿灯体检、`自动回炉`、分屏与 `全部启动/停止`。
 - **左侧多仓库常驻树、Agent 重命名与任务队列**：支持最多 `8` 个仓库同屏常驻，左侧栏支持折叠/调宽（`240px–420px`）并分为「多仓库与 Agent 常驻树（支持各仓库及 `agent-N` 独立展开/折叠、空闲仓一键关闭、后台审批红点、快速筛选、右键菜单与双击/`F2`/CJK IME 安全防误触原地重命名）」与「当前聚焦仓库可折叠任务队列」两大区块；后台非聚焦仓库触发高危审批时在顶栏显示醒目全局待审提示条而不抢占当前输入焦点。
-- **右侧统一多标签检视面板（`RightInspectorPanel`）**：支持折叠与左缘调宽（`320px–680px`），集成「文件预览」（主仓库/Agent Worktree 只读切换、行号、Markdown 安全预览、敏感/大文件拦截、复制路径与一键插入当前聚焦终端）、「变更 Diff」（`A/M/D/R` 角标与目标分支合并摘要）与「运行日志」三标签。
+- **右侧统一多标签检视面板（`RightInspectorPanel`）**：支持折叠、拖拽调宽（上限 `75%` 视口）与顶部临时「宽视图」切换，集成「代码编辑」（基于懒加载 CodeMirror 6，支持主仓库/Worktree 切换、最多 12 文件 Tab、双主题联动、活跃 Worktree 黄色协同提醒、409 乐观锁冲突双选项、Markdown 排版预览、敏感/二进制保护及选中代码回流聚焦终端）、「变更 Diff」（`A/M/D/R` 角标、点击 Diff 行带行号回流终端与目标分支合并摘要）与「运行日志」三标签。
 - **跨仓 1~4 分屏真终端、全局快捷键与关窗守卫**：支持宽屏分屏/单窗格展开与窄屏槽位标签页（按 `workspaceId:agentId` 跨仓懒挂载并以 CSS `hidden + inert` 保活非聚焦仓运行中 PTY）、字号缩放（`11–16px`）、智能 `Ctrl+C/V`、全局快捷键（`Ctrl/Cmd+B`、`Ctrl/Cmd+J`、`Ctrl/Cmd+Shift+L`、`F2`、`Esc`）及汇总全部活跃仓库的关窗二次确认守卫。

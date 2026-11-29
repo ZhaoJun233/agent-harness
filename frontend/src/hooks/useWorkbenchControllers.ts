@@ -1,9 +1,14 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AgentSlotState, TaskSpec } from "../types/protocol";
 import type { WorkspaceSummary } from "../types/workspaces";
+import { useCodeEditor } from "./useCodeEditor";
 import type { useHarnessActions } from "./useHarnessActions";
 import type { HarnessStateResult } from "./useHarnessState";
-import type { LayoutPreferencesHandle } from "./useLayoutPreferences";
+import {
+  clampNumber,
+  computeMaxRightPanelWidth,
+  type LayoutPreferencesHandle,
+} from "./useLayoutPreferences";
 import type { ThemePreferenceState } from "./useThemePreference";
 import { isSlotBusy } from "./useWorkbenchLayout";
 import type { WorkbenchSessionPrefs } from "./useWorkbenchSessionPrefs";
@@ -38,6 +43,31 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     repoRoot: currentRepo,
     active: layout.prefs.rightPanelOpen && layout.prefs.activeInspectorTab === "files",
   });
+  const codeEditor = useCodeEditor({
+    workspaceId: state.activeWorkspaceId,
+    sourceWorktreeId: workspaceFiles.sourceWorktreeId,
+  });
+  const [wideInspector, setWideInspector] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1440,
+  );
+
+  useEffect(() => {
+    const onResize = (): void => {
+      if (window.innerWidth > 0) setViewportWidth(window.innerWidth);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const toggleWideInspector = useCallback((): void => {
+    setWideInspector((prev) => !prev);
+  }, []);
+
+  const effectiveSidebarOpen = wideInspector ? false : layout.prefs.sidebarOpen;
+  const effectiveRightPanelWidth = wideInspector
+    ? clampNumber(Math.round(viewportWidth * 0.62), 480, computeMaxRightPanelWidth(viewportWidth))
+    : layout.prefs.rightPanelWidth;
 
   const workspaceSummaries = useMemo(
     (): readonly WorkspaceSummary[] =>
@@ -47,14 +77,32 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     [state.workspaceOrder, state.workspacesById],
   );
 
-  const toggleSidebar = useCallback(
-    () => layout.patchPrefs((prev) => ({ ...prev, sidebarOpen: !prev.sidebarOpen })),
+  const toggleSidebar = useCallback((): void => {
+    if (wideInspector) {
+      setWideInspector(false);
+      layout.patchPrefs((prev) => ({ ...prev, sidebarOpen: true }));
+      return;
+    }
+    layout.patchPrefs((prev) => ({ ...prev, sidebarOpen: !prev.sidebarOpen }));
+  }, [layout, wideInspector]);
+
+  const toggleRightPanel = useCallback((): void => {
+    if (layout.prefs.rightPanelOpen) setWideInspector(false);
+    layout.patchPrefs((prev) => ({ ...prev, rightPanelOpen: !prev.rightPanelOpen }));
+  }, [layout]);
+
+  const changeRightPanelWidth = useCallback(
+    (nextWidth: number): void => {
+      setWideInspector(false);
+      layout.patchPrefs((prev) => ({ ...prev, rightPanelWidth: nextWidth }));
+    },
     [layout],
   );
-  const toggleRightPanel = useCallback(
-    () => layout.patchPrefs((prev) => ({ ...prev, rightPanelOpen: !prev.rightPanelOpen })),
-    [layout],
-  );
+
+  const closeRightPanel = useCallback((): void => {
+    setWideInspector(false);
+    layout.patchPrefs((prev) => ({ ...prev, rightPanelOpen: false }));
+  }, [layout]);
 
   useWorkbenchShortcuts({
     hasOpenContextMenu: contextMenuOpen,
@@ -67,14 +115,14 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     onToggleRightPanel: toggleRightPanel,
     onCycleTheme: theme.cycleTheme,
     onStartRenameFocused: () =>
-      prefs.startRename(prefs.focusedAgentId, layout.prefs.sidebarOpen ? "sidebar" : "terminal"),
+      prefs.startRename(prefs.focusedAgentId, effectiveSidebarOpen ? "sidebar" : "terminal"),
     onCloseContextMenu: () => setContextMenuOpen(false),
     onCancelRename: prefs.cancelRename,
     onCloseModals: () => {
       prefs.setTaskFormMode(null);
       prefs.setPickerOpen(false);
     },
-    onCloseRightPanel: () => layout.patchPrefs((prev) => ({ ...prev, rightPanelOpen: false })),
+    onCloseRightPanel: closeRightPanel,
   });
 
   const selectedPresetInfo = state.presets.find((item) => item.preset_id === prefs.selectedPreset);
@@ -152,6 +200,13 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
 
   return {
     workspaceFiles,
+    codeEditor,
+    wideInspector,
+    effectiveSidebarOpen,
+    effectiveRightPanelWidth,
+    toggleWideInspector,
+    changeRightPanelWidth,
+    closeRightPanel,
     workspaceSummaries,
     selectedPresetAvailable,
     presetReady,

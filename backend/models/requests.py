@@ -2,8 +2,26 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from models.files import (
+    OptionalSafeId as OptionalSafeId,
+)
+from models.files import (
+    WorkspaceFileEntry as WorkspaceFileEntry,
+)
+from models.files import (
+    WorkspaceFilePreviewResponse as WorkspaceFilePreviewResponse,
+)
+from models.files import (
+    WorkspaceFilesResponse as WorkspaceFilesResponse,
+)
+from models.files import (
+    WriteWorkspaceFileRequest as WriteWorkspaceFileRequest,
+)
+from models.files import (
+    WriteWorkspaceFileResponse as WriteWorkspaceFileResponse,
+)
 from models.schemas import (
     AgentIdStr,
     AgentSlotState,
@@ -23,15 +41,6 @@ MAX_TITLE_LEN = 200
 MAX_PROMPT_LEN = 100_000
 MAX_CMD_LEN = 32_768
 MAX_DEPENDS_LEN = 32
-
-
-def _empty_to_none(value: object) -> object:
-    if isinstance(value, str) and not value.strip():
-        return None
-    return value
-
-
-OptionalSafeId = Annotated[SafeIdStr | None, BeforeValidator(_empty_to_none)]
 
 
 class TaskPatch(BaseModel):
@@ -172,37 +181,3 @@ class PolicyCheckResponse(BaseModel):
     risk_level: RiskLevel
     allowed: bool
     reason: str = ""
-
-
-class WorkspaceFileEntry(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    name: str
-    rel_path: str
-    is_dir: bool
-    size: int = 0
-    is_sensitive: bool = False
-    is_ignored: bool = False
-
-
-class WorkspaceFilesResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    root_label: str
-    worktree_id: str | None = None
-    current_rel_path: str = ""
-    entries: tuple[WorkspaceFileEntry, ...] = ()
-
-
-class WorkspaceFilePreviewResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    rel_path: str
-    worktree_id: str | None = None
-    size: int
-    line_count: int
-    is_binary: bool = False
-    redacted: bool = False
-    truncated: bool = False
-    language_hint: str
-    content: str | None = None

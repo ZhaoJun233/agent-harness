@@ -119,6 +119,14 @@ export function createTransport(baseUrl = DEFAULT_API_BASE_URL) {
         schema,
         timeoutMs,
       ),
+    put: <T>(path: string, schema: z.ZodType<T>, body?: unknown, timeoutMs?: number): Promise<T> =>
+      requestJson(
+        base,
+        path,
+        body === undefined ? { method: "PUT" } : { method: "PUT", body: JSON.stringify(body) },
+        schema,
+        timeoutMs,
+      ),
     del: <T>(path: string, schema: z.ZodType<T>): Promise<T> =>
       requestJson(base, path, { method: "DELETE" }, schema),
   } as const;

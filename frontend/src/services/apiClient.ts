@@ -38,6 +38,9 @@ import {
   WorkspaceFilesResponseSchema,
   type WorktreeDiffResponse,
   WorktreeDiffResponseSchema,
+  type WriteWorkspaceFileRequest,
+  type WriteWorkspaceFileResponse,
+  WriteWorkspaceFileResponseSchema,
 } from "../types/requests";
 import {
   type CloseWorkspaceResponse,
@@ -55,7 +58,7 @@ function wsPath(wsId: string, suffix: string): string {
 }
 
 export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
-  const { baseUrl: base, checkHealth, get, post, del } = createTransport(baseUrl);
+  const { baseUrl: base, checkHealth, get, post, put, del } = createTransport(baseUrl);
 
   return {
     baseUrl: base,
@@ -95,6 +98,11 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
       if (worktreeId) params.set("worktree_id", worktreeId);
       return get(wsPath(wsId, `/file?${params.toString()}`), WorkspaceFilePreviewResponseSchema);
     },
+    writeWorkspaceFile: (
+      wsId: string,
+      input: WriteWorkspaceFileRequest,
+    ): Promise<WriteWorkspaceFileResponse> =>
+      put(wsPath(wsId, "/file"), WriteWorkspaceFileResponseSchema, input),
     listTasks: (wsId: string): Promise<readonly TaskSpec[]> =>
       get(wsPath(wsId, "/tasks"), TaskListResponseSchema),
     createTask: (wsId: string, body: CreateTaskRequest): Promise<TaskSpec> =>

@@ -44,7 +44,7 @@
 
 ---
 
-## 3. HTTP REST 接口全表（26 个端点）
+## 3. HTTP REST 接口全表（27 个端点）
 
 ### 3.1 系统探测、全局与多仓库生命周期（`routes_workspaces.py`）
 
@@ -58,12 +58,13 @@
 | `POST /api/workspaces/{ws_id}/focus` | `desktop-ui` | Path: `ws_id: SafeIdStr` | `WorkspacesSnapshotResponse` | 切换默认聚焦仓库（其他仓有活跃 Agent 时亦允许自由切换）；未知 `ws_id` 返 `404`；广播 `workspaces_changed` |
 | `DELETE /api/workspaces/{ws_id}` | `desktop-ui` | Path: `ws_id: SafeIdStr` | `CloseWorkspaceResponse` | 仅当该仓自身存在活跃 Agent 或编排运行中返 `409`；独立排空该仓 `drain_gate` 并释放资源，零影响其他常驻仓；广播 `workspaces_changed` |
 
-### 3.2 只读文件浏览与隔离区操作（`routes_workspace.py`，作用域 `/api/workspaces/{ws_id}`）
+### 3.2 文件读写与隔离区操作（`routes_workspace.py`，作用域 `/api/workspaces/{ws_id}`）
 
-| 方法与路径 | 鉴权 | Params / Query | Response (`200`) | 关键错误码与约束 |
+| 方法与路径 | 鉴权 | Params / Query / Body | Response (`200`) | 关键错误码与约束 |
 | :--- | :---: | :--- | :--- | :--- |
 | `GET /api/workspaces/{ws_id}/files` | `desktop-ui` | Query: `path: string = ""`, `worktree_id?: SafeIdStr` | `WorkspaceFilesResponse` | 单层懒加载文件树；`.git`/`.harness`/越界路径返 `403`，未知 `ws_id`/`worktree_id` 或缺失目录返 `404`；过滤逃逸 symlink，标注 `is_sensitive` 与 `is_ignored` |
-| `GET /api/workspaces/{ws_id}/file` | `desktop-ui` | Query: `path: string`, `worktree_id?: SafeIdStr` | `WorkspaceFilePreviewResponse` | 拒绝绝对路径/`..`/`.git`/`.harness`（`403`）；符号链接环或目标不存在返 `404`；命中 `.env*`/`id_*`/`*.pem`/`*.key` 等返 `redacted: true, content: null`；二进制返 `is_binary: true`；上限 `256 KB` / `2000` 行（`truncated: true`） |
+| `GET /api/workspaces/{ws_id}/file` | `desktop-ui` | Query: `path: string`, `worktree_id?: SafeIdStr` | `WorkspaceFilePreviewResponse` | 拒绝绝对路径/`..`/`:`/`.git`/`.harness`（`403`）；符号链接环或不存在返 `404`；命中 `.env*`/`id_*`/`*.pem`/`*.key` 返 `redacted: true`；上限 `512 KB` / `5000` 行；返回 `etag`（SHA-256）、`mtime_ns`、`editable` 与 `readonly_reason` |
+| `PUT /api/workspaces/{ws_id}/file` | `desktop-ui` | Body: `WriteWorkspaceFileRequest` | `WriteWorkspaceFileResponse` | 仅限覆写已有常规文本文件（不存在返 `404`）；硬阻断 `.git`/`.harness`/敏感文件/symlink/只读文件/嫁接文件（`403`）；强校验 `expected_etag` SHA-256 乐观锁（失配返 `409`，除非 `force_overwrite=true`）；上限 `1 MB` UTF-8 拒 `\x00`；同目录 `.tmp` + `fsync` + `os.replace` 原子落盘 |
 | `GET /api/workspaces/{ws_id}/worktrees/{worktree_id}/diff` | `desktop-ui` | Path: `ws_id`, `worktree_id: SafeIdStr` | `WorktreeDiffResponse` | 不存在返 `404`；基于 `base_commit` 计算并过滤 `.harness/env-links/<id>.json` 中记录的嫁接路径 |
 | `GET /api/workspaces/{ws_id}/agents/{agent_id}/diff` | `desktop-ui` | Path: `ws_id`, `agent_id: AgentIdStr` | `WorktreeDiffResponse` | **兼容别名**：若槽位未绑定 `worktree_id` 返 `404`，绑定则转发查询对应隔离区 Diff |
 | `POST /api/workspaces/{ws_id}/worktrees/{worktree_id}/merge` | `desktop-ui` | Path: `ws_id`, `worktree_id: SafeIdStr` | `MergeResult` | 不存在返 `404`；先剥离嫁接防泄密、创建提交再执行 `git merge --no-ff`；活跃占用、指针异常或冲突均返 `409` |
@@ -147,7 +148,9 @@
 - **`PolicyCheckRequest`**：`{ workspace_id?: OptionalSafeId = null, agent_id: AgentIdStr, task_id?: OptionalSafeId = null, command: NonBlankStr(<=32768), cwd: NonBlankStr(<=4096) }`
 - **`WorkspaceFileEntry`**：`{ name, rel_path, is_dir, size, is_sensitive, is_ignored }`
 - **`WorkspaceFilesResponse`**：`{ root_label, worktree_id, current_rel_path, entries }`
-- **`WorkspaceFilePreviewResponse`**：`{ rel_path, worktree_id, size, line_count, is_binary, redacted, truncated, language_hint, content }`
+- **`WorkspaceFilePreviewResponse`**：`{ rel_path, worktree_id, size, line_count, is_binary, redacted, truncated, language_hint, content, etag, mtime_ns, editable, readonly_reason }`
+- **`WriteWorkspaceFileRequest`**：`{ path: NonBlankStr(<=4096), worktree_id?: OptionalSafeId, content: str(<=1MB), expected_etag?: str(<=128) | null, force_overwrite?: bool = false }`
+- **`WriteWorkspaceFileResponse`**：`{ rel_path, worktree_id, size, line_count, etag, mtime_ns }`
 
 ---
 

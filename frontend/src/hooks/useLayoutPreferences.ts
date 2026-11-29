@@ -43,18 +43,26 @@ export function clampNumber(
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
+export function computeMaxRightPanelWidth(viewportWidth?: number): number {
+  const viewport =
+    viewportWidth ??
+    (typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1440);
+  return Math.max(320, Math.round(viewport * 0.75));
+}
+
 function sanitizeExpandedIds(rawIds: readonly string[]): readonly string[] {
   return Array.from(new Set(rawIds)).slice(0, 16);
 }
 
 function sanitizeLayoutPrefs(next: LayoutPreferences): LayoutPreferences {
+  const maxRight = computeMaxRightPanelWidth();
   return {
     ...next,
     sidebarWidth: clampNumber(next.sidebarWidth, 240, 420, DEFAULT_LAYOUT_PREFS.sidebarWidth),
     rightPanelWidth: clampNumber(
       next.rightPanelWidth,
       320,
-      680,
+      maxRight,
       DEFAULT_LAYOUT_PREFS.rightPanelWidth,
     ),
     terminalFontSize: clampNumber(
@@ -80,11 +88,12 @@ function readLayoutPrefs(): LayoutPreferences {
     const raw = window.localStorage.getItem(LAYOUT_PREFS_KEY);
     if (!raw) return DEFAULT_LAYOUT_PREFS;
     const p = JSON.parse(raw) as Record<string, unknown>;
+    const maxRight = computeMaxRightPanelWidth();
     return {
       sidebarOpen: readBool(p.sidebarOpen, DEFAULT_LAYOUT_PREFS.sidebarOpen),
       sidebarWidth: clampNumber(Number(p.sidebarWidth ?? 280), 240, 420, 280),
       rightPanelOpen: readBool(p.rightPanelOpen, DEFAULT_LAYOUT_PREFS.rightPanelOpen),
-      rightPanelWidth: clampNumber(Number(p.rightPanelWidth ?? 440), 320, 680, 440),
+      rightPanelWidth: clampNumber(Number(p.rightPanelWidth ?? 440), 320, maxRight, 440),
       activeInspectorTab: readTab(p.activeInspectorTab),
       expandedWorkspaceTree: readBool(p.expandedWorkspaceTree, true),
       expandedRecentWorkspaces: readBool(p.expandedRecentWorkspaces, false),

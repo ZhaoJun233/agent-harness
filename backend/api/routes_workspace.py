@@ -6,13 +6,15 @@ from fastapi import APIRouter, Depends
 
 from api.deps import OrchestratorDep, WorktreeDep, WorktreeOpsDep
 from api.security import verify_client_header
+from core.workspace_file_write import write_workspace_file
 from core.workspace_files import list_workspace_files, read_workspace_file
-from models.requests import (
-    RemoveWorktreeResponse,
+from models.files import (
     WorkspaceFilePreviewResponse,
     WorkspaceFilesResponse,
-    WorktreeDiffResponse,
+    WriteWorkspaceFileRequest,
+    WriteWorkspaceFileResponse,
 )
+from models.requests import RemoveWorktreeResponse, WorktreeDiffResponse
 from models.schemas import AgentIdStr, MergeResult, SafeIdStr
 
 router = APIRouter(
@@ -33,6 +35,13 @@ async def get_workspace_file(
     path: str, worktrees: WorktreeDep, worktree_id: SafeIdStr | None = None
 ) -> WorkspaceFilePreviewResponse:
     return await read_workspace_file(worktrees.repo_root, path, worktree_id)
+
+
+@router.put("/file", response_model=WriteWorkspaceFileResponse)
+async def put_workspace_file(
+    body: WriteWorkspaceFileRequest, worktrees: WorktreeDep
+) -> WriteWorkspaceFileResponse:
+    return await write_workspace_file(worktrees.repo_root, body)
 
 
 @router.get("/worktrees/{worktree_id}/diff", response_model=WorktreeDiffResponse)

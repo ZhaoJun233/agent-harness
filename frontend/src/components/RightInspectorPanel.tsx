@@ -1,9 +1,14 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { clampNumber, type InspectorTab } from "../hooks/useLayoutPreferences";
+import {
+  clampNumber,
+  computeMaxRightPanelWidth,
+  type InspectorTab,
+} from "../hooks/useLayoutPreferences";
 import { type DiffDrawerTarget, useWorktreeDiff } from "../hooks/useWorktreeDiff";
 import type { ParsedDiffFile } from "../types/diff";
+import { formatDiffLineRef } from "../types/shellPath";
 import { DiffFileSidebar } from "./DiffFileSidebar";
-import { DiffFileViewer, fileAnchorId } from "./DiffFileViewer";
+import { DiffFileViewer, fileAnchorId, type SendDiffLineHandler } from "./DiffFileViewer";
 import { InspectorHeader } from "./InspectorHeader";
 import { StatusDot } from "./StatusDot";
 
@@ -15,9 +20,12 @@ export interface RightInspectorPanelProps {
   readonly target: DiffDrawerTarget | null;
   readonly targetBranch: string | null;
   readonly aliases: Readonly<Record<string, string>>;
+  readonly wideView?: boolean;
   readonly filesTabContent?: ReactNode;
   readonly onChangeWidth: (width: number) => void;
   readonly onChangeTab: (tab: InspectorTab) => void;
+  readonly onToggleWideView?: () => void;
+  readonly onInsertSnippetToTerminal?: (token: string) => void;
   readonly onClose: () => void;
   readonly onMutated: () => Promise<void>;
 }
@@ -33,12 +41,13 @@ function InspectorBody(opts: {
   readonly logText: string;
   readonly selectedFileId: string | null;
   readonly onSelectFile: (id: string) => void;
+  readonly onSendDiffLine?: SendDiffLineHandler;
 }) {
   if (opts.activeTab === "files") {
     return (
       opts.filesTabContent ?? (
         <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
-          只读工作区文件浏览与安全预览将在 Phase 5 接口就绪后激活。
+          工作区代码编辑与文件浏览尚未挂载。
         </div>
       )
     );
@@ -68,38 +77,23 @@ function InspectorBody(opts: {
         onSelectFile={opts.onSelectFile}
       />
       <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg-canvas)]">
-        <DiffFileViewer files={opts.parsedFiles} />
+        <DiffFileViewer files={opts.parsedFiles} onSendLineToTerminal={opts.onSendDiffLine} />
       </div>
     </div>
   );
 }
 
 export function RightInspectorPanel(props: RightInspectorPanelProps) {
-  const {
-    open,
-    width,
-    activeTab,
-    workspaceId,
-    target,
-    targetBranch,
-    aliases,
-    onChangeTab,
-    onClose,
-  } = props;
-  const compact = width < 520;
+  const { open, width, activeTab, workspaceId, target, targetBranch, aliases, onChangeTab } = props;
   const diff = useWorktreeDiff(workspaceId, target, props.onMutated, (fallback) => {
-    if (activeTab === "diff" && fallback === "log") {
-      onChangeTab(target?.taskId ? "log" : "files");
-    } else if (activeTab === "log" && fallback === "diff") {
+    if (activeTab === "diff" && fallback === "log") onChangeTab(target?.taskId ? "log" : "files");
+    else if (activeTab === "log" && fallback === "diff")
       onChangeTab(target?.worktreeId ? "diff" : "files");
-    }
   });
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const draggingRef = useRef(false);
 
-  useEffect(() => {
-    setSelectedFileId(diff.parsedFiles[0]?.id ?? null);
-  }, [diff.parsedFiles]);
+  useEffect(() => setSelectedFileId(diff.parsedFiles[0]?.id ?? null), [diff.parsedFiles]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent): void => {
@@ -108,10 +102,10 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
         draggingRef.current = false;
         return;
       }
-      const maxWidth = Math.min(680, Math.max(320, window.innerWidth - 620));
+      const maxWidth = computeMaxRightPanelWidth(window.innerWidth);
       props.onChangeWidth(clampNumber(window.innerWidth - e.clientX, 320, maxWidth));
     };
-    const onUp = (): void => {
+    const onUp = () => {
       draggingRef.current = false;
     };
     window.addEventListener("mousemove", onMove);
@@ -129,12 +123,26 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
   const totalAdd = diff.parsedFiles.reduce((acc, f) => acc + f.additions, 0);
   const totalDel = diff.parsedFiles.reduce((acc, f) => acc + f.deletions, 0);
   const hasLogWarning = LOG_WARN_RE.test(diff.logText);
-
+  const onSendDiffLine: SendDiffLineHandler | undefined = props.onInsertSnippetToTerminal
+    ? (filePath, lineNo, kind, content) => {
+        const token = formatDiffLineRef(filePath, lineNo, kind, content);
+        if (token) props.onInsertSnippetToTerminal?.(token);
+      }
+    : undefined;
   const jumpToFile = (fileId: string): void => {
     setSelectedFileId(fileId);
     onChangeTab("diff");
     document.getElementById(fileAnchorId(fileId))?.scrollIntoView({ behavior: "smooth" });
   };
+  const tabs = [
+    { id: "files", label: "代码编辑", disabled: false },
+    {
+      id: "diff",
+      label: `变更 Diff (${diff.parsedFiles.length})`,
+      disabled: !diff.activeWorktreeId && activeTab !== "diff",
+    },
+    { id: "log", label: "运行日志", disabled: !target?.taskId && activeTab !== "log" },
+  ] as const;
 
   return (
     <aside
@@ -155,21 +163,13 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
         activeWorktreeId={diff.activeWorktreeId}
         baseCommit={diff.baseCommit}
         busy={diff.loading || diff.actionBusy}
+        wideView={props.wideView}
+        onToggleWideView={props.onToggleWideView}
         onReload={diff.reload}
-        onClose={onClose}
+        onClose={props.onClose}
       />
       <div className="flex items-center gap-1 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5 text-xs">
-        {(
-          [
-            { id: "files", label: "文件预览", disabled: false },
-            {
-              id: "diff",
-              label: `变更 Diff (${diff.parsedFiles.length})`,
-              disabled: !diff.activeWorktreeId && activeTab !== "diff",
-            },
-            { id: "log", label: "运行日志", disabled: !target?.taskId && activeTab !== "log" },
-          ] as const
-        ).map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
@@ -188,7 +188,6 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
           </button>
         ))}
       </div>
-
       {diff.feedback && (
         <div
           className={`border-b px-4 py-1.5 text-2xs ${
@@ -200,20 +199,19 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
           {diff.feedback.text}
         </div>
       )}
-
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <InspectorBody
           activeTab={activeTab}
           loading={diff.loading}
-          compact={compact}
+          compact={width < 520}
           filesTabContent={props.filesTabContent}
           parsedFiles={diff.parsedFiles}
           logText={diff.logText}
           selectedFileId={selectedFileId}
           onSelectFile={jumpToFile}
+          onSendDiffLine={onSendDiffLine}
         />
       </div>
-
       {diff.activeWorktreeId && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-4 py-2.5">
           <span className="text-2xs text-[var(--text-secondary)] tabular-nums">

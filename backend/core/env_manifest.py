@@ -71,6 +71,33 @@ def read_manifest_sync(manifest_file: Path) -> tuple[EnvManifest, bool]:
         return EnvManifest(), False
 
 
+def _path_key(rel: str) -> str:
+    cleaned = rel.strip().replace("\\", "/").strip("/")
+    return cleaned.casefold() if os.name == "nt" else cleaned
+
+
+def _is_fallback_grafted_key(target_key: str) -> bool:
+    nm_key = _path_key("node_modules")
+    if target_key == nm_key or target_key.startswith(f"{nm_key}/"):
+        return True
+    first_part = target_key.split("/", 1)[0]
+    return "/" not in target_key and is_private_env_name(first_part)
+
+
+def is_grafted_path_sync(repo_root: Path, worktree_id: str | None, normalized: str) -> bool:
+    if not worktree_id or not normalized:
+        return False
+    target_key = _path_key(normalized)
+    manifest, valid = read_manifest_sync(manifest_path(repo_root.resolve(), worktree_id))
+    if not valid or not manifest.links_known:
+        return _is_fallback_grafted_key(target_key)
+    for entry in (*manifest.links, *manifest.copied_files):
+        entry_key = _path_key(entry)
+        if entry_key and (target_key == entry_key or target_key.startswith(f"{entry_key}/")):
+            return True
+    return False
+
+
 async def has_owned_branch_manifest(repo_root: Path, worktree_id: str) -> bool:
     manifest, valid = await asyncio.to_thread(
         read_manifest_sync, manifest_path(repo_root, worktree_id)

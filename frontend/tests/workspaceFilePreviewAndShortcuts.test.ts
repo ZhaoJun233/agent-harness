@@ -160,6 +160,10 @@ describe("workspaceFilePreviewAndShortcuts", () => {
       truncated: false,
       language_hint: "plaintext",
       content: null,
+      etag: null,
+      mtime_ns: null,
+      editable: false,
+      readonly_reason: "sensitive",
     };
     const onInsert = vi.fn();
 
@@ -191,6 +195,10 @@ describe("workspaceFilePreviewAndShortcuts", () => {
       truncated: true,
       language_hint: "markdown",
       content: "# Title\n\n<script>alert(1)</script>\n```ts\nconst x = 1;\n```",
+      etag: "etag-md",
+      mtime_ns: 1700000000,
+      editable: false,
+      readonly_reason: "truncated",
     };
     await act(async () =>
       root.render(
@@ -223,6 +231,10 @@ describe("workspaceFilePreviewAndShortcuts", () => {
       truncated: false,
       language_hint: "plaintext",
       content: null,
+      etag: null,
+      mtime_ns: null,
+      editable: false,
+      readonly_reason: "binary",
     };
     await act(async () =>
       root.render(

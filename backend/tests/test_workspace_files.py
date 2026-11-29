@@ -26,9 +26,9 @@ def _seed_files_sync(repo: Path, outside_secret: Path) -> None:
     (repo / "node_modules").mkdir(exist_ok=True)
     (repo / "node_modules" / "pkg.js").write_text("module.exports = 1;\n", encoding="utf-8")
     (repo / "blob.bin").write_bytes(b"\x00\x01\x02PNG\xff\xfe")
-    (repo / "huge_bytes.txt").write_bytes(b"a" * (270 * 1024))
+    (repo / "huge_bytes.txt").write_bytes(b"a" * (530 * 1024))
     (repo / "huge_lines.txt").write_text(
-        "\n".join(f"line-{i}" for i in range(2100)), encoding="utf-8"
+        "\n".join(f"line-{i}" for i in range(5100)), encoding="utf-8"
     )
     outside_secret.write_text("OUTSIDE_SECRET=1\n", encoding="utf-8")
 
@@ -82,8 +82,10 @@ async def test_workspace_files_listing_preview_redaction_and_truncation(tmp_path
 
         md_res = await client.get(file_url, params={"path": "README.md"}, headers=DESKTOP_HEADERS)
         assert md_res.status_code == 200
-        assert md_res.json()["language_hint"] == "markdown"
-        assert "# Demo" in md_res.json()["content"]
+        md_body = md_res.json()
+        assert md_body["language_hint"] == "markdown" and "# Demo" in md_body["content"]
+        assert md_body["editable"] is True and md_body["readonly_reason"] is None
+        assert isinstance(md_body["etag"], str) and isinstance(md_body["mtime_ns"], int)
 
         for sensitive_path in (".env", ".env.local", "server.key", "id_ecdsa.pub", "id_dsa.bak"):
             sec_res = await client.get(
@@ -91,7 +93,12 @@ async def test_workspace_files_listing_preview_redaction_and_truncation(tmp_path
             )
             body = sec_res.json()
             assert (
-                sec_res.status_code == 200 and body["redacted"] is True and body["content"] is None
+                sec_res.status_code == 200
+                and body["redacted"] is True
+                and body["content"] is None
+                and body["editable"] is False
+                and body["readonly_reason"] == "sensitive"
+                and body["etag"] is None
             )
 
         if inner_sym:
@@ -103,20 +110,20 @@ async def test_workspace_files_listing_preview_redaction_and_truncation(tmp_path
 
         bin_res = await client.get(file_url, params={"path": "blob.bin"}, headers=DESKTOP_HEADERS)
         assert bin_res.status_code == 200 and bin_res.json()["is_binary"] is True
-        assert bin_res.json()["content"] is None
+        assert bin_res.json()["content"] is None and bin_res.json()["readonly_reason"] == "binary"
 
         bytes_res = await client.get(
             file_url, params={"path": "huge_bytes.txt"}, headers=DESKTOP_HEADERS
         )
-        assert bytes_res.status_code == 200
-        assert bytes_res.json()["truncated"] is True
+        assert bytes_res.status_code == 200 and bytes_res.json()["truncated"] is True
+        assert bytes_res.json()["editable"] is False and bytes_res.json()["etag"] is None
 
         lines_res = await client.get(
             file_url, params={"path": "huge_lines.txt"}, headers=DESKTOP_HEADERS
         )
-        assert lines_res.status_code == 200
-        assert lines_res.json()["truncated"] is True
-        assert lines_res.json()["line_count"] == 2000
+        assert lines_res.status_code == 200 and lines_res.json()["truncated"] is True
+        assert lines_res.json()["line_count"] == 5000
+        assert lines_res.json()["readonly_reason"] == "truncated"
 
         for bad_path in ("../outside.txt", "C:/Windows/System32", "/etc/passwd"):
             err_res = await client.get(file_url, params={"path": bad_path}, headers=DESKTOP_HEADERS)

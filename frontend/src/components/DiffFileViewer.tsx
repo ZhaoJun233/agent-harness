@@ -1,10 +1,18 @@
 import { useState } from "react";
-import type { DiffLineKind, ParsedDiffFile } from "../types/diff";
+import type { DiffLine, DiffLineKind, ParsedDiffFile } from "../types/diff";
 import type { DiffFileStat } from "../types/protocol";
-import { ChevronIcon, CopyIcon } from "./Icons";
+import { ChevronIcon, CopyIcon, TerminalIcon } from "./Icons";
+
+export type SendDiffLineHandler = (
+  filePath: string,
+  lineNo: number | null,
+  kind: DiffLineKind,
+  content: string,
+) => void;
 
 interface DiffFileViewerProps {
   readonly files: readonly ParsedDiffFile[];
+  readonly onSendLineToTerminal?: SendDiffLineHandler;
 }
 
 const LINE_PREFIX: Record<DiffLineKind, string> = {
@@ -35,7 +43,53 @@ export function fileAnchorId(fileId: string): string {
   return `diff-${fileId}`;
 }
 
-function SingleDiffCard({ file }: { readonly file: ParsedDiffFile }) {
+function DiffLineRow({
+  filePath,
+  line,
+  onSendLineToTerminal,
+}: {
+  readonly filePath: string;
+  readonly line: DiffLine;
+  readonly onSendLineToTerminal?: SendDiffLineHandler;
+}) {
+  const visual = lineStyle(line.kind);
+  const lineNo = line.newLine ?? line.oldLine;
+  const lineLabel = lineNo ? ` 第 ${lineNo} 行` : "";
+  return (
+    <div
+      style={visual.bg ? { backgroundColor: visual.bg } : undefined}
+      className={`group flex items-center whitespace-pre ${visual.cls}`}
+    >
+      <span className="w-10 shrink-0 select-none border-r border-[var(--border-hairline)] pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
+        {line.oldLine ?? ""}
+      </span>
+      <span className="w-10 shrink-0 select-none border-r border-[var(--border-hairline)] pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
+        {line.newLine ?? ""}
+      </span>
+      <span className="w-4 shrink-0 select-none text-center">{LINE_PREFIX[line.kind]}</span>
+      <span className="flex-1 pr-2">{line.content}</span>
+      {onSendLineToTerminal && line.kind !== "meta" && (
+        <button
+          type="button"
+          aria-label={`发送 ${filePath}${lineLabel} 到终端`}
+          title="发送该行到聚焦终端"
+          onClick={() => onSendLineToTerminal(filePath, lineNo, line.kind, line.content)}
+          className="sticky right-2 ml-auto shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-chrome)] p-0.5 text-[var(--text-muted)] opacity-0 shadow-sm transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+        >
+          <TerminalIcon className="h-2.5 w-2.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SingleDiffCard({
+  file,
+  onSendLineToTerminal,
+}: {
+  readonly file: ParsedDiffFile;
+  readonly onSendLineToTerminal?: SendDiffLineHandler;
+}) {
   const [collapsed, setCollapsed] = useState(false);
   const [copied, setCopied] = useState(false);
   const statusTag = FILE_STATUS_TAG[file.status];
@@ -100,41 +154,30 @@ function SingleDiffCard({ file }: { readonly file: ParsedDiffFile }) {
           <p className="px-4 py-3 text-xs text-[var(--text-muted)]">空文件或仅权限元数据变更。</p>
         ) : (
           <div className="overflow-x-auto font-mono text-xs leading-5">
-            {file.hunks.map((hunk) => (
-              <div key={hunk.id}>
-                <div className="border-y border-[var(--border-hairline)] bg-[var(--bg-elevated)] py-1 pl-24 pr-3 text-2xs text-[var(--state-running)]">
-                  {hunk.header}
-                </div>
-                {hunk.lines.map((line) => {
-                  const visual = lineStyle(line.kind);
-                  return (
-                    <div
+            <div className="w-max min-w-full">
+              {file.hunks.map((hunk) => (
+                <div key={hunk.id}>
+                  <div className="border-y border-[var(--border-hairline)] bg-[var(--bg-elevated)] py-1 pl-24 pr-3 text-2xs text-[var(--state-running)]">
+                    {hunk.header}
+                  </div>
+                  {hunk.lines.map((line) => (
+                    <DiffLineRow
                       key={line.id}
-                      style={visual.bg ? { backgroundColor: visual.bg } : undefined}
-                      className={`flex whitespace-pre ${visual.cls}`}
-                    >
-                      <span className="w-10 shrink-0 select-none border-r border-[var(--border-hairline)] pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
-                        {line.oldLine ?? ""}
-                      </span>
-                      <span className="w-10 shrink-0 select-none border-r border-[var(--border-hairline)] pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
-                        {line.newLine ?? ""}
-                      </span>
-                      <span className="w-4 shrink-0 select-none text-center">
-                        {LINE_PREFIX[line.kind]}
-                      </span>
-                      <span className="flex-1 pr-4">{line.content}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+                      filePath={file.path}
+                      line={line}
+                      onSendLineToTerminal={onSendLineToTerminal}
+                    />
+                  ))}
+                </div>
+              ))}
+            </div>
           </div>
         ))}
     </div>
   );
 }
 
-export function DiffFileViewer({ files }: DiffFileViewerProps) {
+export function DiffFileViewer({ files, onSendLineToTerminal }: DiffFileViewerProps) {
   if (files.length === 0) {
     return (
       <div className="flex h-full items-center justify-center p-8 text-xs text-[var(--text-muted)]">
@@ -146,7 +189,7 @@ export function DiffFileViewer({ files }: DiffFileViewerProps) {
   return (
     <div className="space-y-3 p-3">
       {files.map((file) => (
-        <SingleDiffCard key={file.id} file={file} />
+        <SingleDiffCard key={file.id} file={file} onSendLineToTerminal={onSendLineToTerminal} />
       ))}
     </div>
   );

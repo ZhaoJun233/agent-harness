@@ -10,12 +10,24 @@ export interface InspectorHeaderProps {
   readonly activeWorktreeId: string | null;
   readonly baseCommit: string | null;
   readonly busy: boolean;
+  readonly wideView?: boolean;
+  readonly onToggleWideView?: () => void;
   readonly onReload: () => void;
   readonly onClose: () => void;
 }
 
 export function InspectorHeader(opts: InspectorHeaderProps) {
-  const { target, aliases, activeWorktreeId, baseCommit, busy, onReload, onClose } = opts;
+  const {
+    target,
+    aliases,
+    activeWorktreeId,
+    baseCommit,
+    busy,
+    wideView = false,
+    onToggleWideView,
+    onReload,
+    onClose,
+  } = opts;
   const taskMeta = target?.taskStatus ? TASK_STATUS_META[target.taskStatus] : null;
   const effectiveTitle = target?.agentId
     ? `${target.title} · ${formatAgentWithId(target.agentId, aliases)}`
@@ -44,6 +56,21 @@ export function InspectorHeader(opts: InspectorHeaderProps) {
         <p className="mt-0.5 truncate font-mono text-3xs text-[var(--text-muted)]">{subtitle}</p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
+        {onToggleWideView && (
+          <button
+            type="button"
+            aria-pressed={wideView}
+            title={wideView ? "恢复标准视图" : "临时收起左栏并加宽右侧面板"}
+            onClick={onToggleWideView}
+            className={`rounded-md border px-2 py-0.5 text-3xs font-medium transition ${
+              wideView
+                ? "border-[var(--state-running)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            {wideView ? "标准宽" : "宽视图"}
+          </button>
+        )}
         {target && (
           <button
             type="button"

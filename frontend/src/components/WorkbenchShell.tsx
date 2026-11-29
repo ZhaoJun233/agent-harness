@@ -63,7 +63,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         hasAnyBusy={actions.hasActiveWorkspaceBusy}
         openingWorkspace={actions.isBusy("open-workspace")}
         stoppingOrchestrator={actions.isScopedBusy("orchestrator-stop")}
-        sidebarOpen={layout.prefs.sidebarOpen}
+        sidebarOpen={ctrl.effectiveSidebarOpen}
         rightPanelOpen={layout.prefs.rightPanelOpen}
         theme={theme}
         onToggleSidebar={ctrl.toggleSidebar}
@@ -89,6 +89,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
       <main className="flex min-h-0 flex-1 overflow-hidden">
         <WorkspaceSidebar
           layout={layout}
+          forceCollapsed={ctrl.wideInspector}
           workspaceOrder={state.workspaceOrder}
           workspacesById={state.workspacesById}
           activeWorkspaceId={state.activeWorkspaceId}
@@ -154,25 +155,30 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
 
         <RightInspectorPanel
           open={layout.prefs.rightPanelOpen}
-          width={layout.prefs.rightPanelWidth}
+          width={ctrl.effectiveRightPanelWidth}
           activeTab={layout.prefs.activeInspectorTab}
           workspaceId={state.activeWorkspaceId}
           target={props.diffTarget}
           targetBranch={state.workspace?.branch ?? null}
           aliases={aliases}
+          wideView={ctrl.wideInspector}
           filesTabContent={
             <WorkspaceFilesTab
               files={ctrl.workspaceFiles}
+              editor={ctrl.codeEditor}
               slots={visibleSlots}
               tasks={state.tasks}
               aliases={aliases}
-              compact={layout.prefs.rightPanelWidth < 520}
+              compact={ctrl.effectiveRightPanelWidth < 520}
               onInsertToTerminal={prefs.insertPathToTerminal}
+              onInsertSnippetToTerminal={prefs.insertSnippetToTerminal}
             />
           }
-          onChangeWidth={(w) => layout.patchPrefs((prev) => ({ ...prev, rightPanelWidth: w }))}
+          onChangeWidth={ctrl.changeRightPanelWidth}
           onChangeTab={(tab) => layout.patchPrefs((prev) => ({ ...prev, activeInspectorTab: tab }))}
-          onClose={() => layout.patchPrefs((prev) => ({ ...prev, rightPanelOpen: false }))}
+          onToggleWideView={ctrl.toggleWideInspector}
+          onInsertSnippetToTerminal={prefs.insertSnippetToTerminal}
+          onClose={ctrl.closeRightPanel}
           onMutated={state.refreshAll}
         />
       </main>
