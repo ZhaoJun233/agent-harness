@@ -11,7 +11,7 @@
   1. **物理隔离并行执行**：每个编排任务拥有独立 Git Worktree 隔离舱（`<repo_root>/.harness/worktrees/<task_id>`）与分支（`harness/<task_id>`），通过秒级环境嫁接避免重复安装依赖。
   2. **可控自动化闭环**：支持任务 DAG 依赖调度、`Verify-on-Stop` 自动验收、单次会话最多 1 轮带错回炉自修（`auto_fix`），以及保留真实 PTY 交互接管能力。
   3. **高危行为人工闸门**：通过终端输入行拦截与外部 CLI Hook 网关对命令分级，凡越界路径、危险 Git 远端推送或外网敏感传输一律挂起等待人工放行或拒绝。
-  4. **可审计的合并与只读预览**：提供跨父分支/嫁接剥离后的结构化红绿 Diff、冲突自动回滚保护与工作区/隔离区只读文件浏览脱敏。
+  4. **可审计的合并、受控代码编辑与页面可视化批注**：提供跨父分支/嫁接剥离后的结构化红绿 Diff、冲突自动回滚保护、内置 CodeMirror 6 多标签受控代码编辑（乐观锁防覆盖与脱敏保护），以及内置本机回环页面预览、Design Mode 可视化选区与按需 CDP 局部截图批注回流。
 - **明确非目标（Out-of-Scope）**：
   - 不提供云端协同、远程多租户或容器沙箱调度，服务严格绑定本机回环地址；
   - 不提供文件树新建/删除/重命名与浏览器内 Git `add/commit` 暂存（代码编辑器仅聚焦已有文本文件受控编辑与防覆盖保存）；
@@ -23,7 +23,7 @@
 
 | 角色 / 调用方 | 接入方式 | 权限标识 / 来源约束 | 主要业务职责 |
 | :--- | :--- | :--- | :--- |
-| **Tauri 桌面用户** | `Agent Harness` 桌面端 | `X-Harness-Client: desktop-ui`、`X-Harness-Parent-Pid`、Tauri WebView Origin | 切换工作区、编排 `1~4` 槽位并行任务、交互式真终端、高危审批、只读预览与 Diff 合并 |
+| **Tauri 桌面用户** | `Agent Harness` 桌面端 | `X-Harness-Client: desktop-ui`、`X-Harness-Parent-Pid`、Tauri WebView Origin | 管理多仓常驻、编排 `1~4` 槽位并行任务、交互式真终端、高危审批、受控代码编辑、Diff 合并与页面预览批注 |
 | **纯浏览器开发者** | 本地浏览器（`--web-only`） | `X-Harness-Client: desktop-ui`、`http://127.0.0.1:5173` / `localhost:5173` | 在无 Rust 环境下通过 Web UI 使用完整编排、终端、审批与预览能力 |
 | **外部 CLI Agent Hook** | `POST /api/policy/check` | `X-Harness-Client: cli-hook`（或 `desktop-ui`） | 在外部 CLI 执行 Shell 工具前询问安全放行判定，断连自动撤销挂起审批 |
 
@@ -104,8 +104,8 @@ stateDiagram-v2
 - **左侧多仓常驻树与工作 Agent 别名**：支持折叠及拖拽调宽（`240px–420px`），展示「全部常驻仓库树（每仓可独立展开 `1~4` 个 `AgentTreeRow`、显示状态点、后台待审红点与空闲关闭入口，并支持 `+ 打开仓库` 并列挂载）」与「当前聚焦仓库的可折叠任务队列」。Agent 别名按 `repo_root` 维度存于前端 `localStorage`（上限 32 字符），支持双击 / `F2` / 右键菜单原地重命名（带 CJK IME 守卫），不改后端 `agent_id` 主键；后台非聚焦仓触发高危审批时在顶栏显示全局待审提示条而不抢占键盘焦点，点击一键切仓审批。
 - **跨仓多终端分屏与保活**：宽屏支持聚焦仓 `1~4` 网格分屏及任意单窗格展开，窄窗（`1024×680`）自动或手动切换为 `SlotTabBar` 标签模式；按 `${workspaceId}:${agentId}` 懒挂载并通过 CSS `hidden + inert` 保持非聚焦仓活跃终端连接不断开，支持 `11–16px` 字号调节。
 - **右侧统一四标签检视面板（`RightInspectorPanel`）**：支持折叠、左缘拖拽调宽（上限 `75%` 视口）与一键临时「宽视图」，集成四个标签页：
-  1. `代码编辑`：基于 CodeMirror 6，支持主仓库 ↔ 各 `agent-N` Worktree 切换、目录树懒加载、最多 `12` 个文件 Tab（含未保存圆点与内联关闭确认）、`Ctrl/Cmd+S` 乐观锁保存、活跃 Worktree 黄色协同提示、磁盘冲突 `409` 重载/强制覆盖栏、纯前端安全 Markdown 预览、`.env*`/私钥脱敏与二进制/超限保护，以及选中代码片段 `@path:Lstart-Lend` 安全回流聚焦终端。
+  1. `代码编辑`：基于 CodeMirror 6，支持主仓库 ↔ 各 `agent-N` Worktree 切换、目录树懒加载、按仓库分桶保活最多 `12` 个文件 Tab（切换仓库保留打开标签与未保存草稿、关闭单仓时清理、带未保存圆点与内联关闭确认）、`Ctrl/Cmd+S` 乐观锁保存（保存中锁定重载与关闭防竞态）、活跃 Worktree 黄色协同提示、磁盘冲突 `409` 重载/强制覆盖栏、纯前端安全 Markdown 预览（CSS `hidden` 保活编辑器撤销栈与光标）、全路径段 `.env*`/`.envrc`/私钥脱敏与二进制/超限保护，以及选中代码片段 `@path:Lstart-Lend` 安全回流聚焦终端。
   2. `变更 Diff`：展示 `A/M/D/R` 文件状态角标、增删统计、点击具体 Diff 行一键带行号与片段回流聚焦终端，以及明确目标分支的合并/清理隔离区入口。
   3. `运行日志`：展示清洗 ANSI 后的任务日志并带告警红点提示。
-  4. `页面预览`：连接任意本机已运行回环开发服务（附常见端口快捷探测），经由后端独立临时端口透明反向代理（HTTP + HMR WS + 严格回环 SSRF 白名单 + 按端口独立 Cookie 鉴权）渲染于桌面/平板/手机等比缩放视口；开启 `Design Mode` 后支持悬浮高亮、点击锁定与父子层级微调，并可按需勾选调用本机预装 Edge/Chrome CDP 截取元素局部 PNG（`.harness/design-captures/cap-*.png`）与深度 Console/Network 日志（无浏览器时优雅降级纯文本不阻塞），统一落盘 `.harness/design-notes/<id>.md` 并提供「发往聚焦终端（默认不按回车）」与「一键转为新任务」双出口。
-- **全局快捷键、目录选择与关窗保护**：支持 `Ctrl/Cmd+B`（左栏）、`Ctrl/Cmd+J`（右栏）、`Ctrl/Cmd+Shift+L`（切换主题）、`F2`（侧栏选中行重命名）、`Esc`（带 `isComposing || keyCode === 229` IME 守卫且跳过输入框与 `.xterm`，逐级关闭右键菜单/取消重命名/关闭非安全弹窗/收起右栏）；`WorkspacePickerModal` 在用户输入新路径后即使未点击跳转直接确认，也会自动浏览校验该路径并切换；关窗时通过 `useCloseGuard` 检测活跃任务并弹出二次确认 `CloseConfirmModal`。
+  4. `页面预览`：连接任意本机已运行回环开发服务（附常见端口快捷探测），经由后端独立临时端口透明反向代理（HTTP + HMR WS + 严格回环 SSRF 白名单 + 跨站安全直返鉴权与 `auth_token`/`bridge_token` 隔离）渲染于桌面/平板/手机等比缩放视口；开启 `Design Mode` 后支持悬浮高亮、点击锁定与父子层级微调，并可按需勾选调用本机预装 Edge/Chrome CDP 按 `scroll_x`/`scroll_y` 滚动对齐后截取元素局部 PNG（`.harness/design-captures/cap-*.png`）与深度 Console/Network 日志（无浏览器时禁用勾选并优雅降级纯文本不阻塞），统一落盘 `.harness/design-notes/<id>.md` 并提供「发往最新聚焦终端（默认不按回车）」与「一键转为新任务」双出口。
+- **全局快捷键、目录选择与关窗保护**：支持 `Ctrl/Cmd+B`（左栏）、`Ctrl/Cmd+J`（右栏）、`Ctrl/Cmd+Shift+L`（切换主题）、`F2`（侧栏选中行重命名）、`Esc`（带 `isComposing || keyCode === 229` IME 守卫且跳过输入框与 `.xterm`，逐级关闭右键菜单/取消重命名/关闭非安全弹窗/收起右栏）；`WorkspacePickerModal` 在用户输入新路径后即使未点击跳转直接确认，也会自动浏览校验该路径并切换；关窗时通过 `useCloseGuard` 汇总检测全部常驻仓的活跃任务与未保存代码编辑标签并弹出二次确认 `CloseConfirmModal`。

@@ -59,7 +59,7 @@ flowchart TB
 
 | 层级 | 目录 / 文件 | 核心职责与关键交互对象 |
 | :--- | :--- | :--- |
-| **Rust 外壳** | `src-tauri/src/lib.rs`, `main.rs`, `tauri.conf.json` | 生产态拉起 Sidecar、监听 `Stderr/Error/Terminated` 事件、注入 `window.__HARNESS_EXPECTED_PARENT_PID__` 与出错全局变量；零业务逻辑 |
+| **Rust 外壳** | `src-tauri/src/lib.rs`, `main.rs`, `tauri.conf.json` | 生产态拉起 Sidecar、监听 `Stderr/Error/Terminated` 事件、通过 `tauri::plugin::Builder::js_init_script` 在页面脚本前同步注入 `window.__HARNESS_EXPECTED_PARENT_PID__` 并在 `PageLoadEvent::Finished` 补发失败状态；零业务逻辑 |
 | **工程脚本** | `scripts/{verify,dev,dev_probe,win_job,build_sidecar}.py`, `check_ts_budgets.mjs` | 一键体量与静态测试门禁、开发态双服并行与 Windows Job Object/POSIX 进程树清理、PyInstaller 单文件 Sidecar 打包 |
 | **后端模型层** | `backend/models/{schemas,requests,workspaces,files,preview,ws,errors}.py` | 不可变 Pydantic 模型（`frozen=True`）、4 个 `StrEnum`、7 个 `ErrorCode` 与 `HarnessError`、多仓/文件读写/预览代理契约、7 类 WS 事件与终端控制帧 |
 | **后端数据层** | `backend/db/{blackboard,schema}.py` | `aiosqlite` WAL 模式异步 SQLite 封装，`BEGIN IMMEDIATE` + `json_each` 原子抢单、任务 CRUD、Patch 校验 |
@@ -69,8 +69,8 @@ flowchart TB
 | **后端路由层** | `backend/{main,api/{deps,security,listener,watchdog,routes_workspaces,routes_workspace,routes_tasks,routes_agents,routes_preview,ws}}.py` | `create_app` 工厂、CORS 与三档鉴权（公开 `/health`、`desktop-ui`、`cli-hook`）、父 PID 冲突校验与看门狗、33 个 REST 端点与 2 条 WS 通道 |
 | **前端契约层** | `frontend/src/types/{protocol,requests,workspaces,workspaceFiles,editorThemes,designMode,designModeSchemas,diff,diffPath,shellPath,statusMeta,terminalThemes,markdownPreview}.ts` | 与 `backend/models/` 1:1 对齐的只读 Zod Schema、CodeMirror 6 双主题与懒加载语言映射、Design Mode `postMessage` 强校验与 CDP 契约、Unified Diff 与终端单行安全转义纯函数 |
 | **前端服务层** | `frontend/src/services/{apiTransport,apiClient,previewApi,apiErrors,wsClient}.ts` | 唯一 HTTP/WS 客户端出口：自动注入 `X-Harness-Client` 与 `X-Harness-Parent-Pid`、按 `ws_id` 路由 REST（含 `PUT /file` 与 `/preview/*`）与 `/ws/terminal/{ws_id}/{agent_id}` |
-| **前端 Hook 层** | `frontend/src/hooks/{useMultiWorkspaceState,multiWorkspaceReducer,multiWorkspaceSelectors,useHarnessState,useHarnessSync,snapshotSync,useHarnessActions,useHealthBootstrap,useCloseGuard,useWorkbenchControllers,useCodeEditor,editorTabsState,usePreviewSession,previewSessionHelpers,usePreviewBridge,useThemePreference,useLayoutPreferences,useAgentAliases,useWorkbenchSessionPrefs,useWorkbenchLayout,useWorkbenchShortcuts,useAgentTerminal,terminalFit,terminalKeepAlive,useWorktreeDiff,useWorktreeMutations,useWorkspaceFiles}.ts` | 按 `workspace_id` 隔离的分片状态机与游标、多 Tab 编辑器与 409 乐观锁状态、预览会话/CDP 探测与双向 `postMessage` 桥接、跨仓终端保活与多仓关窗汇总 |
-| **前端组件层** | `frontend/src/App.tsx`, `index.css`, `main.tsx`, `components/{WorkbenchShell,WorkbenchModals,Toolbar,BackgroundApprovalBanner,WorkspaceSwitcher,RunControlGroup,WorkspaceSidebar,WorkspaceTree,WorkspaceTreeNode,AgentTreeRow,AgentContextMenu,InlineRenameInput,TaskBoard,TaskCard,TerminalWorkspace,SlotTabBar,TerminalPane,TerminalEmptyOverlay,RightInspectorPanel,InspectorHeader,InspectorTabBar,WorkspaceFilesTab,WorkspaceFileTree,CodeEditorPane,CodeEditorChrome,CodeMirrorSurface,EditorTabBar,MarkdownPreviewView,FilePreviewPane,PreviewBrowserTab,PreviewViewportStage,DesignSelectionCard,DesignCdpToggle,DiffFileSidebar,DiffFileViewer,StartupGuard,ApprovalModal,CloseConfirmModal,TaskFormModal,WorkspacePickerModal,StatusDot,Icons}.tsx` | 双主题语义 CSS 变量、多仓常驻左栏树、后台仓待审顶栏提示条、跨仓隐式保活分屏终端、右侧统一四标签工作面板（代码编辑、变更 Diff、运行日志、页面预览与 Design Mode/CDP 截图）及多仓关窗确认模态框 |
+| **前端 Hook 层** | `frontend/src/hooks/{useMultiWorkspaceState,multiWorkspaceReducer,multiWorkspaceSelectors,useHarnessState,useHarnessSync,snapshotSync,useHarnessActions,useHealthBootstrap,useCloseGuard,useWorkbenchControllers,useCodeEditor,editorTabsState,editorWorkspaceStore,usePreviewSession,previewSessionHelpers,previewSessionState,usePreviewBridge,useThemePreference,useLayoutPreferences,useAgentAliases,useWorkbenchSessionPrefs,useWorkbenchLayout,useWorkbenchShortcuts,useAgentTerminal,terminalFit,terminalKeepAlive,useWorktreeDiff,useWorktreeMutations,useWorkspaceFiles}.ts` | 按 `workspace_id` 隔离的分片状态机与游标、按仓保活多 Tab 编辑器与 409 乐观锁状态、带单调序号互斥的预览会话/CDP 探测与双向 `postMessage` 桥接、跨仓终端保活与多仓关窗汇总 |
+| **前端组件层** | `frontend/src/App.tsx`, `index.css`, `main.tsx`, `components/{WorkbenchShell,WorkbenchModals,Toolbar,BackgroundApprovalBanner,WorkspaceSwitcher,RunControlGroup,WorkspaceSidebar,WorkspaceTree,WorkspaceTreeNode,AgentTreeRow,AgentContextMenu,InlineRenameInput,TaskBoard,TaskCard,TerminalWorkspace,SlotTabBar,TerminalPane,TerminalEmptyOverlay,RightInspectorPanel,InspectorHeader,InspectorTabBar,WorkspaceFilesTab,WorkspaceFileTree,CodeEditorPane,CodeEditorChrome,CodeMirrorSurface,EditorTabBar,MarkdownPreviewView,FilePreviewPane,PreviewBrowserTab,PreviewViewportStage,DesignSelectionCard,DesignSelectionMeta,DesignCdpToggle,DiffFileSidebar,DiffFileViewer,StartupGuard,ApprovalModal,CloseConfirmModal,TaskFormModal,WorkspacePickerModal,StatusDot,Icons}.tsx` | 双主题语义 CSS 变量、多仓常驻左栏树、后台仓待审顶栏提示条、跨仓隐式保活分屏终端、右侧统一四标签工作面板（代码编辑、变更 Diff、运行日志、页面预览与 Design Mode/CDP 截图）及多仓关窗确认模态框 |
 
 ---
 
@@ -112,7 +112,11 @@ flowchart TB
    - 若因临时文件锁导致 `git worktree remove` 删除半途中断并注销了工作区注册，`verify_backoff_teardown_target` 仍通过无重定向路径、非零 `(st_dev, st_ino)` 目录指纹、`.git` 消失且分支 OID 未漂移六重守卫，在安全前提下完成残留清退。
 3. **跨平台进程树清理**：POSIX 创建独立进程组（`start_new_session=True` + `os.killpg`），Windows 下采用 Job Object（`win_job.py`）与 `taskkill /F /T /PID` 确保超强杀/退出时子进程树无孤儿残留。
 4. **终端 HIDDEN 保活与动态主题**：`TerminalWorkspace` 使用 CSS `hidden` + `inert` 隐藏非展示槽位，配合 `ResizeObserver` 重新测量尺寸，避免分屏模式切换或单窗格展开造成 `xterm` 缓冲区丢失或 WS 断连。
-5. **受控文件读写防越界、脱敏与乐观锁（`workspace_files.py` / `workspace_file_write.py`）**：规范化拒绝绝对路径、`..`、NTFS ADS 冒号与 Windows 尾部点/空格，双重 `resolve().is_relative_to(base_root)` 阻止符号链接逃逸，捕获符号链接环 `RuntimeError`，对目标名和请求名双检敏感文件名（`.env*`/`id_rsa*`/`*.pem`/`*.key` 等）强制脱敏/拒写；写入仅限已有常规文本文件，拒绝符号链接/只读/嫁接文件，校验 SHA-256 `expected_etag` 乐观锁（失配返 `409`）并通过同目录 `.tmp` + `fsync` + `os.replace` 原子落盘。
+5. **受控文件读写防越界、脱敏与乐观锁（`workspace_files.py` / `workspace_file_write.py`）**：规范化拒绝绝对路径、`..`、NTFS ADS 冒号、Windows 保留设备名及末尾点/空格，双重 `resolve().is_relative_to(base_root)` 阻止符号链接逃逸，目录树过滤指向 `.git`/`.harness` 的符号链接，对全路径段执行敏感名检查（`.env*`/`.envrc`/`id_rsa*`/`*.pem`/`*.key` 等）强制脱敏/拒写，且在 Windows 与 macOS APFS 均对嫁接路径折叠大小写；写入持有 `repo_lock` 与每仓 `file_write_lock`（消除同 ETag 并发丢写），仅限已有常规文本文件，POSIX 启用 `O_NOFOLLOW`/`os.access`、关闭前 `os.fstat(fd)`，Windows 对 `os.replace` 瞬时锁做有界退避重试（耗尽返 `409`），同目录 `.tmp` + `fsync` + `os.replace` 原子落盘。
+6. **本机回环预览反向代理与按需 CDP 安全边界（`preview_*` / `cdp_*`）**：
+   - 仅放行回环 `http://127.0.0.1|localhost|[::1]:<port>` 且实时拦截 `api_port`、代理自身端口与无头浏览器 DevTools 端口；入口直返 `200` + `Referrer-Policy: same-origin` + `Set-Cookie (Max-Age=1800)`，严格隔离 `auth_token` 与 `bridge_token`，上游 `Referer` 剥离令牌；
+   - CSP 改写保留 `'unsafe-inline'` 语义并同步处理 `<meta CSP>`，HTML 注入跳过注释/`<script>` 且支持 `<meta charset>`/BOM 嗅探；前端 `usePreviewBridge` 同时校验 `event.origin`、`event.source === iframe.contentWindow` 与 `bridge_token`；
+   - Windows 浏览器探测先查受信任安装目录、过滤 CWD 与 `.bat`/`.cmd` 防劫持；CDP 通过动态 `blocked_ports` + `Target.setAutoAttach` + `Fetch.requestPaused` 阻断重定向与子目标 SSRF（禁用 `blob:`），`Page.navigate` 前复位 `_loaded` 防白屏并按 `scroll_x`/`scroll_y` 滚动后钳位裁剪；批注落盘使用动态反引号围栏与全字段 ANSI/换行净化；销毁时跨平台连带清理浏览器子进程树与临时目录。
 
 ### 5.2 信任与副作用边界
 
@@ -120,7 +124,8 @@ flowchart TB
 | :--- | :--- | :--- | :--- |
 | **HTTP/WS 跨进程边界** | 同机受信任 Origin 与携带 `X-Harness-Client` 的客户端 | 触发任务、多仓挂载/聚焦/卸载、命令策略评估、受控文件保存与终端输入 | 强制校验白名单 Origin（拒 `"null"`）、`X-Harness-Client`、桌面实例 `parent_pid` 与 `SAFE_ID_PATTERN` |
 | **CLI Hook 网关边界** | 本机 AI CLI 工具扩展脚本（`cli-hook`） | 挂起请求直到用户在桌面端审批 | 客户端断连后 `0.25s` 轮询触发撤销审批，不留幽灵弹窗 |
-| **Worktree 隔离区文件读写** | 沙箱内运行的本地 CLI 与桌面端 CodeMirror 6 编辑器 | CLI 在隔离区目录工作；桌面端可编辑已有常规文本文件 | 禁止新建/删改名与 Git 暂存；硬阻断 `.git`/`.harness`/敏感/symlink/嫁接文件；`512 KB` 编辑读取上限、`1 MB` 写入上限与 SHA-256 `expected_etag` 乐观锁防覆盖 |
+| **Worktree 隔离区文件读写** | 沙箱内运行的本地 CLI 与桌面端 CodeMirror 6 编辑器 | CLI 在隔离区目录工作；桌面端可编辑已有常规文本文件 | 禁止新建/删改名与 Git 暂存；硬阻断 `.git`/`.harness`/全路径段敏感/Windows 保留设备名/symlink/嫁接文件；`512 KB` 编辑读取上限、`1 MB` 写入上限、`repo_lock` + `file_write_lock` 与 SHA-256 `expected_etag` 乐观锁防覆盖 |
+| **内置页面预览与按需 CDP** | 同机受信任桌面壳（`desktop-ui`）与本地开发服 | 代理回环 HTTP/HMR WS、落盘 `.harness/design-notes/` 与 `.harness/design-captures/` | 仅放行回环地址、全局上限 `4` 代理会话、双密钥 `auth_token`/`bridge_token` 隔离、CDP `Fetch.requestPaused` + `Target.setAutoAttach` SSRF 阻断与单 PNG `8 MB` 上限 |
 
 ### 5.3 关键选择与既有兼容义务
 

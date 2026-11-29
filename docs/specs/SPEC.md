@@ -72,8 +72,8 @@ agent-harness/
     └── src/
         ├── types/               # protocol.ts, requests.ts, workspaces.ts, workspaceFiles.ts, editorThemes.ts, designMode*.ts, diff*.ts, shellPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts
         ├── services/            # apiTransport.ts, apiClient.ts, previewApi.ts, apiErrors.ts, wsClient.ts
-        ├── hooks/               # 27 个多仓状态同步、代码编辑、页面预览、终端保活（terminalFit）、快捷键、主题、Diff 与文件树 Hook/状态模块
-        └── components/          # WorkbenchShell, Toolbar, WorkspaceSidebar, TerminalWorkspace, RightInspectorPanel, CodeEditorPane, PreviewBrowserTab 等
+        ├── hooks/               # 29 个多仓状态同步、按仓代码编辑、页面预览、终端保活（terminalFit）、快捷键、主题、Diff 与文件树 Hook/状态模块
+        └── components/          # 43 个纯 UI 组件（WorkbenchShell, Toolbar, WorkspaceSidebar, TerminalWorkspace, RightInspectorPanel, CodeEditorPane, PreviewBrowserTab, DesignSelectionMeta 等）
 ```
 
 ## 2. 前后端 1:1 共享数据契约 (`backend/models/` ⇄ `frontend/src/types/protocol.ts`)
@@ -162,4 +162,4 @@ agent-harness/
 - **双主题与自适应终端（Dark / Light / System 三态主题）**：首屏通过 `StartupGuard` 核验 `app: "agent-harness"` 身份指纹并支持离线超时故障分层；支持「深色（暖炭黑）/ 浅色（暖纸白）/ 跟随系统」三态无闪烁切换，`xterm.js` 配色自动联动并附带「终端始终保持深色」偏好开关；顶栏整合单一 `WorkspaceSwitcher`、CLI 绿灯体检、`自动回炉`、分屏与 `全部启动/停止`。
 - **左侧多仓库常驻树、Agent 重命名与任务队列**：支持最多 `8` 个仓库同屏常驻，左侧栏支持折叠/调宽（`240px–420px`）并分为「多仓库与 Agent 常驻树（支持各仓库及 `agent-N` 独立展开/折叠、空闲仓一键关闭、后台审批红点、快速筛选、右键菜单与双击/`F2`/CJK IME 安全防误触原地重命名）」与「当前聚焦仓库可折叠任务队列」两大区块；后台非聚焦仓库触发高危审批时在顶栏显示醒目全局待审提示条而不抢占当前输入焦点。
 - **右侧统一四标签检视面板（`RightInspectorPanel`）**：支持折叠、拖拽调宽（上限 `75%` 视口）与顶部临时「宽视图」切换，集成「代码编辑」（CodeMirror 6 多 Tab 乐观锁编辑与选区回流）、「变更 Diff」（点击行带行号回流与分支合并）、「运行日志」与「页面预览」（独立本机回环临时端口反向代理、端口快探、桌面/平板/手机等比缩放、Design Mode 可视化选区与按需本机 Edge/Chrome CDP 局部像素截图/日志采集、批注落盘 `.harness/design-notes/`，支持「发往聚焦终端（默认不按回车）」与「转为新建任务」双出口）四标签。
-- **跨仓 1~4 分屏真终端、全局快捷键与关窗守卫**：支持宽屏分屏/单窗格展开与窄屏槽位标签页（按 `workspaceId:agentId` 跨仓懒挂载并以 CSS `hidden + inert` 保活非聚焦仓运行中 PTY）、字号缩放（`11–16px`）、智能 `Ctrl+C/V`、全局快捷键（`Ctrl/Cmd+B`、`Ctrl/Cmd+J`、`Ctrl/Cmd+Shift+L`、`F2`、`Esc`）及汇总全部活跃仓库的关窗二次确认守卫。
+- **跨仓 1~4 分屏真终端、全局快捷键与关窗守卫**：支持宽屏分屏/单窗格展开（切换焦点自动解除隐藏遮蔽）与窄屏槽位标签页（按 `workspaceId:agentId` 跨仓懒挂载并以 CSS `hidden + inert` 保活非聚焦仓运行中 PTY）、字号缩放（`11–16px`）、智能 `Ctrl+C/V`、全局快捷键（`Ctrl/Cmd+B`、`Ctrl/Cmd+J`、`Ctrl/Cmd+Shift+L`、`F2`、`Esc`）及汇总全部常驻仓库活跃任务与未保存代码编辑标签的关窗二次确认守卫。

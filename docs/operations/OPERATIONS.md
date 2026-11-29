@@ -24,6 +24,7 @@
 | **Git** | `2.38+` | 需完整支持 `git worktree` 与 `--git-common-dir` |
 | **Rust 工具链** | `rustc` / `cargo`（可选） | 仅 Tauri 桌面开发模式与桌面端构建必需；纯浏览器模式（`--web-only`）无需安装 |
 | **本地 CLI 工具** | 按需安装 | `claude`、`codex`、`gemini` 或系统 Shell（Windows 探测 `pwsh`/`powershell`/`cmd.exe`；POSIX 探测 `$SHELL`/`bash`/`zsh`/`sh`） |
+| **本地浏览器（可选）** | Edge / Chrome / Chromium | 仅 Phase C2 页面预览 Design Mode 勾选像素截图与深度 Console/Network 日志采集时按需调用；未安装时自动优雅降级为纯文本批注 |
 
 ---
 
@@ -122,7 +123,7 @@ RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
   ```
 - **核心约束**：
   - 自动解析 `rustc -vV` 中的 host target triple 并强校验与打包 Python 位数/OS 一致（不支持跨系统交叉打包）；
-  - Windows 自动携带 `--collect-all winpty`，POSIX 携带 `--hidden-import ptyprocess`；
+  - Windows 自动携带 `--collect-all winpty`，POSIX 携带 `--hidden-import ptyprocess`，并显式声明 `uvicorn.lifespan.off` 与 `websockets>=13.0`；构建完成后自动清理 `backend/build/pyinstaller` 临时目录；
   - 输出产物：`src-tauri/binaries/agent-harness-backend-<target_triple>[.exe]`（已在 `.gitignore` 中排除追踪）。
 - **预期证据**：输出 `[OK] Built sidecar: ... (XX.XX MiB)`，退出码 `0`。
 
@@ -203,6 +204,13 @@ RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
   kill -TERM -- -<pgid>
   ```
 
+### 故障 5：内置页面预览连接 `403` 或 CDP 截图降级不可用
+
+- **可观察现象**：在「页面预览」输入目标 URL 点击连接返回 `403 FORBIDDEN`，或 Design Mode 勾选框提示不可用/保存批注时仅落盘纯文本并附 `capture_warning`。
+- **定位排查与处置**：
+  1. 代理强制 SSRF 白名单：仅允许 `http://127.0.0.1:<port>`、`http://localhost:<port>` 或 `http://[::1]:<port>`，且禁止指向后端 `api_port`（默认 `18420`）或已有预览代理端口；请确认目标前端开发服已在本地回环监听。
+  2. CDP 截图优先扫描系统受信任安装目录下的 `Microsoft Edge` / `Google Chrome` / `Chromium`（Windows 下明确忽略当前工作目录与 `.bat`/`.cmd` 防止劫持）；若本机未安装或超时，系统自动降级保存纯文本 `.harness/design-notes/dn-*.md` 而不阻塞工作流。
+
 ---
 
 ## 8. CI / CD 自动化流水线（GitHub Actions）
@@ -215,7 +223,7 @@ RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
   - **执行动作**：安装冻结依赖（`uv sync --project backend --dev --frozen` 与 `pnpm --dir frontend install --frozen-lockfile`）后运行全栈门禁 `scripts/verify.py`，并在 Linux runner 额外执行核心文档相对链接校验。
 - **桌面端打包与草稿发布（[.github/workflows/release.yml](../../.github/workflows/release.yml)）**：
   - **触发条件**：推送 `v*` 标签或手动触发（`workflow_dispatch`）；
-  - **运行矩阵**：`ubuntu-latest`（构建 `.deb`）+ `windows-latest`（构建 `.exe` NSIS / `.msi`），依次执行 `scripts/build_sidecar.py` 与 `tauri build`；
+  - **运行矩阵**：`ubuntu-latest`（构建 `.deb`）+ `windows-latest`（构建 `.exe` NSIS / `.msi`）；先校验 `tauri.conf.json`、`Cargo.toml`、`backend/pyproject.toml`、`frontend/package.json` 四处版本号与 tag 一致，再以 `--no-dev --group packaging --frozen` 依次执行 `scripts/build_sidecar.py`、Sidecar 生产冒烟（`/api/health`、`/api/workspaces`、`/preview/cdp-status`）与 `tauri build`；
   - **产物保留与发布**：安装包作为 Workflow Artifacts 保留 14 天；若由 `v*` 标签触发，构建完成后自动创建/更新 GitHub Draft Release（`draft: true`）并附带全部安装包。
 
 ---
