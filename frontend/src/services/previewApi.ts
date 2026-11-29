@@ -1,4 +1,6 @@
 import {
+  type CdpStatusResponse,
+  CdpStatusResponseSchema,
   type ClosePreviewSessionResponse,
   ClosePreviewSessionResponseSchema,
   type CreateDesignNoteRequest,
@@ -22,6 +24,8 @@ export function createPreviewApi(transport: PreviewTransport) {
   return {
     probePreviewPorts: (wsId: string): Promise<PreviewPortsResponse> =>
       transport.get(previewPath(wsId, "/ports"), PreviewPortsResponseSchema),
+    getPreviewCdpStatus: (wsId: string): Promise<CdpStatusResponse> =>
+      transport.get(previewPath(wsId, "/cdp-status"), CdpStatusResponseSchema),
     listPreviewSessions: (wsId: string): Promise<readonly PreviewSessionInfo[]> =>
       transport.get(previewPath(wsId, "/sessions"), PreviewSessionListResponseSchema),
     createPreviewSession: (wsId: string, targetUrl: string): Promise<PreviewSessionInfo> =>

@@ -64,6 +64,11 @@ function makeNoteResponse(overrides: Partial<DesignNoteResponse> = {}): DesignNo
     terminal_prompt: "请查看 @.harness/design-notes/note-1.md 并按设计批注调整按钮样式",
     task_title: "调整 ActionBar 按钮样式",
     task_prompt: "参考 @.harness/design-notes/note-1.md 修改按钮圆角与内边距",
+    screenshot_rel_path: null,
+    cdp_console_errors: [],
+    cdp_network_errors: [],
+    capture_status: "skipped",
+    capture_warning: null,
     ...overrides,
   };
 }
@@ -72,6 +77,11 @@ function makeMockPreviewApi(overrides: Partial<PreviewApi> = {}): PreviewApi {
   return {
     probePreviewPorts: vi.fn(async () => ({
       ports: [{ port: 5173, url: "http://127.0.0.1:5173", label: "Vite" }],
+    })),
+    getPreviewCdpStatus: vi.fn(async () => ({
+      available: false,
+      browser_name: null,
+      executable_path: null,
     })),
     listPreviewSessions: vi.fn(async () => []),
     createPreviewSession: vi.fn(async () => makeSession()),

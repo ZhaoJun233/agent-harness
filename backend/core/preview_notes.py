@@ -8,11 +8,15 @@ import re
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from core.git_ops import ensure_harness_excluded
 from models.errors import HTTP_FORBIDDEN, HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
 from models.preview import CreateDesignNoteRequest, DesignNoteResponse, DesignSourceHint
+
+if TYPE_CHECKING:
+    from core.cdp_capture import CdpCaptureOutcome
 
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 WHITESPACE_RE = re.compile(r"\s+")
@@ -44,7 +48,35 @@ def _format_source_hint(hint: DesignSourceHint | None) -> str:
     return f"`{location}`"
 
 
-def _render_design_note_markdown(note_id: str, req: CreateDesignNoteRequest) -> str:
+def _sanitize_md_inline(text: str) -> str:
+    return sanitize_single_line(text, MAX_CONSOLE_ERROR_LINE_LEN).replace("`", "'")
+
+
+def _append_cdp_sections(lines: list[str], capture: CdpCaptureOutcome | None) -> None:
+    if capture is None:
+        return
+    if capture.screenshot_rel_path:
+        lines.extend(
+            [
+                "",
+                "## Visual Screenshot (CDP)",
+                "",
+                f"- **Screenshot**: `{capture.screenshot_rel_path}`",
+            ]
+        )
+    if capture.console_errors or capture.network_errors:
+        lines.extend(["", "## CDP Console & Network Logs", ""])
+        for entry in capture.console_errors:
+            if cleaned := _sanitize_md_inline(entry):
+                lines.append(f"- [console] `{cleaned}`")
+        for entry in capture.network_errors:
+            if cleaned := _sanitize_md_inline(entry):
+                lines.append(f"- [network] `{cleaned}`")
+
+
+def _render_design_note_markdown(
+    note_id: str, req: CreateDesignNoteRequest, capture: CdpCaptureOutcome | None = None
+) -> str:
     rect = req.bounding_rect
     lines = [
         f"# Design Note `{note_id}`",
@@ -77,6 +109,7 @@ def _render_design_note_markdown(note_id: str, req: CreateDesignNoteRequest) -> 
             trimmed = entry.strip()[:MAX_CONSOLE_ERROR_LINE_LEN]
             if trimmed:
                 lines.append(f"- `{trimmed}`")
+    _append_cdp_sections(lines, capture)
     return "\n".join(lines) + "\n"
 
 
@@ -140,37 +173,49 @@ def _write_note_file_sync(repo_root: Path, note_id: str, content: str) -> None:
                 os.unlink(tmp_path)
 
 
-def _build_prompts(rel_path: str, req: CreateDesignNoteRequest) -> tuple[str, str, str]:
+def _build_prompts(
+    rel_path: str, req: CreateDesignNoteRequest, capture: CdpCaptureOutcome | None = None
+) -> tuple[str, str, str]:
     selector_clean = sanitize_single_line(req.selector, MAX_TERMINAL_SELECTOR_LEN)
     note_clean = sanitize_single_line(req.user_note, MAX_TERMINAL_NOTE_LEN)
+    screenshot_rel = capture.screenshot_rel_path if capture else None
+    shot_ref = f" (screenshot: {screenshot_rel})" if screenshot_rel else ""
     terminal_prompt = sanitize_single_line(
-        f"Inspect {rel_path} and update UI element '{selector_clean}': {note_clean}",
-        MAX_TERMINAL_SELECTOR_LEN + MAX_TERMINAL_NOTE_LEN + 96,
+        f"Inspect {rel_path}{shot_ref} and update UI element '{selector_clean}': {note_clean}",
+        MAX_TERMINAL_SELECTOR_LEN + MAX_TERMINAL_NOTE_LEN + 160,
     )
     task_title = sanitize_single_line(f"UI: {note_clean}", MAX_TASK_TITLE_LEN)
     source_line = (
         f"\nSource hint: {_format_source_hint(req.source_hint)}" if req.source_hint else ""
     )
+    shot_line = f"\nScreenshot: `{screenshot_rel}`" if screenshot_rel else ""
     task_prompt = (
         f"Read `{rel_path}` for full DOM, computed styles, and console context.\n"
         f"Page: {req.page_url}\n"
-        f"Selector: `{req.selector}`{source_line}\n\n"
+        f"Selector: `{req.selector}`{source_line}{shot_line}\n\n"
         f"Requested change:\n{req.user_note.strip()}"
     )
     return terminal_prompt, task_title, task_prompt
 
 
-async def write_design_note(repo_root: Path, req: CreateDesignNoteRequest) -> DesignNoteResponse:
+async def write_design_note(
+    repo_root: Path, req: CreateDesignNoteRequest, capture: CdpCaptureOutcome | None = None
+) -> DesignNoteResponse:
     await ensure_harness_excluded(repo_root)
     note_id = f"dn-{uuid4().hex[:12]}"
     rel_path = f".harness/design-notes/{note_id}.md"
-    markdown = _render_design_note_markdown(note_id, req)
+    markdown = _render_design_note_markdown(note_id, req, capture)
     await asyncio.to_thread(_write_note_file_sync, repo_root, note_id, markdown)
-    terminal_prompt, task_title, task_prompt = _build_prompts(rel_path, req)
+    terminal_prompt, task_title, task_prompt = _build_prompts(rel_path, req, capture)
     return DesignNoteResponse(
         note_id=note_id,
         rel_path=rel_path,
         terminal_prompt=terminal_prompt,
         task_title=task_title,
         task_prompt=task_prompt,
+        screenshot_rel_path=capture.screenshot_rel_path if capture else None,
+        cdp_console_errors=capture.console_errors if capture else (),
+        cdp_network_errors=capture.network_errors if capture else (),
+        capture_status=capture.status if capture else "skipped",
+        capture_warning=capture.warning if capture else None,
     )

@@ -78,6 +78,16 @@ def _build_mock_response(
                 ),
             ],
         ),
+        "/cdp-smoke": (
+            200,
+            (
+                b"<!doctype html><html><body style='margin:0;padding:24px;background:#fff;'>"
+                b"<button id='cta' style='width:140px;height:44px;background:#e11d48;color:#fff;"
+                b"border:none;border-radius:8px;font-size:16px;'>Save</button>"
+                b"<script>console.error('cdp-boom');</script></body></html>"
+            ),
+            [(b"content-type", b"text/html; charset=utf-8")],
+        ),
     }
     default = (
         200,

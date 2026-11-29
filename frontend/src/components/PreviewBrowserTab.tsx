@@ -160,6 +160,9 @@ export function PreviewBrowserTab(props: PreviewBrowserTabProps) {
           consoleErrors={preview.consoleErrors}
           savingNote={preview.savingNote}
           noteFeedback={preview.noteFeedback}
+          cdpStatus={preview.cdpStatus}
+          captureWithCdp={preview.captureWithCdp}
+          onToggleCaptureWithCdp={preview.setCaptureWithCdp}
           onNavigate={preview.navigateHierarchy}
           onClear={preview.clearSelection}
           onSubmitNote={preview.submitDesignNote}

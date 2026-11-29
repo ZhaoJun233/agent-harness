@@ -5,21 +5,22 @@ import {
   mergeConsoleErrors,
   normalizePreviewTargetUrl,
   type PreviewViewportPreset,
-  toCreateDesignNoteRequest,
 } from "../types/designMode";
 import {
   CLEARED_SESSION_PATCH,
   closeOrphanedSession,
   formatPreviewError,
+  hydrateWorkspacePreview,
   INITIAL_PREVIEW_RUNTIME,
   type PreviewApi,
   type PreviewFeedback,
   type PreviewRuntimeState,
   readRecentPreviewUrls,
   replacePreviewSession,
+  runCreateDesignNote,
   saveRecentPreviewUrl,
-  usePreviewBridge,
-} from "./usePreviewBridge";
+} from "./previewSessionHelpers";
+import { usePreviewBridge } from "./usePreviewBridge";
 
 export type { PreviewApi, PreviewFeedback };
 
@@ -37,6 +38,7 @@ export function usePreviewSession(options: UsePreviewSessionOptions) {
   const [urlInput, setUrlInput] = useState("http://127.0.0.1:5173");
   const [recentUrls, setRecentUrls] = useState<readonly string[]>(readRecentPreviewUrls);
   const [viewportPreset, setViewportPreset] = useState<PreviewViewportPreset>("desktop");
+  const [captureWithCdp, setCaptureWithCdp] = useState(false);
   const [runtime, setRuntime] = useState<PreviewRuntimeState>(INITIAL_PREVIEW_RUNTIME);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -45,6 +47,7 @@ export function usePreviewSession(options: UsePreviewSessionOptions) {
   const prevActiveRef = useRef(active);
   const probedWsRef = useRef<string | null>(null);
   const connectingRef = useRef(false);
+  const savingNoteRef = useRef(false);
   const runtimeRef = useRef(runtime);
   runtimeRef.current = runtime;
 
@@ -75,6 +78,7 @@ export function usePreviewSession(options: UsePreviewSessionOptions) {
     wsEpochRef.current += 1;
     probedWsRef.current = null;
     connectingRef.current = false;
+    savingNoteRef.current = false;
     runtimeRef.current = INITIAL_PREVIEW_RUNTIME;
     setRuntime(INITIAL_PREVIEW_RUNTIME);
   }, [workspaceId]);
@@ -105,16 +109,17 @@ export function usePreviewSession(options: UsePreviewSessionOptions) {
     probedWsRef.current = workspaceId;
     const epoch = wsEpochRef.current;
     void probePorts();
-    void api
-      .listPreviewSessions(workspaceId)
-      .then((sessions) => {
-        if (epoch !== wsEpochRef.current || runtimeRef.current.session) return;
-        const first = sessions[0];
-        if (!first) return;
-        patch({ session: first });
-        setUrlInput(first.target_url);
-      })
-      .catch(() => undefined);
+    hydrateWorkspacePreview({
+      api,
+      workspaceId,
+      isStale: () => epoch !== wsEpochRef.current,
+      hasSession: () => runtimeRef.current.session !== null,
+      onCdpStatus: (cdpStatus) => patch({ cdpStatus }),
+      onRestoreSession: (session) => {
+        patch({ session });
+        setUrlInput(session.target_url);
+      },
+    });
   }, [active, api, patch, probePorts, workspaceId]);
 
   const connect = useCallback(
@@ -177,12 +182,11 @@ export function usePreviewSession(options: UsePreviewSessionOptions) {
   }, []);
 
   const toggleDesignMode = useCallback((): void => {
-    setRuntime((prev) => {
-      const nextMode = !prev.designMode;
-      return nextMode
-        ? { ...prev, designMode: true }
-        : { ...prev, designMode: false, selection: null, noteFeedback: null };
-    });
+    setRuntime((prev) =>
+      prev.designMode
+        ? { ...prev, designMode: false, selection: null, noteFeedback: null }
+        : { ...prev, designMode: true },
+    );
   }, []);
 
   const clearSelection = useCallback((): void => {
@@ -192,26 +196,31 @@ export function usePreviewSession(options: UsePreviewSessionOptions) {
 
   const submitDesignNote = useCallback(
     async (userNote: string): Promise<DesignNoteResponse | null> => {
-      const { selection, consoleErrors } = runtimeRef.current;
-      if (!workspaceId || !selection || userNote.trim().length === 0) return null;
-      const epoch = wsEpochRef.current;
-      patch({ savingNote: true, noteFeedback: null });
-      try {
-        const req = toCreateDesignNoteRequest(selection, userNote, consoleErrors);
-        const res = await api.createDesignNote(workspaceId, req);
-        if (epoch !== wsEpochRef.current) return null;
-        patch({ savingNote: false, noteFeedback: { ok: true, text: `已写入 ${res.rel_path}` } });
-        return res;
-      } catch (err) {
-        if (epoch !== wsEpochRef.current) return null;
-        patch({
-          savingNote: false,
-          noteFeedback: { ok: false, text: formatPreviewError(err, "保存设计批注失败") },
-        });
+      const current = runtimeRef.current;
+      if (savingNoteRef.current || !workspaceId || !current.selection || !userNote.trim()) {
         return null;
       }
+      const epoch = wsEpochRef.current;
+      savingNoteRef.current = true;
+      patch({ savingNote: true, noteFeedback: null });
+      try {
+        const result = await runCreateDesignNote({
+          api,
+          workspaceId,
+          runtime: current,
+          userNote,
+          captureWithCdp,
+        });
+        if (epoch !== wsEpochRef.current) return null;
+        patch({ savingNote: false, noteFeedback: result.feedback });
+        return result.ok ? result.response : null;
+      } finally {
+        if (epoch === wsEpochRef.current) {
+          savingNoteRef.current = false;
+        }
+      }
     },
-    [api, patch, workspaceId],
+    [api, captureWithCdp, patch, workspaceId],
   );
 
   return {
@@ -222,6 +231,8 @@ export function usePreviewSession(options: UsePreviewSessionOptions) {
     recentUrls,
     viewportPreset,
     setViewportPreset,
+    captureWithCdp,
+    setCaptureWithCdp,
     probePorts,
     connect,
     disconnect,

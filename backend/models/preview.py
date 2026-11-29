@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from models.files import OptionalSafeId
 from models.schemas import NonBlankStr
+
+CdpCaptureStatus = Literal["skipped", "captured", "unavailable", "failed"]
 
 MAX_URL_LEN = 2048
 MAX_VIEWPORT_DIM = 16384
+MAX_BOUNDING_COORD = 100_000.0
 MAX_FILE_NAME_LEN = 1024
 MAX_COMPONENT_NAME_LEN = 256
 MAX_OUTER_HTML_LEN = 8192
@@ -61,6 +65,14 @@ class PreviewPortsResponse(BaseModel):
     ports: tuple[LocalPortCandidate, ...] = ()
 
 
+class CdpStatusResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    available: bool
+    browser_name: str | None = None
+    executable_path: str | None = None
+
+
 class DesignViewport(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -71,10 +83,10 @@ class DesignViewport(BaseModel):
 class DesignBoundingRect(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    x: float = Field(allow_inf_nan=False)
-    y: float = Field(allow_inf_nan=False)
-    width: float = Field(allow_inf_nan=False)
-    height: float = Field(allow_inf_nan=False)
+    x: float = Field(allow_inf_nan=False, ge=-MAX_BOUNDING_COORD, le=MAX_BOUNDING_COORD)
+    y: float = Field(allow_inf_nan=False, ge=-MAX_BOUNDING_COORD, le=MAX_BOUNDING_COORD)
+    width: float = Field(allow_inf_nan=False, ge=0.0, le=MAX_BOUNDING_COORD)
+    height: float = Field(allow_inf_nan=False, ge=0.0, le=MAX_BOUNDING_COORD)
 
 
 class DesignSourceHint(BaseModel):
@@ -101,6 +113,9 @@ class CreateDesignNoteRequest(BaseModel):
         Field(default=(), max_length=MAX_CONSOLE_ERRORS)
     )
     user_note: Annotated[NonBlankStr, Field(max_length=MAX_USER_NOTE_LEN)]
+    session_id: OptionalSafeId = None
+    include_screenshot: bool = False
+    include_cdp_logs: bool = False
 
     @field_validator("computed_styles")
     @classmethod
@@ -123,3 +138,8 @@ class DesignNoteResponse(BaseModel):
     terminal_prompt: str
     task_title: str
     task_prompt: str
+    screenshot_rel_path: str | None = None
+    cdp_console_errors: tuple[str, ...] = ()
+    cdp_network_errors: tuple[str, ...] = ()
+    capture_status: CdpCaptureStatus = "skipped"
+    capture_warning: str | None = None

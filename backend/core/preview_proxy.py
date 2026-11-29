@@ -7,7 +7,7 @@ import secrets
 import socket
 from contextlib import suppress
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 import httpx
@@ -22,64 +22,22 @@ from core.preview_bridge_js import (
 from core.preview_forwarder import TOKEN_QUERY_PARAM, ProxyServerConfig, build_proxy_asgi_app
 from core.preview_security import (
     AUTH_COOKIE_NAME,
+    FORBIDDEN_URL_CHAR_RE,
     PROD_PREVIEW_PARENT_ORIGINS,
     ParsedTarget,
     bind_ephemeral_loopback,
     build_proxy_url,
     validate_loopback_target,
 )
-from models.errors import (
-    HTTP_CONFLICT,
-    HTTP_INTERNAL_ERROR,
-    HTTP_NOT_FOUND,
-    ErrorCode,
-    HarnessError,
-)
+from core.preview_server import await_server_ready, close_raw_resources, run_proxy_server
+from core.preview_ws_forwarder import split_query_token
+from models.errors import HTTP_CONFLICT, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.preview import ClosePreviewSessionResponse, PreviewSessionInfo
 
 MAX_PREVIEW_SESSIONS = 4
-PROXY_STARTUP_TIMEOUT_SEC = 5.0
 PROXY_SHUTDOWN_TIMEOUT_SEC = 3.0
 PROXY_HTTP_TIMEOUT_SEC = 30.0
 PROXY_GRACEFUL_SHUTDOWN_SEC = 1
-
-
-async def _run_proxy_server(
-    server: uvicorn.Server, sock: socket.socket, started_event: asyncio.Event
-) -> None:
-    # Run uvicorn's serve lifecycle without capture_signals() so embedded proxy servers
-    # never overwrite the main backend process signal handlers.
-    config = server.config
-    if not config.loaded:
-        config.load()
-    server.lifespan = config.lifespan_class(config)
-    await server.startup(sockets=[sock])
-    if server.started:
-        started_event.set()
-    try:
-        if not server.should_exit:
-            await server.main_loop()
-    finally:
-        if server.started:
-            await server.shutdown(sockets=[sock])
-
-
-async def _await_server_ready(started_event: asyncio.Event, task: asyncio.Task[None]) -> None:
-    waiter = asyncio.create_task(started_event.wait())
-    try:
-        done, _ = await asyncio.wait(
-            (waiter, task), timeout=PROXY_STARTUP_TIMEOUT_SEC, return_when=asyncio.FIRST_COMPLETED
-        )
-        if not started_event.is_set() or (task in done and task.done()):
-            raise HarnessError(
-                ErrorCode.INTERNAL_ERROR,
-                "Preview proxy server failed to start",
-                HTTP_INTERNAL_ERROR,
-            )
-    finally:
-        waiter.cancel()
-        with suppress(asyncio.CancelledError):
-            await waiter
 
 
 class _ProxySessionRecord:
@@ -97,17 +55,6 @@ class _ProxySessionRecord:
         self.client: httpx.AsyncClient | None = None
 
 
-async def _close_raw_resources(
-    client: httpx.AsyncClient | None, sock: socket.socket | None
-) -> None:
-    if client is not None:
-        with suppress(Exception):
-            await client.aclose()
-    if sock is not None:
-        with suppress(OSError):
-            sock.close()
-
-
 class PreviewProxyManager:
     def __init__(
         self,
@@ -117,10 +64,15 @@ class PreviewProxyManager:
         self._api_port, self._allowed_parent_origins = api_port, allowed_parent_origins
         self._sessions: dict[str, _ProxySessionRecord] = {}
         self._lock = asyncio.Lock()
+        self._cdp_semaphore = asyncio.Semaphore(1)
 
     @property
     def blocked_ports(self) -> frozenset[int]:
         return frozenset({self._api_port, *(rec.proxy_port for rec in self._sessions.values())})
+
+    @property
+    def cdp_semaphore(self) -> asyncio.Semaphore:
+        return self._cdp_semaphore
 
     async def _stop_record(self, rec: _ProxySessionRecord) -> None:
         rec.server.should_exit = True
@@ -134,7 +86,7 @@ class PreviewProxyManager:
                     with suppress(Exception, asyncio.CancelledError):
                         await rec.task
         finally:
-            await _close_raw_resources(rec.client, rec.sock)
+            await close_raw_resources(rec.client, rec.sock)
 
     async def _start_record(self, ws_id: str, parsed: ParsedTarget) -> _ProxySessionRecord:
         sock = bind_ephemeral_loopback()
@@ -168,27 +120,25 @@ class PreviewProxyManager:
                 timeout_graceful_shutdown=PROXY_GRACEFUL_SHUTDOWN_SEC,
             )
             server, started = uvicorn.Server(uv), asyncio.Event()
-            task = asyncio.create_task(_run_proxy_server(server, sock, started))
+            task = asyncio.create_task(run_proxy_server(server, sock, started))
+            proxy_url = build_proxy_url(
+                proxy_origin, parsed.path_and_query, TOKEN_QUERY_PARAM, token
+            )
             info = PreviewSessionInfo(
                 session_id=f"prv-{uuid4().hex[:12]}",
                 workspace_id=ws_id,
                 target_url=parsed.normalized_url,
                 proxy_origin=proxy_origin,
-                proxy_url=build_proxy_url(
-                    proxy_origin, parsed.path_and_query, TOKEN_QUERY_PARAM, token
-                ),
+                proxy_url=proxy_url,
                 session_token=token,
                 created_at=datetime.now(UTC).isoformat(),
             )
             rec = _ProxySessionRecord(info, parsed.origin, server, task)
             rec.sock, rec.client = sock, client
-            await _await_server_ready(started, task)
+            await await_server_ready(started, task)
             return rec
         except BaseException:
-            if rec is not None:
-                await self._stop_record(rec)
-            else:
-                await _close_raw_resources(client, sock)
+            await (self._stop_record(rec) if rec is not None else close_raw_resources(client, sock))
             raise
 
     def list_sessions(self, ws_id: str) -> list[PreviewSessionInfo]:
@@ -248,3 +198,26 @@ class PreviewProxyManager:
 
     async def shutdown(self) -> None:
         await self._close_filtered(None)
+
+
+def resolve_capture_target_url(
+    manager: PreviewProxyManager, ws_id: str, session_id: str | None, page_url: str
+) -> str:
+    candidate = page_url
+    if session_id is not None and not FORBIDDEN_URL_CHAR_RE.search(page_url):
+        match = next((s for s in manager.list_sessions(ws_id) if s.session_id == session_id), None)
+        if match is not None:
+            parsed = urlsplit(page_url)
+            if (
+                parsed.scheme.lower() == "http"
+                and f"http://{parsed.netloc}".lower() == match.proxy_origin
+            ):
+                t_parts = urlsplit(match.target_url)
+                target_origin = f"{t_parts.scheme}://{t_parts.netloc}"
+                encoded_qs = quote(parsed.query, safe="=&/?:@!$'()*+,;=-._~%").encode("ascii")
+                _, clean_qs = split_query_token(encoded_qs)
+                path = parsed.path or "/"
+                candidate = (
+                    f"{target_origin}{path}?{clean_qs}" if clean_qs else f"{target_origin}{path}"
+                )
+    return validate_loopback_target(candidate, manager.blocked_ports).normalized_url

@@ -1,131 +1,13 @@
 import { type RefObject, useCallback, useEffect, useRef } from "react";
-import { ApiError, type HarnessApiClient } from "../services/apiClient";
 import {
   type BridgeHierarchyDirection,
   type BridgeIncomingMessage,
   type BridgeOutgoingMessage,
   DESIGN_MODE_CHANNEL,
   type DesignElementSelection,
-  isLoopbackHttpUrl,
-  type LocalPortCandidate,
   type PreviewSessionInfo,
   parseBridgeMessage,
 } from "../types/designMode";
-
-export type PreviewApi = Pick<
-  HarnessApiClient,
-  | "probePreviewPorts"
-  | "listPreviewSessions"
-  | "createPreviewSession"
-  | "closePreviewSession"
-  | "createDesignNote"
->;
-
-export interface PreviewFeedback {
-  readonly ok: boolean;
-  readonly text: string;
-}
-
-export interface PreviewRuntimeState {
-  readonly detectedPorts: readonly LocalPortCandidate[];
-  readonly probingPorts: boolean;
-  readonly session: PreviewSessionInfo | null;
-  readonly connecting: boolean;
-  readonly error: string | null;
-  readonly reloadNonce: number;
-  readonly designMode: boolean;
-  readonly bridgeReady: boolean;
-  readonly selection: DesignElementSelection | null;
-  readonly consoleErrors: readonly string[];
-  readonly savingNote: boolean;
-  readonly noteFeedback: PreviewFeedback | null;
-}
-
-export const INITIAL_PREVIEW_RUNTIME: PreviewRuntimeState = {
-  detectedPorts: [],
-  probingPorts: false,
-  session: null,
-  connecting: false,
-  error: null,
-  reloadNonce: 0,
-  designMode: false,
-  bridgeReady: false,
-  selection: null,
-  consoleErrors: [],
-  savingNote: false,
-  noteFeedback: null,
-};
-
-export const CLEARED_SESSION_PATCH: Partial<PreviewRuntimeState> = {
-  session: null,
-  bridgeReady: false,
-  selection: null,
-  consoleErrors: [],
-  noteFeedback: null,
-  error: null,
-};
-
-export type ReplaceSessionResult =
-  | { readonly ok: true; readonly session: PreviewSessionInfo }
-  | { readonly ok: false; readonly err: unknown };
-
-export async function replacePreviewSession(
-  api: PreviewApi,
-  workspaceId: string,
-  targetUrl: string,
-  prevSession: PreviewSessionInfo | null,
-): Promise<ReplaceSessionResult> {
-  if (prevSession) {
-    await api.closePreviewSession(workspaceId, prevSession.session_id).catch(() => undefined);
-  }
-  try {
-    return { ok: true, session: await api.createPreviewSession(workspaceId, targetUrl) };
-  } catch (err) {
-    return { ok: false, err };
-  }
-}
-
-export function closeOrphanedSession(
-  api: PreviewApi,
-  workspaceId: string,
-  result: ReplaceSessionResult,
-): void {
-  if (!result.ok) return;
-  void api.closePreviewSession(workspaceId, result.session.session_id).catch(() => undefined);
-}
-
-const RECENT_URLS_KEY = "ah.previewUrls.v1";
-const MAX_RECENT_URLS = 6;
-
-export function readRecentPreviewUrls(): readonly string[] {
-  try {
-    const raw = window.localStorage.getItem(RECENT_URLS_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const valid = parsed.filter(
-      (item): item is string => typeof item === "string" && isLoopbackHttpUrl(item),
-    );
-    return Array.from(new Set(valid)).slice(0, MAX_RECENT_URLS);
-  } catch {
-    return [];
-  }
-}
-
-export function saveRecentPreviewUrl(prev: readonly string[], url: string): readonly string[] {
-  if (!isLoopbackHttpUrl(url)) return prev;
-  const next = [url, ...prev.filter((item) => item !== url)].slice(0, MAX_RECENT_URLS);
-  try {
-    window.localStorage.setItem(RECENT_URLS_KEY, JSON.stringify(next));
-  } catch {
-    // 忽略受限存储异常
-  }
-  return next;
-}
-
-export function formatPreviewError(err: unknown, fallback: string): string {
-  return err instanceof ApiError ? err.message : fallback;
-}
 
 function postToBridge(
   iframe: HTMLIFrameElement | null,

@@ -44,7 +44,7 @@
 
 ---
 
-## 3. HTTP REST 接口全表（32 个端点）
+## 3. HTTP REST 接口全表（33 个端点）
 
 ### 3.1 系统探测、全局与多仓库生命周期（`routes_workspaces.py`）
 
@@ -101,7 +101,8 @@
 | `GET /api/workspaces/{ws_id}/preview/sessions` | `desktop-ui` | 无 | `list[PreviewSessionInfo]` | 返回当前仓库已创建的活跃临时端口反向代理会话 |
 | `POST /api/workspaces/{ws_id}/preview/sessions` | `desktop-ui` | `CreatePreviewSessionRequest` | `PreviewSessionInfo` | 仅放行本机回环 `http://127.0.0.1\|localhost\|[::1]:<port>` 且禁指向 `api_port`/代理端口（违者 `403`）；全局上限 `4` 并发（超限 `409`）；独立端口透明转发 HTTP + HMR WS（按端口独立 Cookie + 严格 `Origin` 校验）并注入 Design Mode 探针 |
 | `DELETE /api/workspaces/{ws_id}/preview/sessions/{session_id}` | `desktop-ui` | Path: `ws_id`, `session_id: SafeIdStr` | `ClosePreviewSessionResponse` | 立即关闭代理并释放临时端口；未知或跨仓返 `404` |
-| `POST /api/workspaces/{ws_id}/preview/design-note` | `desktop-ui` | `CreateDesignNoteRequest` | `DesignNoteResponse` | 原子落盘 `.harness/design-notes/dn-<id>.md`（防 symlink/junction 逃逸），返回单行安全 `terminal_prompt` 与新建任务预填 `task_title`/`task_prompt` |
+| `GET /api/workspaces/{ws_id}/preview/cdp-status` | `desktop-ui` | 无 | `CdpStatusResponse` | 探测本机预装 Edge/Chrome/Chromium 可用性（零额外安装包体量），返回 `available` / `browser_name` |
+| `POST /api/workspaces/{ws_id}/preview/design-note` | `desktop-ui` | `CreateDesignNoteRequest` | `DesignNoteResponse` | 原子落盘 `.harness/design-notes/dn-<id>.md`；可选启用 `include_screenshot` / `include_cdp_logs` 通过受 CDP `Fetch` SSRF 守护的本机 headless 浏览器截取 `.harness/design-captures/cap-<id>.png` 与 Console/Network 日志，无浏览器或超时优雅降级纯文本不阻塞 |
 
 ---
 

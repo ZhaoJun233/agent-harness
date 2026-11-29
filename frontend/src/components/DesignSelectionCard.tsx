@@ -2,16 +2,21 @@ import { useState } from "react";
 import type { PreviewFeedback } from "../hooks/usePreviewSession";
 import {
   type BridgeHierarchyDirection,
+  type CdpStatusResponse,
   type DesignElementSelection,
   type DesignNoteResponse,
   mergeConsoleErrors,
 } from "../types/designMode";
+import { DesignCdpToggle } from "./DesignCdpToggle";
 
 export interface DesignSelectionCardProps {
   readonly selection: DesignElementSelection;
   readonly consoleErrors: readonly string[];
   readonly savingNote: boolean;
   readonly noteFeedback: PreviewFeedback | null;
+  readonly cdpStatus: CdpStatusResponse | null;
+  readonly captureWithCdp: boolean;
+  readonly onToggleCaptureWithCdp: (next: boolean) => void;
   readonly onNavigate: (direction: BridgeHierarchyDirection, index?: number) => void;
   readonly onClear: () => void;
   readonly onSubmitNote: (userNote: string) => Promise<DesignNoteResponse | null>;
@@ -34,6 +39,9 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
     consoleErrors,
     savingNote,
     noteFeedback,
+    cdpStatus,
+    captureWithCdp,
+    onToggleCaptureWithCdp,
     onNavigate,
     onClear,
     onSubmitNote,
@@ -95,7 +103,7 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            disabled={!selection.hasParent}
+            disabled={savingNote || !selection.hasParent}
             onClick={() => onNavigate("parent")}
             className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
           >
@@ -103,7 +111,7 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
           </button>
           <button
             type="button"
-            disabled={!selection.hasChild}
+            disabled={savingNote || !selection.hasChild}
             onClick={() => onNavigate("child")}
             className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
           >
@@ -111,8 +119,9 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
           </button>
           <button
             type="button"
+            disabled={savingNote}
             onClick={onClear}
-            className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
           >
             清除选区
           </button>
@@ -126,8 +135,9 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
               {idx > 0 && <span aria-hidden="true">›</span>}
               <button
                 type="button"
+                disabled={savingNote}
                 onClick={() => onNavigate("index", idx)}
-                className="rounded px-1 py-0.5 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                className="rounded px-1 py-0.5 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
               >
                 {crumb}
               </button>
@@ -171,6 +181,13 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
           )}
         </div>
       )}
+
+      <DesignCdpToggle
+        cdpStatus={cdpStatus}
+        captureWithCdp={captureWithCdp}
+        disabled={savingNote}
+        onToggle={onToggleCaptureWithCdp}
+      />
 
       <textarea
         rows={2}
