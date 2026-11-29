@@ -88,6 +88,16 @@ async def sync_task_approval_state(
         return
 
 
+async def _run_cleanup_step(
+    coro: Coroutine[object, object, object],
+    cancelled: list[asyncio.CancelledError],
+) -> None:
+    try:
+        await await_uninterruptible(coro)
+    except asyncio.CancelledError as exc:
+        cancelled.append(exc)
+
+
 async def drain_and_close_components(
     gate: RequestDrainGate,
     orch: _StoppableOrch | None,
@@ -96,15 +106,24 @@ async def drain_and_close_components(
     stack: _ClosableStack | None,
 ) -> None:
     gate.begin_drain()
-    await asyncio.shield(gate.wait_drained())
+    cancelled: list[asyncio.CancelledError] = []
     try:
-        if orch is not None:
-            await asyncio.shield(orch.stop_orchestrator(close=True))
-        await asyncio.shield(policy.clear_scope())
-        clear_hub()
+        try:
+            await _run_cleanup_step(gate.wait_drained(), cancelled)
+        finally:
+            try:
+                if orch is not None:
+                    await _run_cleanup_step(orch.stop_orchestrator(close=True), cancelled)
+            finally:
+                try:
+                    await _run_cleanup_step(policy.clear_scope(), cancelled)
+                finally:
+                    clear_hub()
     finally:
         if stack is not None:
-            await asyncio.shield(stack.aclose())
+            await _run_cleanup_step(stack.aclose(), cancelled)
+    if cancelled:
+        raise cancelled[-1]
 
 
 async def await_uninterruptible[T](coro: Coroutine[object, object, T]) -> T:

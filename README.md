@@ -16,7 +16,7 @@
 | :--- | :--- | :--- |
 | **业务文档** | [docs/specs/BUSINESS.md](./docs/specs/BUSINESS.md) | 产品定位、用户角色、工作区热切、任务 DAG 状态机、隔离合并与安全审批业务规则 |
 | **架构文档** | [docs/specs/ARCHITECTURE.md](./docs/specs/ARCHITECTURE.md) | 运行拓扑、桌面外壳与前后端四层单向依赖、模块清单、持久化布局与并发安全不变量 |
-| **接口文档** | [docs/specs/API.md](./docs/specs/API.md) | 23 个 HTTP REST 端点、2 条 WebSocket 通道、三档鉴权、错误码与 CLI Hook 协议 |
+| **接口文档** | [docs/specs/API.md](./docs/specs/API.md) | 33 个 HTTP REST 端点、2 条 WebSocket 通道、三档鉴权、错误码与 CLI Hook 协议 |
 | **运维文档** | [docs/operations/OPERATIONS.md](./docs/operations/OPERATIONS.md) | 环境安装、三模启动、全栈门禁、Sidecar/Tauri 打包、GitHub Actions CI/Release 与排障 Runbook |
 | **技术规格总览** | [docs/specs/SPEC.md](./docs/specs/SPEC.md) | 系统分层、前后端 1:1 契约摘要与核心子系统总览 |
 | **工程编码规范** | [docs/specs/CLEAN_CODE.md](./docs/specs/CLEAN_CODE.md) | 零耦合结构约束（`<= 250` 行、`<= 5` 参数、`<= 5` 公开方法）与精简注释规则 |
@@ -75,7 +75,7 @@ uv run --project backend python scripts/verify.py
 打包独立桌面安装程序（先用 PyInstaller 构建单文件 Python Sidecar，再在**仓库根目录**执行 Tauri 打包）：
 
 ```bash
-uv run --project backend --group packaging python scripts/build_sidecar.py
+uv run --project backend --no-dev --group packaging python scripts/build_sidecar.py
 # POSIX / Git Bash
 ./frontend/node_modules/.bin/tauri build
 # Windows PowerShell

@@ -6,8 +6,10 @@ import type { useHarnessActions } from "./useHarnessActions";
 import type { HarnessStateResult } from "./useHarnessState";
 import {
   clampNumber,
-  computeMaxRightPanelWidth,
+  computeEffectiveRightPanelMax,
   type LayoutPreferencesHandle,
+  resolveEffectiveRightPanelWidth,
+  useViewportWidth,
 } from "./useLayoutPreferences";
 import { usePreviewSession } from "./usePreviewSession";
 import type { ThemePreferenceState } from "./useThemePreference";
@@ -47,7 +49,12 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   const codeEditor = useCodeEditor({
     workspaceId: state.activeWorkspaceId,
     sourceWorktreeId: workspaceFiles.sourceWorktreeId,
+    openWorkspaceIds: state.workspaceOrder,
   });
+  useEffect(() => {
+    state.setDirtyTabCount(codeEditor.totalDirtyCount);
+  }, [codeEditor.totalDirtyCount, state.setDirtyTabCount]);
+  useEffect(() => () => state.setDirtyTabCount(0), [state.setDirtyTabCount]);
   const previewSession = usePreviewSession({
     workspaceId: state.activeWorkspaceId,
     active: layout.prefs.rightPanelOpen && layout.prefs.activeInspectorTab === "preview",
@@ -59,26 +66,16 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     [prefs],
   );
   const [wideInspector, setWideInspector] = useState(false);
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
-    typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1440,
-  );
-
-  useEffect(() => {
-    const onResize = (): void => {
-      if (window.innerWidth > 0) setViewportWidth(window.innerWidth);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
+  const viewportWidth = useViewportWidth();
   const toggleWideInspector = useCallback((): void => {
     setWideInspector((prev) => !prev);
   }, []);
-
   const effectiveSidebarOpen = wideInspector ? false : layout.prefs.sidebarOpen;
-  const effectiveRightPanelWidth = wideInspector
-    ? clampNumber(Math.round(viewportWidth * 0.62), 480, computeMaxRightPanelWidth(viewportWidth))
-    : layout.prefs.rightPanelWidth;
+  const effectiveRightPanelWidth = resolveEffectiveRightPanelWidth(
+    viewportWidth,
+    wideInspector,
+    layout.prefs,
+  );
 
   const workspaceSummaries = useMemo(
     (): readonly WorkspaceSummary[] =>
@@ -105,9 +102,16 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   const changeRightPanelWidth = useCallback(
     (nextWidth: number): void => {
       setWideInspector(false);
-      layout.patchPrefs((prev) => ({ ...prev, rightPanelWidth: nextWidth }));
+      layout.patchPrefs((prev) => {
+        const leftWidth = prev.sidebarOpen ? prev.sidebarWidth : 0;
+        const maxRight = computeEffectiveRightPanelMax(viewportWidth, leftWidth);
+        return {
+          ...prev,
+          rightPanelWidth: clampNumber(nextWidth, Math.min(320, maxRight), maxRight),
+        };
+      });
     },
-    [layout],
+    [layout, viewportWidth],
   );
 
   const closeRightPanel = useCallback((): void => {
@@ -146,6 +150,8 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   const canStartManual =
     state.activeWorkspaceId !== null && !state.orchestratorRunning && presetReady;
   const activeSlotCount = visibleSlots.filter(isSlotBusy).length;
+  const focusedSlot = visibleSlots.find((s) => s.agent_id === prefs.focusedAgentId);
+  const focusedTerminalRunning = focusedSlot !== undefined && isSlotBusy(focusedSlot);
 
   const focusWorkspaceAgent = (wsId: string, agentId: string): void => {
     if (wsId === state.activeWorkspaceId) {
@@ -226,6 +232,7 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     effectiveAutoFix,
     canStartManual,
     activeSlotCount,
+    focusedTerminalRunning,
     toggleSidebar,
     toggleRightPanel,
     setContextMenuOpen,

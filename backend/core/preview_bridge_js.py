@@ -11,11 +11,16 @@ BRIDGE_MARKER = "design-mode-bridge"
 
 _BRIDGE_TEMPLATE = r"""
 (() => {
+  try {
+    const u = new URL(window.location.href);
+    if (u.searchParams.has("__harness_preview_token")) {
+      u.searchParams.delete("__harness_preview_token");
+      window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+    }
+  } catch (_) {}
   if (window.__HARNESS_DESIGN_BRIDGE__) return;
   window.__HARNESS_DESIGN_BRIDGE__ = true;
-  const CHANNEL = __CHANNEL__;
-  const SESSION_TOKEN = __TOKEN__;
-  const ALLOWED_ORIGINS = __ORIGINS__;
+  const CHANNEL = __CHANNEL__, SESSION_TOKEN = __TOKEN__, ALLOWED_ORIGINS = __ORIGINS__;
   const STYLE_KEYS = [
     "display", "position", "width", "height", "marginTop", "marginRight", "marginBottom",
     "marginLeft", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "gap",
@@ -24,9 +29,8 @@ _BRIDGE_TEMPLATE = r"""
     "opacity", "zIndex"
   ];
   const consoleErrors = [];
-  let enabled = false, announcedReady = false, inConsoleHook = false;
-  let parentOrigin = null, selectedEl = null;
-  let childTrail = [], breadcrumbEls = [], boxEl = null, labelEl = null;
+  let enabled = false, announcedReady = false, inConsoleHook = false, parentOrigin = null;
+  let selectedEl = null, childTrail = [], breadcrumbEls = [], boxEl = null, labelEl = null;
   const postToParent = (payload) => {
     if (!parentOrigin || !window.parent || window.parent === window) return;
     window.parent.postMessage({ channel: CHANNEL, token: SESSION_TOKEN, ...payload }, parentOrigin);
@@ -34,8 +38,7 @@ _BRIDGE_TEMPLATE = r"""
   const pushError = (m) => {
     const c = String(m || "").replace(/\s+/g, " ").trim().slice(0, 300);
     if (!c) return;
-    consoleErrors.push(c);
-    if (consoleErrors.length > 10) consoleErrors.shift();
+    consoleErrors.push(c); if (consoleErrors.length > 10) consoleErrors.shift();
     postToParent({ type: "console_errors", errors: consoleErrors.slice() });
   };
   window.addEventListener("error", (e) => {
@@ -54,11 +57,9 @@ _BRIDGE_TEMPLATE = r"""
     return origConsoleError.apply(console, args);
   };
   const mkOverlay = (css) => {
-    const n = document.createElement("div");
-    n.setAttribute("data-harness-overlay", "1");
+    const n = document.createElement("div"); n.setAttribute("data-harness-overlay", "1");
     Object.assign(n.style, { position: "fixed", pointerEvents: "none", display: "none", ...css });
-    document.documentElement.appendChild(n);
-    return n;
+    document.documentElement.appendChild(n); return n;
   };
   const ensureOverlay = () => {
     if (boxEl) return;
@@ -122,11 +123,11 @@ _BRIDGE_TEMPLATE = r"""
     if (fKey) {
       for (let f = el[fKey], comp = null, i = 0; f && i < 12; i += 1, f = f.return) {
         if (!comp && typeof f.type === "function") comp = f.type.displayName || f.type.name || null;
-        const src = f._debugSource;
-        if (src && src.fileName) {
+        const s = f._debugSource;
+        if (s && s.fileName) {
           return {
-            fileName: String(src.fileName), lineNumber: src.lineNumber ?? null,
-            columnNumber: src.columnNumber ?? null, componentName: comp
+            fileName: String(s.fileName), lineNumber: s.lineNumber ?? null,
+            columnNumber: s.columnNumber ?? null, componentName: comp
           };
         }
       }
@@ -134,9 +135,9 @@ _BRIDGE_TEMPLATE = r"""
     const loc = el.getAttribute("data-source-loc");
     if (!loc) return null;
     const m = loc.match(/^(.*?):(\d+)(?::(\d+))?$/);
+    const col = m && m[3] ? Number(m[3]) : null;
     return m
-      ? { fileName: m[1], lineNumber: Number(m[2]), columnNumber: m[3] ? Number(m[3]) : null,
-          componentName: null }
+      ? { fileName: m[1], lineNumber: Number(m[2]), columnNumber: col, componentName: null }
       : { fileName: loc, lineNumber: null, columnNumber: null, componentName: null };
   };
   const collectSelection = (el) => {
@@ -154,9 +155,10 @@ _BRIDGE_TEMPLATE = r"""
     return {
       pageUrl: window.location.href,
       viewport: { width: window.innerWidth, height: window.innerHeight },
+      scrollX: Math.max(0, Math.round(window.scrollX || 0)),
+      scrollY: Math.max(0, Math.round(window.scrollY || 0)),
       selector: buildSelector(el), tagName: el.tagName.toLowerCase(),
-      outerHtml: (el.outerHTML || "").slice(0, 2048), computedStyles: styles,
-      boundingRect: rect,
+      outerHtml: (el.outerHTML || "").slice(0, 2048), computedStyles: styles, boundingRect: rect,
       textSummary: (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 240),
       sourceHint: extractSourceHint(el), breadcrumbs: chain.map((n) => shortTag(n)),
       hasParent: Boolean(el.parentElement && el.parentElement !== document.documentElement),

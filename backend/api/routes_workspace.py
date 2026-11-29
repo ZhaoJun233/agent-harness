@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from api.deps import OrchestratorDep, WorktreeDep, WorktreeOpsDep
+from api.deps import OrchestratorDep, SessionDep, WorktreeDep, WorktreeOpsDep
 from api.security import verify_client_header
 from core.workspace_file_write import write_workspace_file
 from core.workspace_files import list_workspace_files, read_workspace_file
@@ -39,9 +39,11 @@ async def get_workspace_file(
 
 @router.put("/file", response_model=WriteWorkspaceFileResponse)
 async def put_workspace_file(
-    body: WriteWorkspaceFileRequest, worktrees: WorktreeDep
+    body: WriteWorkspaceFileRequest, session: SessionDep
 ) -> WriteWorkspaceFileResponse:
-    return await write_workspace_file(worktrees.repo_root, body)
+    worktrees = session.worktree
+    async with worktrees.repo_lock:
+        return await write_workspace_file(worktrees.repo_root, body, session.file_write_lock)
 
 
 @router.get("/worktrees/{worktree_id}/diff", response_model=WorktreeDiffResponse)

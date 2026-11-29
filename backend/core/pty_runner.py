@@ -144,13 +144,21 @@ class PtyRunner:
         with suppress(OSError):
             await asyncio.shield(proc.wait())
 
+    async def _reap_aborted_spawn(
+        self, spawn_task: asyncio.Task[asyncio.subprocess.Process]
+    ) -> None:
+        try:
+            proc = await spawn_task
+        except BaseException:
+            return
+        await self._reap_proc(proc)
+
     async def _run_verify_cmd(
         self, spec: PtyRunSpec, on_output: Callable[[str], Awaitable[None]]
     ) -> tuple[int, bool, str]:
         if self._killed:
             return 1, False, ""
-        capture = BoundedTextCapture()
-        timed_out = False
+        capture, timed_out = BoundedTextCapture(), False
         header = f"\r\n[Harness] Running verify_cmd: {spec.verify_cmd}\r\n"
         capture.append(header)
         await on_output(header)
@@ -160,8 +168,7 @@ class PtyRunner:
         try:
             proc = await asyncio.shield(spawn_task)
         except asyncio.CancelledError:
-            if spawn_task.done() and not spawn_task.cancelled() and spawn_task.exception() is None:
-                await self._reap_proc(spawn_task.result())
+            await await_uninterruptible(self._reap_aborted_spawn(spawn_task))
             raise
         self._verify_proc = proc
         try:

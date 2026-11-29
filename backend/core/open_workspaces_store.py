@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import sys
 from collections.abc import Mapping
@@ -153,11 +154,19 @@ async def save_open_workspaces(
 ) -> None:
     if store_path is None:
         return
+    last_err: OSError | None = None
     for _ in range(LOCK_MAX_ATTEMPTS):
         try:
             if await asyncio.to_thread(_try_save_sync, store_path, state, limit):
                 return
-        except OSError:
+        except OSError as exc:
+            last_err = exc
             if await asyncio.to_thread(store_path.is_dir):
                 return
         await asyncio.sleep(LOCK_RETRY_SEC)
+    logging.getLogger(__name__).warning(
+        "Failed to persist open workspaces to %s after %d attempts: %s",
+        store_path,
+        LOCK_MAX_ATTEMPTS,
+        last_err or "lock contention",
+    )

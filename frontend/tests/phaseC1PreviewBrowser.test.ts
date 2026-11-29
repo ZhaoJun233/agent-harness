@@ -333,6 +333,7 @@ describe("Phase C1 PreviewBrowserTab + usePreviewSession + Dual-Exit Reflow", ()
       window.dispatchEvent(
         new MessageEvent("message", {
           origin: "http://evil.example:49152",
+          source: (iframe?.contentWindow ?? null) as MessageEventSource | null,
           data: {
             channel: DESIGN_MODE_CHANNEL,
             token: "tok-secret",
@@ -349,6 +350,7 @@ describe("Phase C1 PreviewBrowserTab + usePreviewSession + Dual-Exit Reflow", ()
       window.dispatchEvent(
         new MessageEvent("message", {
           origin: "http://127.0.0.1:49152",
+          source: (iframe?.contentWindow ?? null) as MessageEventSource | null,
           data: {
             channel: DESIGN_MODE_CHANNEL,
             token: "wrong-token",
@@ -360,11 +362,12 @@ describe("Phase C1 PreviewBrowserTab + usePreviewSession + Dual-Exit Reflow", ()
     });
     expect(container.textContent).not.toContain("src/components/ActionBar.tsx:42");
 
-    // Valid origin + token -> renders DesignSelectionCard
+    // Valid origin + token + source -> renders DesignSelectionCard
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           origin: "http://127.0.0.1:49152",
+          source: (iframe?.contentWindow ?? null) as MessageEventSource | null,
           data: {
             channel: DESIGN_MODE_CHANNEL,
             token: "tok-secret",
@@ -511,6 +514,7 @@ describe("Phase C1 PreviewBrowserTab + usePreviewSession + Dual-Exit Reflow", ()
       window.dispatchEvent(
         new MessageEvent("message", {
           origin: "http://127.0.0.1:49152",
+          source: (iframe?.contentWindow ?? null) as MessageEventSource | null,
           data: { channel: DESIGN_MODE_CHANNEL, token: "tok-secret", type: "bridge_ready" },
         }),
       );
@@ -525,6 +529,7 @@ describe("Phase C1 PreviewBrowserTab + usePreviewSession + Dual-Exit Reflow", ()
       window.dispatchEvent(
         new MessageEvent("message", {
           origin: "http://127.0.0.1:49152",
+          source: (iframe?.contentWindow ?? null) as MessageEventSource | null,
           data: {
             channel: DESIGN_MODE_CHANNEL,
             token: "tok-secret",
@@ -540,6 +545,7 @@ describe("Phase C1 PreviewBrowserTab + usePreviewSession + Dual-Exit Reflow", ()
       window.dispatchEvent(
         new MessageEvent("message", {
           origin: "http://127.0.0.1:49152",
+          source: (iframe?.contentWindow ?? null) as MessageEventSource | null,
           data: { channel: DESIGN_MODE_CHANNEL, token: "tok-secret", type: "selection_cleared" },
         }),
       );
@@ -551,6 +557,7 @@ describe("Phase C1 PreviewBrowserTab + usePreviewSession + Dual-Exit Reflow", ()
       window.dispatchEvent(
         new MessageEvent("message", {
           origin: "http://127.0.0.1:49152",
+          source: (iframe?.contentWindow ?? null) as MessageEventSource | null,
           data: {
             channel: DESIGN_MODE_CHANNEL,
             token: "tok-secret",

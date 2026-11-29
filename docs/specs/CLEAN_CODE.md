@@ -6,20 +6,20 @@
 
 ### 1.1 严禁全局单例与隐式状态
 - **禁止模块级可变实例**：严禁在 Python 模块顶层创建 `db = BlackboardDB()` 或 `runners = {}`，也严禁在 TypeScript 中导出可变全局状态单例。
-- **显式生命周期与工厂注入（DI）**：后端统一由 `WorkspaceRuntime` 基于 `contextlib.AsyncExitStack` 托管数据库、事件总线、终端中心与编排器的生命周期（支持启动、热切仓库与优雅关闭），在 `backend/main.py` lifespan 中挂载并通过 `__init__` 及 `api/deps.py` 窄接口 `Depends` 注入；前端 `services/` 采用无状态工厂模式（如 `createApiClient` / `createWsClient`），状态收敛于顶层自定义 Hook 并通过 Props 向下传递。
+- **显式生命周期与工厂注入（DI）**：后端统一由 `WorkspaceRegistry` 托管最多 8 个独立 `WorkspaceSession`，每个会话基于 `contextlib.AsyncExitStack` 管理自身数据库、事件总线、终端中心与编排器的生命周期（支持多仓挂载、焦点切换与按仓优雅关闭），在 `backend/main.py` lifespan 中挂载并通过 `__init__` 及 `api/deps.py` 窄接口 `Depends` 注入；前端 `services/` 采用无状态工厂模式（如 `createApiClient` / `createWsClient`），状态收敛于顶层自定义 Hook 并通过 Props 向下传递。
 
 ### 1.2 依赖倒置与回调解耦（Protocol & Callback）
 - **核心层不感知传输层**：`backend/core/` 下的 `PtyRunner`、`TerminalHub`、`PolicyProxy` 严禁依赖 FastAPI 的 `WebSocket` 或 `Request` 对象。
 - **统一异步文本回调契约**：核心模块通过构造或方法参数接收回调，异步输出与事件回调统一签名为 `Callable[[str], Awaitable[None]]`，确保核心模块在单元测试中可直接注入内存列表或异步队列验证。
 
 ### 1.3 窄接口传参（拒绝“上帝对象”）
-- **只传所需最小字段**：函数与方法参数**含 `self` 在内不得超过 5 个**（超限时提炼冻结的值对象如 `OrchestratorConfig`）；若只需 `agent_id: str` 和 `cwd: Path`，严禁传入整个 `WorkspaceRuntime`、`Orchestrator` 或 `Request` 对象。
+- **只传所需最小字段**：函数与方法参数**含 `self` 在内不得超过 5 个**（超限时提炼冻结的值对象如 `OrchestratorConfig`）；若只需 `agent_id: str` 和 `cwd: Path`，严禁传入整个 `WorkspaceRegistry`、`WorkspaceSession`、`Orchestrator` 或 `Request` 对象。
 - **不可变数据传递**：跨层传递的模型默认启用只读配置（Python `ConfigDict(frozen=True)`，TS `readonly` 属性与 Zod `.readonly()`）。
 
 ### 1.4 组合优于继承，量化限制文件与方法体量
 - **严禁深层继承**：继承层级不得超过 1 层（仅允许继承 `BaseModel`、`StrEnum`、`Exception` 或 `Protocol`）。
-- **物理体量红线（由 `backend/tests/test_architecture.py` 与 `scripts/verify.py` 自动强检）**：
-  - 单个 `.py`、`.ts` 或 `.tsx` 源文件不超过 **250 行**；
+- **物理体量红线（由 `backend/tests/test_architecture*.py` 与 `scripts/verify.py` 自动强检，覆盖 `backend/`、`scripts/`、`src-tauri/src/` 与 `frontend/src/`；`frontend/tests/` 测试文件不计入生产源码行数红线）**：
+  - 单个 `.py`、`.ts`、`.tsx` 或 `.rs` 源文件不超过 **250 行**；
   - 单个类不超过 **5 个公开方法**（不以 `_` 开头的方法计入上限；生命周期方法 `__init__`、`__aenter__`、`__aexit__` 与 `@property` 只读属性豁免计数）；
   - 触及上限时必须按单一职责拆分为独立服务类或纯函数模块。
 

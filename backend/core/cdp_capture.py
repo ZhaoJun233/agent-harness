@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from uuid import uuid4
@@ -13,6 +14,7 @@ from websockets.asyncio.client import connect as ws_connect
 from core import cdp_browser
 from core.cdp_client import CdpSession, discover_page_ws_url, write_capture_png_sync
 from core.git_ops import ensure_harness_excluded
+from core.preview_security import validate_loopback_target
 from core.runtime_guard import await_uninterruptible
 from models.preview import CdpCaptureStatus, DesignBoundingRect, DesignViewport
 
@@ -37,7 +39,7 @@ class CdpCaptureOutcome(BaseModel):
 
 
 class CdpCaptureRequest(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
     repo_root: Path
     target_url: str
@@ -47,9 +49,26 @@ class CdpCaptureRequest(BaseModel):
     include_logs: bool = True
     timeout_sec: float = 15.0
     blocked_ports: frozenset[int] = frozenset()
+    get_blocked_ports: Callable[[], frozenset[int]] | None = None
+    scroll_x: int = 0
+    scroll_y: int = 0
 
 
-async def _run_cdp_session(ws_url: str, req: CdpCaptureRequest) -> CdpCaptureOutcome:
+async def _scroll_to_offset(cdp: CdpSession, scroll_x: int, scroll_y: int) -> None:
+    if scroll_x <= 0 and scroll_y <= 0:
+        return
+    expr = (
+        f"new Promise(r => {{ window.scrollTo({scroll_x}, {scroll_y}); "
+        "requestAnimationFrame(() => requestAnimationFrame(() => r(true))); })"
+    )
+    await cdp.call(
+        "Runtime.evaluate", {"expression": expr, "awaitPromise": True, "returnByValue": True}
+    )
+
+
+async def _run_cdp_session(
+    ws_url: str, req: CdpCaptureRequest, blocked_ports: frozenset[int]
+) -> CdpCaptureOutcome:
     async with ws_connect(
         ws_url,
         proxy=None,
@@ -57,28 +76,40 @@ async def _run_cdp_session(ws_url: str, req: CdpCaptureRequest) -> CdpCaptureOut
         open_timeout=WS_OPEN_TIMEOUT_SEC,
         close_timeout=WS_CLOSE_TIMEOUT_SEC,
     ) as ws:
-        cdp = CdpSession(ws, req.blocked_ports)
+        cdp = CdpSession(ws, blocked_ports)
         for domain in ("Page.enable", "Runtime.enable", "Network.enable"):
             await cdp.call(domain)
         await cdp.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
+        with suppress(RuntimeError):
+            await cdp.call(
+                "Target.setAutoAttach",
+                {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True},
+            )
+        emulated_vp: DesignViewport | None = None
         if req.viewport.width > 0 and req.viewport.height > 0:
+            emulated_vp = DesignViewport(
+                width=min(req.viewport.width, MAX_VIEWPORT_DIM),
+                height=min(req.viewport.height, MAX_VIEWPORT_DIM),
+            )
             await cdp.call(
                 "Emulation.setDeviceMetricsOverride",
                 {
-                    "width": min(req.viewport.width, MAX_VIEWPORT_DIM),
-                    "height": min(req.viewport.height, MAX_VIEWPORT_DIM),
+                    "width": emulated_vp.width,
+                    "height": emulated_vp.height,
                     "deviceScaleFactor": 1,
                     "mobile": req.viewport.width <= MOBILE_MAX_WIDTH,
                 },
             )
+        cdp.reset_load_state()
         nav = await cdp.call("Page.navigate", {"url": req.target_url})
         if nav_err := nav.get("errorText"):
             raise RuntimeError(f"Page navigation failed: {nav_err}")
         await cdp.pump_events(min(MAX_LOAD_WAIT_SEC, req.timeout_sec * LOAD_TIMEOUT_RATIO), True)
+        await _scroll_to_offset(cdp, req.scroll_x, req.scroll_y)
         await cdp.pump_events(SETTLE_WAIT_SEC, False)
         rel_path: str | None = None
         if req.include_screenshot:
-            png_bytes = await cdp.capture_png(req.bounding_rect)
+            png_bytes = await cdp.capture_png(req.bounding_rect, emulated_vp)
             await ensure_harness_excluded(req.repo_root)
             cap_id = f"cap-{uuid4().hex[:12]}"
             await asyncio.to_thread(write_capture_png_sync, req.repo_root, cap_id, png_bytes)
@@ -111,8 +142,13 @@ async def _run_with_browser(
         user_data_dir = await cdp_browser.create_temp_user_data_dir()
         proc = await cdp_browser.launch_headless_browser(binary, user_data_dir)
         port = await cdp_browser.read_devtools_port(user_data_dir, proc)
+        dynamic: frozenset[int] = (
+            req.get_blocked_ports() if req.get_blocked_ports is not None else frozenset()
+        )
+        effective_blocked = req.blocked_ports | dynamic | frozenset({port})
+        validate_loopback_target(req.target_url, effective_blocked)
         ws_url = await discover_page_ws_url(port)
-        return await _run_cdp_session(ws_url, req)
+        return await _run_cdp_session(ws_url, req, effective_blocked)
     finally:
         await await_uninterruptible(_cleanup_resources(proc, user_data_dir))
 

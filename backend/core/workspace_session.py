@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from core.runtime_guard import (
     drain_and_close_components,
     sync_task_approval_state,
 )
+from core.slot_registry import SlotRegistry
 from core.terminal_hub import SessionBinding, TerminalHub
 from core.worktree import WorktreeManager
 from core.worktree_service import (
@@ -57,6 +59,7 @@ class WorkspaceSession:
         self._info: WorkspaceInfo | None = None
         self._closing = False
         self._lifecycle_lock = asyncio.Lock()
+        self._file_write_lock = threading.Lock()
 
     def _require_bundle(self) -> WorkspaceBundle:
         if self._closing:
@@ -88,6 +91,10 @@ class WorkspaceSession:
         return self._drain_gate
 
     @property
+    def file_write_lock(self) -> threading.Lock:
+        return self._file_write_lock
+
+    @property
     def events(self) -> EventPublisher:
         return self._scoped_events
 
@@ -114,6 +121,10 @@ class WorkspaceSession:
     @property
     def orchestrator(self) -> Orchestrator:
         return self._require_bundle().orchestrator
+
+    @property
+    def slots(self) -> SlotRegistry:
+        return self._require_bundle().slots
 
     @property
     def has_active_work(self) -> bool:

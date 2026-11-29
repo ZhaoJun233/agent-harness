@@ -42,11 +42,25 @@ def is_proxy_auth_cookie_name(name: str) -> bool:
     return name == AUTH_COOKIE_NAME or name.startswith(f"{AUTH_COOKIE_NAME}_")
 
 
+def _has_hash_or_nonce_or_strict(tokens: Sequence[str]) -> bool:
+    for raw in tokens:
+        tok = raw.lower()
+        if tok == "'strict-dynamic'" or tok.startswith(
+            ("'nonce-", "'sha256-", "'sha384-", "'sha512-")
+        ):
+            return True
+    return False
+
+
 def _append_hash_to_directive(directive: str, script_hash: str) -> str:
     tokens = directive.split()
-    if script_hash in tokens[1:]:
+    values = tokens[1:]
+    if script_hash in values:
         return directive
-    if len(tokens) == 2 and tokens[1].lower() == "'none'":  # noqa: PLR2004
+    lowered = [tok.lower() for tok in values]
+    if "'unsafe-inline'" in lowered and not _has_hash_or_nonce_or_strict(values):
+        return directive
+    if len(tokens) == 2 and lowered[0] == "'none'":  # noqa: PLR2004
         return f"{tokens[0]} {script_hash}"
     return f"{directive} {script_hash}"
 
@@ -70,7 +84,7 @@ def _rewrite_single_csp_policy(policy: str, script_hash: str | None) -> str:
     return "; ".join(kept)
 
 
-def _rewrite_csp_header(value: str, script_hash: str | None) -> str:
+def rewrite_csp_header(value: str, script_hash: str | None) -> str:
     rewritten = [
         cleaned
         for raw_policy in value.split(",")
@@ -134,11 +148,12 @@ def _sanitize_single_header(
     is_auth_cookie = lower == "set-cookie" and is_proxy_auth_cookie_name(
         raw_val.split("=", 1)[0].strip()
     )
-    if lower in drop_names or is_auth_cookie:
+    is_bad_cl = lower == "content-length" and not raw_val.strip().isdigit()
+    if lower in drop_names or is_auth_cookie or is_bad_cl:
         return None, False
     upstream_origin, proxy_origin, script_hash = context
     if lower in CSP_HEADERS:
-        cleaned_csp = _rewrite_csp_header(raw_val, script_hash)
+        cleaned_csp = rewrite_csp_header(raw_val, script_hash)
         if not cleaned_csp:
             return None, False
         return (lower.encode("latin-1"), cleaned_csp.encode("latin-1")), False
@@ -164,7 +179,7 @@ def sanitize_proxy_headers(
         for tok in val.split(",")
         if tok.strip()
     )
-    drop_names = HOP_BY_HOP_HEADERS | extra_hop | {"x-frame-options"}
+    drop_names = HOP_BY_HOP_HEADERS | extra_hop | {"x-frame-options", "referrer-policy"}
     if body_rewritten:
         drop_names |= {"content-length", "content-encoding"}
     cleaned: list[tuple[bytes, bytes]] = []
@@ -176,6 +191,7 @@ def sanitize_proxy_headers(
             blocked_redirect = True
         elif entry is not None:
             cleaned.append(entry)
+    cleaned.append((b"referrer-policy", b"same-origin"))
     return SanitizedHeaders(headers=tuple(cleaned), blocked_redirect=blocked_redirect)
 
 
@@ -217,8 +233,8 @@ def extract_charset(content_type: str) -> str:
     for part in content_type.split(";")[1:]:
         key, sep, val = part.partition("=")
         if sep and key.strip().lower() == "charset":
-            return val.strip().strip("\"'") or "utf-8"
-    return "utf-8"
+            return val.strip().strip("\"'")
+    return ""
 
 
 def exceeds_declared_content_length(raw_header: str | None, max_bytes: int) -> bool:

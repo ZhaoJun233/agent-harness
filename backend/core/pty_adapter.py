@@ -7,7 +7,7 @@ import os
 import signal
 import sys
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import Protocol
@@ -49,6 +49,7 @@ class _RawPtyProtocol(Protocol):
 
 def _signal_pg_posix(pid: int, sig: int) -> None:
     getpgid = getattr(os, "getpgid", None)
+    getpgrp = getattr(os, "getpgrp", None)
     killpg = getattr(os, "killpg", None)
     if not callable(getpgid) or not callable(killpg):
         return
@@ -56,12 +57,15 @@ def _signal_pg_posix(pid: int, sig: int) -> None:
         pgid = getpgid(pid)
     except OSError:
         pgid = pid
+    own_pgid = getpgrp() if callable(getpgrp) else None
+    if not isinstance(pgid, int) or pgid <= 0 or pgid == own_pgid:
+        return
     with suppress(ProcessLookupError, PermissionError):
         killpg(pgid, sig)
 
 
 async def terminate_process_tree(pid: int | None) -> None:
-    if pid is None or pid <= 0:
+    if pid is None or pid <= 0 or pid == os.getpid():
         return
     if os.name == "nt":
         proc = await asyncio.create_subprocess_exec(
@@ -171,11 +175,8 @@ class PtyAdapter:
         dims: tuple[int, int] = (24, 120),
     ) -> None:
         if self._raw is not None:
-            raise HarnessError(
-                ErrorCode.PROCESS_ERROR,
-                "PtyAdapter already has an active process",
-                HTTP_INTERNAL_ERROR,
-            )
+            msg = "PtyAdapter already has an active process"
+            raise HarnessError(ErrorCode.PROCESS_ERROR, msg, HTTP_INTERNAL_ERROR)
         loop = asyncio.get_running_loop()
         spawn_fut = loop.run_in_executor(None, _spawn_raw_sync, argv, cwd, dict(env), dims)
         try:
@@ -198,37 +199,29 @@ class PtyAdapter:
             return ""
         return await asyncio.to_thread(read_pty_chunk_sync, raw, size, self._tail_state)
 
-    async def write(self, data: str) -> None:
-        with self._raw_lock:
-            raw = self._raw
-        if raw is None or not data:
-            return
+    async def _run_raw_op(self, raw: _RawPtyProtocol, op: Callable[[], object]) -> None:
         io_errors = _pty_io_errors()
 
-        def _write_sync() -> None:
+        def _sync() -> None:
             with self._raw_lock:
                 if self._raw is not raw:
                     return
                 with suppress(*io_errors):
-                    raw.write(data)
+                    op()
 
-        await asyncio.to_thread(_write_sync)
+        await asyncio.to_thread(_sync)
+
+    async def write(self, data: str) -> None:
+        with self._raw_lock:
+            raw = self._raw
+        if raw is not None and data:
+            await self._run_raw_op(raw, lambda: raw.write(data))
 
     async def resize(self, cols: int, rows: int) -> None:
         with self._raw_lock:
             raw = self._raw
-        if raw is None or cols <= 0 or rows <= 0:
-            return
-        io_errors = _pty_io_errors()
-
-        def _resize_sync() -> None:
-            with self._raw_lock:
-                if self._raw is not raw:
-                    return
-                with suppress(*io_errors):
-                    raw.setwinsize(rows, cols)
-
-        await asyncio.to_thread(_resize_sync)
+        if raw is not None and cols > 0 and rows > 0:
+            await self._run_raw_op(raw, lambda: raw.setwinsize(rows, cols))
 
     async def close_and_wait(self, force_kill: bool = False) -> int:
         with self._raw_lock:

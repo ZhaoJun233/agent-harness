@@ -26,6 +26,7 @@ export interface UsePreviewBridgeOptions {
   readonly onElementSelected: (selection: DesignElementSelection) => void;
   readonly onSelectionCleared: () => void;
   readonly onConsoleErrors: (errors: readonly string[]) => void;
+  readonly onNavigationReset?: () => void;
 }
 
 function dispatchBridgeMessage(
@@ -62,13 +63,16 @@ export function usePreviewBridge(opts: UsePreviewBridgeOptions) {
   useEffect(() => {
     if (!session) return;
     const onMessage = (event: MessageEvent): void => {
-      if (event.origin !== session.proxy_origin) return;
+      const iframeWin = iframeRef.current?.contentWindow ?? null;
+      if (!iframeWin || event.origin !== session.proxy_origin || event.source !== iframeWin) {
+        return;
+      }
       const parsed = parseBridgeMessage(event.data, session.session_token);
       if (parsed) dispatchBridgeMessage(parsed, callbacksRef.current);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [session]);
+  }, [iframeRef, session]);
 
   useEffect(() => {
     if (!session) return;
@@ -81,6 +85,7 @@ export function usePreviewBridge(opts: UsePreviewBridgeOptions) {
   }, [designMode, iframeRef, session]);
 
   const onIframeLoad = useCallback((): void => {
+    callbacksRef.current.onNavigationReset?.();
     const active = sessionRef.current;
     if (!active) return;
     postToBridge(iframeRef.current, active, {

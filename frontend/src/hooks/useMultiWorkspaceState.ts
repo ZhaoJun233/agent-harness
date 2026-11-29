@@ -10,6 +10,7 @@ import {
   type WorkspaceHydrationPayload,
 } from "./multiWorkspaceReducer";
 import {
+  collectWorkspacesNeedingHydrate,
   seedStoreFromHealth,
   selectActiveWorkspacesSummary,
   selectBackgroundApprovals,
@@ -21,6 +22,7 @@ export {
   applyScopedWsEvent,
   applyWorkspaceHydration,
   applyWorkspacesSnapshot,
+  collectWorkspacesNeedingHydrate,
   EMPTY_MULTI_WORKSPACE_STORE,
   type MultiWorkspaceStore,
   seedStoreFromHealth,

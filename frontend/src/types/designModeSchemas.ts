@@ -2,6 +2,9 @@ import { z } from "zod";
 import { NonBlankStrSchema, SafeIdSchema } from "./protocol";
 
 export const DESIGN_MODE_CHANNEL = "agent-harness-design-mode" as const;
+export const MAX_DESIGN_VIEWPORT_DIM = 16384;
+export const MAX_DESIGN_BOUNDING_COORD = 100_000;
+export const MAX_DESIGN_USER_NOTE_LEN = 8000;
 
 export const CreatePreviewSessionRequestSchema = z
   .object({ target_url: NonBlankStrSchema })
@@ -84,6 +87,8 @@ export const CreateDesignNoteRequestSchema = z
     session_id: SafeIdSchema.nullish(),
     include_screenshot: z.boolean().optional(),
     include_cdp_logs: z.boolean().optional(),
+    scroll_x: z.number().finite().optional(),
+    scroll_y: z.number().finite().optional(),
   })
   .readonly();
 export type CreateDesignNoteRequest = z.infer<typeof CreateDesignNoteRequestSchema>;
@@ -128,6 +133,8 @@ export const DesignElementSelectionSchema = z
     hasParent: z.boolean(),
     hasChild: z.boolean(),
     consoleErrors: z.array(z.string()).readonly(),
+    scrollX: z.number().finite().optional(),
+    scrollY: z.number().finite().optional(),
   })
   .readonly();
 export type DesignElementSelection = z.infer<typeof DesignElementSelectionSchema>;

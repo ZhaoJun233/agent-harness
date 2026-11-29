@@ -31,12 +31,15 @@ from core.preview_security import (
 )
 from core.preview_server import await_server_ready, close_raw_resources, run_proxy_server
 from core.preview_ws_forwarder import split_query_token
+from core.runtime_guard import await_uninterruptible
 from models.errors import HTTP_CONFLICT, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.preview import ClosePreviewSessionResponse, PreviewSessionInfo
 
 MAX_PREVIEW_SESSIONS = 4
 PROXY_SHUTDOWN_TIMEOUT_SEC = 3.0
-PROXY_HTTP_TIMEOUT_SEC = 30.0
+PROXY_CONNECT_TIMEOUT_SEC = 10.0
+PROXY_WRITE_TIMEOUT_SEC = 30.0
+PROXY_POOL_TIMEOUT_SEC = 10.0
 PROXY_GRACEFUL_SHUTDOWN_SEC = 1
 
 
@@ -51,6 +54,7 @@ class _ProxySessionRecord:
         self.info, self.target_origin = info, target_origin
         self.proxy_port = int(urlsplit(info.proxy_origin).port or 0)
         self.server, self.task = server, task
+        self.auth_token: str = ""
         self.sock: socket.socket | None = None
         self.client: httpx.AsyncClient | None = None
 
@@ -65,6 +69,7 @@ class PreviewProxyManager:
         self._sessions: dict[str, _ProxySessionRecord] = {}
         self._lock = asyncio.Lock()
         self._cdp_semaphore = asyncio.Semaphore(1)
+        self._closed = False
 
     @property
     def blocked_ports(self) -> frozenset[int]:
@@ -94,17 +99,24 @@ class PreviewProxyManager:
         rec: _ProxySessionRecord | None = None
         try:
             proxy_port = int(sock.getsockname()[1])
-            proxy_origin, token = f"http://{DEFAULT_HOST}:{proxy_port}", secrets.token_urlsafe(32)
-            client = httpx.AsyncClient(
-                follow_redirects=False, timeout=PROXY_HTTP_TIMEOUT_SEC, trust_env=False
+            proxy_origin = f"http://{DEFAULT_HOST}:{proxy_port}"
+            auth_token, bridge_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+            timeout = httpx.Timeout(
+                connect=PROXY_CONNECT_TIMEOUT_SEC,
+                read=None,
+                write=PROXY_WRITE_TIMEOUT_SEC,
+                pool=PROXY_POOL_TIMEOUT_SEC,
             )
-            bridge_js = build_design_mode_bridge_js(token, self._allowed_parent_origins)
+            client = httpx.AsyncClient(follow_redirects=False, timeout=timeout, trust_env=False)
+            bridge_js = build_design_mode_bridge_js(bridge_token, self._allowed_parent_origins)
             cfg = ProxyServerConfig(
                 upstream_origin=parsed.origin,
                 upstream_host_header=f"{parsed.connect_host}:{parsed.port}",
                 proxy_origin=proxy_origin,
-                session_token=token,
-                bridge_script_tag=build_bridge_script_tag(token, self._allowed_parent_origins),
+                session_token=auth_token,
+                bridge_script_tag=build_bridge_script_tag(
+                    bridge_token, self._allowed_parent_origins
+                ),
                 client=client,
                 auth_cookie_name=f"{AUTH_COOKIE_NAME}_{proxy_port}",
                 bridge_csp_hash=build_bridge_script_hash(bridge_js),
@@ -122,7 +134,7 @@ class PreviewProxyManager:
             server, started = uvicorn.Server(uv), asyncio.Event()
             task = asyncio.create_task(run_proxy_server(server, sock, started))
             proxy_url = build_proxy_url(
-                proxy_origin, parsed.path_and_query, TOKEN_QUERY_PARAM, token
+                proxy_origin, parsed.path_and_query, TOKEN_QUERY_PARAM, auth_token
             )
             info = PreviewSessionInfo(
                 session_id=f"prv-{uuid4().hex[:12]}",
@@ -130,15 +142,18 @@ class PreviewProxyManager:
                 target_url=parsed.normalized_url,
                 proxy_origin=proxy_origin,
                 proxy_url=proxy_url,
-                session_token=token,
+                session_token=bridge_token,
                 created_at=datetime.now(UTC).isoformat(),
             )
             rec = _ProxySessionRecord(info, parsed.origin, server, task)
-            rec.sock, rec.client = sock, client
+            rec.auth_token, rec.sock, rec.client = auth_token, sock, client
             await await_server_ready(started, task)
             return rec
         except BaseException:
-            await (self._stop_record(rec) if rec is not None else close_raw_resources(client, sock))
+            cleanup = (
+                self._stop_record(rec) if rec is not None else close_raw_resources(client, sock)
+            )
+            await await_uninterruptible(cleanup)
             raise
 
     def list_sessions(self, ws_id: str) -> list[PreviewSessionInfo]:
@@ -150,6 +165,10 @@ class PreviewProxyManager:
 
     async def create_session(self, ws_id: str, target_url: str) -> PreviewSessionInfo:
         async with self._lock:
+            if self._closed:
+                raise HarnessError(
+                    ErrorCode.CONFLICT, "Preview proxy manager is closed", HTTP_CONFLICT
+                )
             for sid in [sid for sid, rec in self._sessions.items() if rec.task.done()]:
                 await self._stop_record(self._sessions.pop(sid))
             parsed = validate_loopback_target(target_url, self.blocked_ports)
@@ -159,7 +178,7 @@ class PreviewProxyManager:
                         rec.info.proxy_origin,
                         parsed.path_and_query,
                         TOKEN_QUERY_PARAM,
-                        rec.info.session_token,
+                        rec.auth_token,
                     )
                     rec.info = rec.info.model_copy(
                         update={"target_url": parsed.normalized_url, "proxy_url": url}
@@ -183,8 +202,10 @@ class PreviewProxyManager:
         await self._stop_record(rec)
         return ClosePreviewSessionResponse(session_id=session_id, closed=True)
 
-    async def _close_filtered(self, ws_id: str | None) -> None:
+    async def _close_filtered(self, ws_id: str | None, mark_closed: bool = False) -> None:
         async with self._lock:
+            if mark_closed:
+                self._closed = True
             to_close = [
                 self._sessions.pop(sid)
                 for sid, r in list(self._sessions.items())
@@ -197,7 +218,7 @@ class PreviewProxyManager:
         await self._close_filtered(ws_id)
 
     async def shutdown(self) -> None:
-        await self._close_filtered(None)
+        await self._close_filtered(None, mark_closed=True)
 
 
 def resolve_capture_target_url(

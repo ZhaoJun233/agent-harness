@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
+import tempfile
 from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
@@ -15,7 +17,7 @@ import httpx
 
 from core.preview_security import validate_loopback_target
 from models.errors import HTTP_FORBIDDEN, HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
-from models.preview import DesignBoundingRect
+from models.preview import DesignBoundingRect, DesignViewport
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024
@@ -27,7 +29,37 @@ DISCOVER_ATTEMPTS = 40
 DISCOVER_POLL_SEC = 0.05
 TEMP_FILE_MODE = 0o600
 CONSOLE_LOG_LEVELS = frozenset({"error", "warning"})
-SAFE_INTERNAL_PREFIXES = ("about:blank#", "about:blank?", "data:", "blob:")
+SAFE_INTERNAL_PREFIXES = ("about:blank#", "about:blank?", "data:")
+RMDIR_RETRIES = 10
+RMDIR_RETRY_DELAY_SEC = 0.15
+
+
+def _mkdtemp_sync() -> Path:
+    return Path(tempfile.mkdtemp(prefix="harness-cdp-"))
+
+
+async def create_temp_user_data_dir() -> Path:
+    return await asyncio.to_thread(_mkdtemp_sync)
+
+
+def _rmtree_sync(path: Path) -> bool:
+    if not path.exists():
+        return True
+    try:
+        shutil.rmtree(path)
+        return True
+    except OSError:
+        return False
+
+
+async def cleanup_temp_dir(path: Path | None) -> None:
+    if path is None:
+        return
+    for _ in range(RMDIR_RETRIES):
+        if await asyncio.to_thread(_rmtree_sync, path):
+            return
+        await asyncio.sleep(RMDIR_RETRY_DELAY_SEC)
+    await asyncio.to_thread(shutil.rmtree, path, True)
 
 
 def _is_link_or_junction(path: Path) -> bool:
@@ -125,13 +157,25 @@ def is_allowed_cdp_fetch_url(url: str, blocked_ports: frozenset[int]) -> bool:
     return True
 
 
-def build_screenshot_clip(rect: DesignBoundingRect) -> dict[str, float | int] | None:
+def build_screenshot_clip(
+    rect: DesignBoundingRect, viewport: DesignViewport | None = None
+) -> dict[str, float | int] | None:
     if rect.width <= 0 or rect.height <= 0:
         return None
-    x1 = max(0.0, rect.x - CLIP_PADDING_PX)
-    y1 = max(0.0, rect.y - CLIP_PADDING_PX)
-    x2 = min(MAX_CLIP_DIM, rect.x + rect.width + CLIP_PADDING_PX)
-    y2 = min(MAX_CLIP_DIM, rect.y + rect.height + CLIP_PADDING_PX)
+    max_x = (
+        min(MAX_CLIP_DIM, float(viewport.width))
+        if viewport and viewport.width > 0
+        else MAX_CLIP_DIM
+    )
+    max_y = (
+        min(MAX_CLIP_DIM, float(viewport.height))
+        if viewport and viewport.height > 0
+        else MAX_CLIP_DIM
+    )
+    x1 = min(max_x, max(0.0, rect.x - CLIP_PADDING_PX))
+    y1 = min(max_y, max(0.0, rect.y - CLIP_PADDING_PX))
+    x2 = min(max_x, max(0.0, rect.x + rect.width + CLIP_PADDING_PX))
+    y2 = min(max_y, max(0.0, rect.y + rect.height + CLIP_PADDING_PX))
     if x2 <= x1 or y2 <= y1:
         return None
     return {"x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1, "scale": 1}

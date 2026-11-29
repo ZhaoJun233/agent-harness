@@ -179,6 +179,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             <PreviewBrowserTab
               preview={ctrl.previewSession}
               hasWorkspace={state.activeWorkspaceId !== null}
+              focusedTerminalRunning={ctrl.focusedTerminalRunning}
               onInsertSnippetToTerminal={prefs.insertSnippetToTerminal}
               onCreateDesignTask={ctrl.openDesignTask}
             />

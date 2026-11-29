@@ -41,7 +41,7 @@
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: POST /api/tasks
+    [*] --> PENDING: POST /api/workspaces/{ws_id}/tasks
     PENDING --> RUNNING: Orchestrator 原子抢单 (全部 depends_on = COMPLETED)
     RUNNING --> PENDING: defer_claimed_task (存在多未合并父分支冲突)
     RUNNING --> WAITING_APPROVAL: PolicyProxy 挂起等待人工审批
@@ -52,10 +52,10 @@ stateDiagram-v2
     RUNNING --> COMPLETED: 主进程退出码 0 且无 verify_cmd -> 创建 snapshot_commit
     RUNNING --> FAILED: 超时 / 非零退出 / 强杀 / 取消
     VERIFYING --> FAILED: 验收超时 / 第 2 轮仍失败 / verify_cmd 被拒
-    FAILED --> PENDING: POST /api/tasks/{id}/retry (安全清理旧隔离区并重排)
+    FAILED --> PENDING: POST /api/workspaces/{ws_id}/tasks/{id}/retry (安全清理旧隔离区并重排)
 ```
 
-- **依赖校验**：创建任务（`POST /api/tasks`）时服务端统一分配 `task_id`（UUID 短串），校验全部 `depends_on` 父任务存在，天然阻止依赖环路。
+- **依赖校验**：创建任务（`POST /api/workspaces/{ws_id}/tasks`）时服务端统一分配 `task_id`（UUID 短串），校验全部 `depends_on` 父任务存在，天然阻止依赖环路。
 - **原子抢单与滞后重排**：空闲工作协程通过 SQLite `BEGIN IMMEDIATE` + `json_each` 事务抢单，仅当任务为 `PENDING` 且全部 `depends_on` 均为 `COMPLETED` 时才将其置为 `RUNNING` 并递增 `attempt_count`。
 - **失败重试与安全删除**：
   - 仅 `FAILED` 状态允许执行 `retry_task`（支持改写 `prompt` 与 `verify_cmd`），若曾遗留同名隔离区则先通过 `WorktreeManager` 安全清理再重置为 `PENDING`；
@@ -64,7 +64,7 @@ stateDiagram-v2
 ### 3.3 自动编排、Verify-on-Stop 与 1 轮自动回炉
 
 - **预设与终端模式分离**：
-  - `OrchestratorConfig` 允许选择 `claude`、`codex`、`gemini` 或 `custom` 启动 `1~4` 个槽位；交互式 `shell` 预设严禁用于自动任务队列，仅用于手动终端启动（`POST /api/agents/{id}/start`）；
+  - `OrchestratorConfig` 允许选择 `claude`、`codex`、`gemini` 或 `custom` 启动 `1~4` 个槽位；交互式 `shell` 预设严禁用于自动任务队列，仅用于手动终端启动（`POST /api/workspaces/{ws_id}/agents/{id}/start`）；
   - `custom` 预设必须提供非空 `custom_cmd`，非 `custom` 预设严禁附带 `custom_cmd`。
 - **Prompt 外置落盘与超时保护**：
   - 任务 Prompt 与回炉报错上下文写入主仓库 `.harness/prompts/<task_id>.md`，通过命令行参数与 `HARNESS_PROMPT_FILE` 安全传入，避免多行文本 Shell 转义注入；
@@ -81,15 +81,15 @@ stateDiagram-v2
   - 若存在 **>= 2 个**未合并父分支，触发保守冲突退让（`defer_claimed_task`），将任务退回 `PENDING` 留待人工先合并至少一支后再执行。
 - **环境嫁接与防泄密剥离**：
   - 创建隔离区时自动嫁接主仓库的 `node_modules`（Windows Junction / POSIX Symlink）与根目录 `.env*` 文件，全部嫁接记录写入 `.harness/env-links/<worktree_id>.json`；
-  - 查看 Diff（`GET /api/worktrees/{id}/diff`）与合并（`POST /api/worktrees/{id}/merge`）前，强制依据清单剥离或过滤嫁接文件；合并采用 `--no-ff`，冲突时自动 `git merge --abort` 并返 `409 CONFLICT`。
+  - 查看 Diff（`GET /api/workspaces/{ws_id}/worktrees/{id}/diff`）与合并（`POST /api/workspaces/{ws_id}/worktrees/{id}/merge`）前，强制依据清单剥离或过滤嫁接文件；合并采用 `--no-ff`，冲突时自动 `git merge --abort` 并返 `409 CONFLICT`。
 - **清理前指针先拆原则**：
-  - `DELETE /api/worktrees/{id}` 严格校验当前无活跃占用且无未完成子任务引用后，先校验所有未托管指针与符号链接环，对内部/已提交外部指针优先调用 `unlink_pointer_sync` 拆解，再执行带退避校验的 `git worktree remove --force`，确保绝不递归误删主仓库 `node_modules` 或外部链接目标。
+  - `DELETE /api/workspaces/{ws_id}/worktrees/{id}` 严格校验当前无活跃占用且无未完成子任务引用后，先校验所有未托管指针与符号链接环，对内部/已提交外部指针优先调用 `unlink_pointer_sync` 拆解，再执行带退避校验的 `git worktree remove --force`，确保绝不递归误删主仓库 `node_modules` 或外部链接目标。
 
 ### 3.5 三级命令安全策略与人工审批
 
 | 风险等级 | 触发条件示例 | 系统处理行为 |
 | :--- | :--- | :--- |
-| **`BLOCKED`** | `fork` 炸弹、`mkfs`/`diskpart`/`fdisk`/`format`/`dd of=/dev/`、`shutdown`/`reboot`/`bcdedit`、根目录递归删除（`rm -rf /` 等） | 立即拦截拒绝：自动编排返回退出码 `126`/终止，手动 `POST /api/agents/{id}/start` 返 `403 FORBIDDEN`，CLI Hook 返 `allowed=false` |
+| **`BLOCKED`** | `fork` 炸弹、`mkfs`/`diskpart`/`fdisk`/`format`/`dd of=/dev/`、`shutdown`/`reboot`/`bcdedit`、根目录递归删除（`rm -rf /` 等） | 立即拦截拒绝：自动编排返回退出码 `126`/终止，手动 `POST /api/workspaces/{ws_id}/agents/{id}/start` 返 `403 FORBIDDEN`，CLI Hook 返 `allowed=false` |
 | **`REQUIRES_APPROVAL`** | 越界访问活跃沙箱（`worktree_root` 与 `.harness/prompts` 之外）或含 `~`/`\\`/环境变量逃逸、`git push`/危险 `git reset --hard` 等、`sudo`/`su`/`runas`/`doas`、PowerShell `-EncodedCommand`、`ssh`/`scp`/`rsync`、非回环 `curl`/`wget`/`iwr` 上传 | 广播 `approval_required` 挂起等待人工审批；任务与槽位同步进入 `WAITING_APPROVAL`；若请求方（CLI Hook 或工作协程）断开或取消，自动置为拒绝并广播 `approval_resolved` |
 | **`SAFE`** | 在活跃沙箱目录内且不命中高危/阻断规则的常规开发、测试、Git 本地提交操作 | 自动放行（`allowed=true`） |
 

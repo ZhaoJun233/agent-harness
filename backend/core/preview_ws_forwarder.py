@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from typing import cast
-from urllib.parse import unquote_plus
+from urllib.parse import unquote_plus, urlsplit
 
 from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
@@ -25,11 +25,8 @@ ASGIReceive = Callable[[], Awaitable[ASGIMessage]]
 ASGISend = Callable[[ASGIMessage], Awaitable[None]]
 
 TOKEN_QUERY_PARAM = "__harness_preview_token"
-PAIR_LEN = 2
-WS_NORMAL_CLOSURE = 1000
-WS_POLICY_VIOLATION = 1008
-WS_INTERNAL_ERROR = 1011
-WS_OPEN_TIMEOUT_SEC = 10.0
+PAIR_LEN, WS_OPEN_TIMEOUT_SEC = 2, 10.0
+WS_NORMAL_CLOSURE, WS_POLICY_VIOLATION, WS_INTERNAL_ERROR = 1000, 1008, 1011
 UPSTREAM_SKIP_HEADERS = HOP_BY_HOP_HEADERS | frozenset(
     {"host", "content-length", "accept-encoding"}
 )
@@ -117,6 +114,18 @@ def _matches_origin_prefix(value: str, origin: str) -> bool:
     return value == origin or value.startswith(f"{origin}/")
 
 
+def _strip_referer_token(value: str) -> str:
+    parts = urlsplit(value)
+    if not parts.query:
+        return value
+    token, clean_qs = split_query_token(parts.query.encode("latin-1"))
+    if token is None:
+        return value
+    base = f"{parts.scheme}://{parts.netloc}{parts.path}" if parts.scheme else parts.path
+    frag = f"#{parts.fragment}" if parts.fragment else ""
+    return f"{base}?{clean_qs}{frag}" if clean_qs else f"{base}{frag}"
+
+
 def _rewrite_single_header(
     name: str, value: str, origins: tuple[str, str], skip: frozenset[str]
 ) -> tuple[str, str] | None:
@@ -124,11 +133,15 @@ def _rewrite_single_header(
     if lower in skip:
         return None
     if lower == "cookie":
-        cleaned = strip_auth_cookie(value)
-        return (name, cleaned) if cleaned else None
+        return (name, cleaned) if (cleaned := strip_auth_cookie(value)) else None
     upstream_origin, proxy_origin = origins
-    if lower == "referer" and _matches_origin_prefix(value, proxy_origin):
-        return (name, upstream_origin + value[len(proxy_origin) :])
+    if lower == "referer":
+        ref = _strip_referer_token(value)
+        return (
+            (name, upstream_origin + ref[len(proxy_origin) :])
+            if _matches_origin_prefix(ref, proxy_origin)
+            else (name, ref)
+        )
     return (name, value)
 
 
@@ -160,24 +173,20 @@ def rewrite_upstream_headers(
 async def _ws_client_to_upstream(receive: ASGIReceive, upstream: ClientConnection) -> None:
     while True:
         msg = await receive()
-        mtype = msg.get("type")
-        if mtype == "websocket.disconnect":
+        if msg.get("type") == "websocket.disconnect":
             return
-        if mtype != "websocket.receive":
+        if msg.get("type") != "websocket.receive":
             continue
-        text, data = msg.get("text"), msg.get("bytes")
-        if isinstance(text, str):
+        if isinstance(text := msg.get("text"), str):
             await upstream.send(text)
-        elif isinstance(data, bytes):
+        elif isinstance(data := msg.get("bytes"), bytes):
             await upstream.send(data)
 
 
 async def _ws_upstream_to_client(send: ASGISend, upstream: ClientConnection) -> None:
     async for payload in upstream:
-        if isinstance(payload, str):
-            await send({"type": "websocket.send", "text": payload})
-        else:
-            await send({"type": "websocket.send", "bytes": bytes(payload)})
+        key, val = ("text", payload) if isinstance(payload, str) else ("bytes", bytes(payload))
+        await send({"type": "websocket.send", key: val})
 
 
 async def _pump_ws(receive: ASGIReceive, send: ASGISend, upstream: ClientConnection) -> None:
@@ -210,28 +219,26 @@ async def forward_preview_websocket(
 ) -> None:
     ws_url, fwd_headers, ws_origin, max_size = ws_params
     await receive()
-    subs = _extract_subprotocols(scope)
     try:
         async with ws_connect(
             ws_url,
             origin=Origin(ws_origin) if ws_origin else None,
-            subprotocols=subs,
+            subprotocols=_extract_subprotocols(scope),
             additional_headers=fwd_headers,
             proxy=None,
             open_timeout=WS_OPEN_TIMEOUT_SEC,
             max_size=max_size,
         ) as upstream:
-            accept_msg: dict[str, object] = {"type": "websocket.accept"}
+            msg: dict[str, object] = {"type": "websocket.accept"}
             if upstream.subprotocol:
-                accept_msg["subprotocol"] = str(upstream.subprotocol)
-            await send(accept_msg)
+                msg["subprotocol"] = str(upstream.subprotocol)
+            await send(msg)
             await _pump_ws(receive, send, upstream)
     except (OSError, WebSocketException, TimeoutError):
         with suppress(Exception):
-            await send(
-                {
-                    "type": "websocket.close",
-                    "code": WS_INTERNAL_ERROR,
-                    "reason": "Upstream WS error",
-                }
-            )
+            err = {
+                "type": "websocket.close",
+                "code": WS_INTERNAL_ERROR,
+                "reason": "Upstream WS error",
+            }
+            await send(err)

@@ -1,13 +1,15 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { PreviewFeedback } from "../hooks/usePreviewSession";
 import {
   type BridgeHierarchyDirection,
   type CdpStatusResponse,
   type DesignElementSelection,
   type DesignNoteResponse,
+  MAX_DESIGN_USER_NOTE_LEN,
   mergeConsoleErrors,
 } from "../types/designMode";
 import { DesignCdpToggle } from "./DesignCdpToggle";
+import { DesignSelectionMeta } from "./DesignSelectionMeta";
 
 export interface DesignSelectionCardProps {
   readonly selection: DesignElementSelection;
@@ -16,15 +18,14 @@ export interface DesignSelectionCardProps {
   readonly noteFeedback: PreviewFeedback | null;
   readonly cdpStatus: CdpStatusResponse | null;
   readonly captureWithCdp: boolean;
+  readonly focusedTerminalRunning?: boolean;
   readonly onToggleCaptureWithCdp: (next: boolean) => void;
   readonly onNavigate: (direction: BridgeHierarchyDirection, index?: number) => void;
   readonly onClear: () => void;
   readonly onSubmitNote: (userNote: string) => Promise<DesignNoteResponse | null>;
-  readonly onInsertSnippetToTerminal?: (text: string) => void;
+  readonly onInsertSnippetToTerminal?: (text: string) => unknown;
   readonly onCreateDesignTask?: (title: string, prompt: string) => void;
 }
-
-const MAX_STYLE_CHIPS = 10;
 
 function formatSourceHint(selection: DesignElementSelection): string | null {
   const hint = selection.sourceHint;
@@ -49,32 +50,45 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
     onCreateDesignTask,
   } = props;
   const [note, setNote] = useState("");
-  const [errorsExpanded, setErrorsExpanded] = useState(false);
+  const [noticeState, setNoticeState] = useState<{
+    readonly key: string;
+    readonly text: string;
+  } | null>(null);
+  const selectionKey = `${selection.pageUrl}::${selection.selector}`;
+  const selectionKeyRef = useRef(selectionKey);
+  selectionKeyRef.current = selectionKey;
+  const insertSnippetRef = useRef(onInsertSnippetToTerminal);
+  insertSnippetRef.current = onInsertSnippetToTerminal;
+  const createTaskRef = useRef(onCreateDesignTask);
+  createTaskRef.current = onCreateDesignTask;
+  const focusedRunningRef = useRef(props.focusedTerminalRunning);
+  focusedRunningRef.current = props.focusedTerminalRunning;
 
+  const reflowNotice = noticeState?.key === selectionKey ? noticeState.text : null;
   const mergedErrors = mergeConsoleErrors(selection.consoleErrors, consoleErrors);
-  const styleEntries = Object.entries(selection.computedStyles)
-    .filter(([, val]) => val.trim().length > 0)
-    .slice(0, MAX_STYLE_CHIPS);
-  const crumbItems = selection.breadcrumbs.map((crumb, idx) => ({
-    crumb,
-    idx,
-    key: selection.breadcrumbs.slice(0, idx + 1).join(" > "),
-  }));
   const sourceLabel = formatSourceHint(selection);
   const sizeLabel = `${Math.round(selection.boundingRect.width)} × ${Math.round(selection.boundingRect.height)}`;
   const canSubmit = !savingNote && note.trim().length > 0;
 
   const handleSendToTerminal = async (): Promise<void> => {
+    setNoticeState(null);
     const res = await onSubmitNote(note);
     if (!res) return;
-    onInsertSnippetToTerminal?.(res.terminal_prompt);
+    const sent = insertSnippetRef.current ? insertSnippetRef.current(res.terminal_prompt) : false;
+    if (sent === false || (sent === undefined && focusedRunningRef.current === false)) {
+      setNoticeState({
+        key: selectionKeyRef.current,
+        text: "批注已落盘，但当前聚焦终端未运行，未能写入终端（请先启动终端后再试）",
+      });
+    }
     setNote("");
   };
 
   const handleCreateTask = async (): Promise<void> => {
+    setNoticeState(null);
     const res = await onSubmitNote(note);
     if (!res) return;
-    onCreateDesignTask?.(res.task_title, res.task_prompt);
+    createTaskRef.current?.(res.task_title, res.task_prompt);
     setNote("");
   };
 
@@ -128,59 +142,12 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
         </div>
       </div>
 
-      {crumbItems.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1 font-mono text-3xs text-[var(--text-muted)]">
-          {crumbItems.map(({ crumb, idx, key }) => (
-            <span key={key} className="inline-flex items-center gap-1">
-              {idx > 0 && <span aria-hidden="true">›</span>}
-              <button
-                type="button"
-                disabled={savingNote}
-                onClick={() => onNavigate("index", idx)}
-                className="rounded px-1 py-0.5 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
-              >
-                {crumb}
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {styleEntries.length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {styleEntries.map(([prop, value]) => (
-            <span
-              key={prop}
-              className="rounded bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-3xs text-[var(--text-secondary)]"
-            >
-              {`${prop}: ${value}`}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {mergedErrors.length > 0 && (
-        <div className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-3xs">
-          <button
-            type="button"
-            aria-expanded={errorsExpanded}
-            onClick={() => setErrorsExpanded((v) => !v)}
-            className="flex w-full items-center justify-between font-medium text-[var(--state-warning)]"
-          >
-            <span>{`页面报错 (${mergedErrors.length})`}</span>
-            <span>{errorsExpanded ? "收起" : "展开"}</span>
-          </button>
-          {errorsExpanded && (
-            <ul className="mt-1 max-h-20 space-y-0.5 overflow-y-auto font-mono text-[var(--text-primary)]">
-              {mergedErrors.map((errText) => (
-                <li key={errText} className="break-all">
-                  {errText}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
+      <DesignSelectionMeta
+        selection={selection}
+        mergedErrors={mergedErrors}
+        savingNote={savingNote}
+        onNavigate={onNavigate}
+      />
 
       <DesignCdpToggle
         cdpStatus={cdpStatus}
@@ -191,6 +158,7 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
 
       <textarea
         rows={2}
+        maxLength={MAX_DESIGN_USER_NOTE_LEN}
         value={note}
         onChange={(e) => setNote(e.target.value)}
         placeholder="描述想如何调整该元素样式或交互..."
@@ -206,6 +174,14 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
           }`}
         >
           {noteFeedback.text}
+        </div>
+      )}
+      {reflowNotice && (
+        <div
+          role="status"
+          className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-3xs text-[var(--state-warning)]"
+        >
+          {reflowNotice}
         </div>
       )}
 

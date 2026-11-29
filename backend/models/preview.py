@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -13,6 +15,7 @@ CdpCaptureStatus = Literal["skipped", "captured", "unavailable", "failed"]
 
 MAX_URL_LEN = 2048
 MAX_VIEWPORT_DIM = 16384
+MAX_SCROLL_OFFSET = 1_000_000
 MAX_BOUNDING_COORD = 100_000.0
 MAX_FILE_NAME_LEN = 1024
 MAX_COMPONENT_NAME_LEN = 256
@@ -24,6 +27,7 @@ MAX_CONSOLE_ERROR_ITEM_LEN = 1024
 MAX_COMPUTED_STYLE_ENTRIES = 40
 MAX_STYLE_KEY_LEN = 64
 MAX_STYLE_VALUE_LEN = 512
+PAGE_URL_FORBIDDEN_RE = re.compile(r"[\x00-\x20\x7f-\x9f]")
 
 
 class CreatePreviewSessionRequest(BaseModel):
@@ -101,7 +105,7 @@ class DesignSourceHint(BaseModel):
 class CreateDesignNoteRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    page_url: Annotated[NonBlankStr, Field(max_length=MAX_URL_LEN)]
+    page_url: str = Field(default="", max_length=MAX_URL_LEN)
     viewport: DesignViewport
     selector: Annotated[NonBlankStr, Field(max_length=MAX_URL_LEN)]
     outer_html: str = Field(default="", max_length=MAX_OUTER_HTML_LEN)
@@ -116,6 +120,21 @@ class CreateDesignNoteRequest(BaseModel):
     session_id: OptionalSafeId = None
     include_screenshot: bool = False
     include_cdp_logs: bool = False
+    scroll_x: int = Field(default=0, ge=0, le=MAX_SCROLL_OFFSET)
+    scroll_y: int = Field(default=0, ge=0, le=MAX_SCROLL_OFFSET)
+
+    @field_validator("page_url")
+    @classmethod
+    def _validate_page_url(cls, value: str) -> str:
+        trimmed = value.strip()
+        if not trimmed:
+            return ""
+        if PAGE_URL_FORBIDDEN_RE.search(trimmed):
+            raise ValueError("page_url must not contain whitespace or control characters")
+        parsed = urlsplit(trimmed)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("page_url must be a valid http:// or https:// URL")
+        return trimmed
 
     @field_validator("computed_styles")
     @classmethod

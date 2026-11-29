@@ -56,6 +56,7 @@ WorktreeGuard = Callable[[str, Literal["merge", "remove"]], AbstractAsyncContext
 class WorktreeManager:
     def __init__(self, repo_root: Path, guard: WorktreeGuard | None = None) -> None:
         self._repo_root = repo_root
+        self._bound_root: Path | None = None
         self._guard = guard
         self._git_lock = asyncio.Lock()
 
@@ -76,10 +77,15 @@ class WorktreeManager:
         resolved = await asyncio.to_thread(self._repo_root.resolve)
         self._repo_root = resolved
         if not await asyncio.to_thread(resolved.is_dir):
+            self._bound_root = self._bound_root or resolved
             return False
         top_root = await resolve_git_toplevel(resolved)
         if top_root is None:
+            self._bound_root = self._bound_root or resolved
             return False
+        if self._bound_root is not None and not top_root.is_relative_to(self._bound_root):
+            return False
+        self._bound_root = self._bound_root or top_root
         self._repo_root = top_root
         return True
 
@@ -100,9 +106,8 @@ class WorktreeManager:
                 self._repo_root, f"refs/heads/harness/{worktree_id}", run_git
             )
             if ref.state != "absent":
-                raise HarnessError(
-                    ErrorCode.CONFLICT, ref.detail or "Branch not absent", HTTP_CONFLICT
-                )
+                msg = ref.detail or "Branch not absent"
+                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
         if plan.remove_manifest:
             await remove_env_manifest(self._repo_root, worktree_id)
 
@@ -139,11 +144,8 @@ class WorktreeManager:
                 await ensure_harness_excluded(self._repo_root, grafted)
             except BaseException as exc:
                 if branch_created:
-                    ctx = (
-                        suppress(HarnessError, OSError)
-                        if isinstance(exc, asyncio.CancelledError)
-                        else nullcontext()
-                    )
+                    is_cancel = isinstance(exc, asyncio.CancelledError)
+                    ctx = suppress(HarnessError, OSError) if is_cancel else nullcontext()
                     with ctx:
                         await await_uninterruptible(
                             self._rollback_create(worktree_id, wt_path, base_commit)
@@ -168,9 +170,8 @@ class WorktreeManager:
     async def _require_existing_wt(self, worktree_id: str) -> tuple[Path, str, frozenset[str]]:
         wt_path = self._worktree_dir(worktree_id)
         if not await asyncio.to_thread(os.path.lexists, wt_path):
-            raise HarnessError(
-                ErrorCode.NOT_FOUND, f"Worktree not found: {worktree_id}", HTTP_NOT_FOUND
-            )
+            msg = f"Worktree not found: {worktree_id}"
+            raise HarnessError(ErrorCode.NOT_FOUND, msg, HTTP_NOT_FOUND)
         await verify_active_worktree_dir(self._repo_root, worktree_id, wt_path, run_git)
         saved_base, grafted_set = await load_env_manifest(self._repo_root, worktree_id)
         if saved_base is None:

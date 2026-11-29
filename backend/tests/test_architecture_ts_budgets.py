@@ -19,6 +19,14 @@ BLOCKING_PATH_METHODS = frozenset(
         "read_bytes",
         "unlink",
         "rmdir",
+        "open",
+    }
+)
+BLOCKING_MODULE_CALLS = frozenset(
+    {
+        ("shutil", "rmtree"),
+        ("os", "unlink"),
+        ("os", "replace"),
     }
 )
 
@@ -65,25 +73,60 @@ def test_tauri_lib_uses_is_dev_instead_of_debug_assertions() -> None:
     assert pytest.__version__
 
 
+def _blocking_call_label(node: ast.Call) -> str | None:
+    if not isinstance(node.func, ast.Attribute):
+        return None
+    attr = node.func.attr
+    if isinstance(node.func.value, ast.Name):
+        mod = node.func.value.id
+        if (mod, attr) in BLOCKING_MODULE_CALLS:
+            return f"{mod}.{attr}"
+        if mod in {"os", "self", "shutil"}:
+            return None
+    if attr in BLOCKING_PATH_METHODS:
+        return attr
+    return None
+
+
 def _find_blocking_path_calls(fn_node: ast.AsyncFunctionDef) -> list[str]:
     hits: list[str] = []
 
     def _visit(node: ast.AST) -> None:
         if isinstance(node, ast.FunctionDef):
             return
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in BLOCKING_PATH_METHODS
-            and not (isinstance(node.func.value, ast.Name) and node.func.value.id in {"os", "self"})
-        ):
-            hits.append(f"{fn_node.name}:{node.lineno}:{node.func.attr}")
+        if isinstance(node, ast.Call):
+            label = _blocking_call_label(node)
+            if label is not None:
+                hits.append(f"{fn_node.name}:{node.lineno}:{label}")
         for child in ast.iter_child_nodes(node):
             _visit(child)
 
     for stmt in fn_node.body:
         _visit(stmt)
     return hits
+
+
+def test_blocking_io_detector_catches_shutil_os_and_path_open() -> None:
+    sample = (
+        "async def bad(p):\n"
+        "    shutil.rmtree(p)\n"
+        "    os.unlink(p)\n"
+        "    os.replace(p, p)\n"
+        "    p.open('r')\n"
+        "    await asyncio.to_thread(shutil.rmtree, p)\n"
+        "    def _sync():\n"
+        "        os.unlink(p)\n"
+    )
+    tree = ast.parse(sample)
+    fn = tree.body[0]
+    assert isinstance(fn, ast.AsyncFunctionDef)
+    hits = _find_blocking_path_calls(fn)
+    assert [item.rsplit(":", 1)[1] for item in hits] == [
+        "shutil.rmtree",
+        "os.unlink",
+        "os.replace",
+        "open",
+    ]
 
 
 def test_async_functions_do_not_call_blocking_path_methods() -> None:

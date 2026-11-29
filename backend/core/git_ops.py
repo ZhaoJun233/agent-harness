@@ -18,6 +18,7 @@ PIPE = asyncio.subprocess.PIPE
 REMOVE_MAX_RETRIES = 5
 REV_PARSE_LINES = 2
 WIN_CREATE_NO_WINDOW = 0x08000000
+PROTECTED_PATH_PARTS = frozenset({".harness", "node_modules", ".envrc"})
 
 
 def _git_env() -> dict[str, str]:
@@ -123,12 +124,11 @@ def _should_unstage_path(rel_path: str, extra_lower: frozenset[str]) -> bool:
     cleaned = rel_path.replace("\\", "/").strip("/")
     if not cleaned:
         return False
-    first = cleaned.split("/", 1)[0].lower()
-    if (
-        first in {".harness", "node_modules"}
-        or first in extra_lower
-        or cleaned.lower() in extra_lower
-    ):
+    parts_lower = [part.lower() for part in cleaned.split("/") if part]
+    if any(part in PROTECTED_PATH_PARTS for part in parts_lower):
+        return True
+    cleaned_low = cleaned.lower()
+    if any(cleaned_low == item or cleaned_low.startswith(f"{item}/") for item in extra_lower):
         return True
     return is_private_env_path(cleaned)
 

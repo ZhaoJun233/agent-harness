@@ -205,8 +205,12 @@ async def test_policy_check_workspace_routing_and_launch_env(tmp_path: Path) -> 
             "cwd": str(repo_a),
         }
         chk_a = asyncio.create_task(c.post("/api/policy/check", headers=HOOK, json=req_a))
-        await asyncio.sleep(0.05)
-        pend_a = (await c.get(f"/api/workspaces/{ws_a}/approvals", headers=UI)).json()
+        pend_a: list[dict[str, object]] = []
+        for _ in range(100):
+            pend_a = (await c.get(f"/api/workspaces/{ws_a}/approvals", headers=UI)).json()
+            if pend_a:
+                break
+            await asyncio.sleep(0.02)
         pend_b = (await c.get(f"/api/workspaces/{ws_b}/approvals", headers=UI)).json()
         assert len(pend_a) == 1 and pend_b == []
         await c.post(

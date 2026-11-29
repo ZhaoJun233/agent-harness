@@ -13,13 +13,25 @@ from uuid import uuid4
 
 from core.git_ops import ensure_harness_excluded
 from models.errors import HTTP_FORBIDDEN, HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
-from models.preview import CreateDesignNoteRequest, DesignNoteResponse, DesignSourceHint
+from models.preview import (
+    MAX_COMPONENT_NAME_LEN,
+    MAX_FILE_NAME_LEN,
+    MAX_STYLE_KEY_LEN,
+    MAX_STYLE_VALUE_LEN,
+    MAX_TEXT_SUMMARY_LEN,
+    MAX_URL_LEN,
+    CreateDesignNoteRequest,
+    DesignNoteResponse,
+    DesignSourceHint,
+)
 
 if TYPE_CHECKING:
     from core.cdp_capture import CdpCaptureOutcome
 
+ANSI_ESCAPE_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 WHITESPACE_RE = re.compile(r"\s+")
+BACKTICK_RUN_RE = re.compile(r"`+")
 TEMP_FILE_MODE = 0o600
 MAX_TASK_TITLE_LEN = 120
 MAX_TERMINAL_SELECTOR_LEN = 96
@@ -28,28 +40,35 @@ MAX_CONSOLE_ERROR_LINE_LEN = 400
 
 
 def sanitize_single_line(text: str, max_len: int) -> str:
-    cleaned = CONTROL_CHARS_RE.sub(" ", text)
+    stripped = ANSI_ESCAPE_RE.sub(" ", text)
+    cleaned = CONTROL_CHARS_RE.sub(" ", stripped)
     collapsed = WHITESPACE_RE.sub(" ", cleaned).strip()
     if len(collapsed) <= max_len:
         return collapsed
     return collapsed[: max_len - 3].rstrip() + "..."
 
 
+def _sanitize_md_inline(text: str, max_len: int = MAX_CONSOLE_ERROR_LINE_LEN) -> str:
+    return sanitize_single_line(text, max_len).replace("`", "'")
+
+
+def _safe_code_fence(content: str) -> str:
+    longest = max((len(match.group(0)) for match in BACKTICK_RUN_RE.finditer(content)), default=0)
+    return "`" * max(3, longest + 1)
+
+
 def _format_source_hint(hint: DesignSourceHint | None) -> str:
     if hint is None:
         return "Unavailable"
-    location = hint.file_name
+    location = _sanitize_md_inline(hint.file_name, MAX_FILE_NAME_LEN)
     if hint.line_number is not None:
         location = f"{location}:{hint.line_number}"
         if hint.column_number is not None:
             location = f"{location}:{hint.column_number}"
     if hint.component_name:
-        return f"`{hint.component_name}` ({location})"
+        comp = _sanitize_md_inline(hint.component_name, MAX_COMPONENT_NAME_LEN)
+        return f"`{comp}` ({location})"
     return f"`{location}`"
-
-
-def _sanitize_md_inline(text: str) -> str:
-    return sanitize_single_line(text, MAX_CONSOLE_ERROR_LINE_LEN).replace("`", "'")
 
 
 def _append_cdp_sections(lines: list[str], capture: CdpCaptureOutcome | None) -> None:
@@ -78,13 +97,15 @@ def _render_design_note_markdown(
     note_id: str, req: CreateDesignNoteRequest, capture: CdpCaptureOutcome | None = None
 ) -> str:
     rect = req.bounding_rect
+    page_url = _sanitize_md_inline(req.page_url, MAX_URL_LEN)
+    selector = _sanitize_md_inline(req.selector, MAX_URL_LEN)
     lines = [
         f"# Design Note `{note_id}`",
         "",
         f"- **Created At**: {datetime.now(UTC).isoformat()}",
-        f"- **Page URL**: `{req.page_url}`",
+        f"- **Page URL**: `{page_url}`",
         f"- **Viewport**: {req.viewport.width} x {req.viewport.height}",
-        f"- **Selector**: `{req.selector}`",
+        f"- **Selector**: `{selector}`",
         f"- **Source Hint**: {_format_source_hint(req.source_hint)}",
         (
             f"- **Bounding Rect**: x={rect.x:.2f}, y={rect.y:.2f}, "
@@ -95,20 +116,23 @@ def _render_design_note_markdown(
         "",
         req.user_note.strip(),
     ]
-    if req.text_summary.strip():
-        lines.extend(["", "## Text Summary", "", req.text_summary.strip()])
+    if summary := _sanitize_md_inline(req.text_summary, MAX_TEXT_SUMMARY_LEN):
+        lines.extend(["", "## Text Summary", "", summary])
     if req.computed_styles:
         lines.extend(["", "## Computed Styles", ""])
         for key, value in sorted(req.computed_styles.items()):
-            lines.append(f"- `{key}`: `{value}`")
-    if req.outer_html.strip():
-        lines.extend(["", "## Outer HTML", "", "```html", req.outer_html.strip(), "```"])
+            safe_k = _sanitize_md_inline(key, MAX_STYLE_KEY_LEN)
+            safe_v = _sanitize_md_inline(value, MAX_STYLE_VALUE_LEN)
+            if safe_k:
+                lines.append(f"- `{safe_k}`: `{safe_v}`")
+    if outer_html := req.outer_html.strip():
+        fence = _safe_code_fence(outer_html)
+        lines.extend(["", "## Outer HTML", "", f"{fence}html", outer_html, fence])
     if req.console_errors:
         lines.extend(["", "## Recent Console Errors", ""])
         for entry in req.console_errors:
-            trimmed = entry.strip()[:MAX_CONSOLE_ERROR_LINE_LEN]
-            if trimmed:
-                lines.append(f"- `{trimmed}`")
+            if cleaned := _sanitize_md_inline(entry):
+                lines.append(f"- `{cleaned}`")
     _append_cdp_sections(lines, capture)
     return "\n".join(lines) + "\n"
 
@@ -189,10 +213,12 @@ def _build_prompts(
         f"\nSource hint: {_format_source_hint(req.source_hint)}" if req.source_hint else ""
     )
     shot_line = f"\nScreenshot: `{screenshot_rel}`" if screenshot_rel else ""
+    page_url_clean = _sanitize_md_inline(req.page_url, MAX_URL_LEN)
+    selector_md = _sanitize_md_inline(req.selector, MAX_URL_LEN)
     task_prompt = (
         f"Read `{rel_path}` for full DOM, computed styles, and console context.\n"
-        f"Page: {req.page_url}\n"
-        f"Selector: `{req.selector}`{source_line}{shot_line}\n\n"
+        f"Page: {page_url_clean}\n"
+        f"Selector: `{selector_md}`{source_line}{shot_line}\n\n"
         f"Requested change:\n{req.user_note.strip()}"
     )
     return terminal_prompt, task_title, task_prompt

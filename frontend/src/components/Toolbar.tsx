@@ -64,7 +64,7 @@ export function Toolbar(props: ToolbarProps) {
 
   return (
     <div className="shrink-0 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)]">
-      <header className="flex flex-nowrap items-center justify-between gap-2 overflow-hidden px-2.5 py-2">
+      <header className="flex flex-nowrap items-center justify-between gap-2 overflow-visible px-2.5 py-2">
         <div className="flex min-w-0 shrink-0 items-center gap-1.5">
           <button
             type="button"

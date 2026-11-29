@@ -6,9 +6,26 @@ import {
   repoDisplayName,
   type WorkspaceSlice,
   type WorkspaceSummary,
+  type WorkspacesSnapshotResponse,
 } from "../types/workspaces";
 import type { MultiWorkspaceStore } from "./multiWorkspaceReducer";
 import { isSlotBusy } from "./useWorkbenchLayout";
+
+export function collectWorkspacesNeedingHydrate(
+  snapshot: WorkspacesSnapshotResponse,
+  prevById: Readonly<Record<string, WorkspaceSlice>>,
+): readonly string[] {
+  return snapshot.workspaces
+    .filter((w) => {
+      const prev = prevById[w.workspace_id];
+      if (!prev?.loaded) return true;
+      return (
+        w.pending_approvals !== prev.approvals.length ||
+        w.active_agents !== prev.agents.filter(isSlotBusy).length
+      );
+    })
+    .map((w) => w.workspace_id);
+}
 
 export function seedStoreFromHealth(
   state: MultiWorkspaceStore,
@@ -71,7 +88,7 @@ export function selectBackgroundApprovals(
     const slice = state.workspacesById[wsId];
     if (!slice) continue;
     const count = slice.loaded
-      ? slice.approvals.length
+      ? slice.summary.pending_approvals
       : Math.max(slice.approvals.length, slice.summary.pending_approvals);
     if (count <= 0) continue;
     items.push({
@@ -91,9 +108,7 @@ export function selectActiveWorkspacesSummary(
   for (const wsId of state.workspaceOrder) {
     const slice = state.workspacesById[wsId];
     if (!slice) continue;
-    const activeAgents = slice.loaded
-      ? slice.agents.filter(isSlotBusy).length
-      : slice.summary.active_agents;
+    const activeAgents = slice.summary.active_agents;
     const orchestratorRunning = slice.loaded
       ? slice.orchestratorRunning
       : slice.summary.orchestrator_running;

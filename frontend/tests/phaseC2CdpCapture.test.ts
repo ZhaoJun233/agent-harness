@@ -96,6 +96,17 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function dispatchBridgeFromIframe(container: HTMLElement, origin: string, data: unknown): void {
+  const iframe = container.querySelector("iframe");
+  let win = iframe?.contentWindow ?? null;
+  if (iframe && !win) {
+    const stub = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, value: stub });
+    win = stub;
+  }
+  window.dispatchEvent(new MessageEvent("message", { origin, source: win, data }));
+}
+
 function findButtonByText(container: HTMLElement, text: string): HTMLButtonElement {
   const match = Array.from(container.querySelectorAll("button")).find(
     (btn) => btn.textContent?.trim() === text,
@@ -221,17 +232,12 @@ describe("Phase C2 PreviewBrowserTab & DesignSelectionCard CDP capture UX", () =
       findButtonByText(container, "连接").click();
     });
     await act(async () => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          origin: "http://127.0.0.1:49200",
-          data: {
-            channel: DESIGN_MODE_CHANNEL,
-            token: "tok-cdp",
-            type: "element_selected",
-            selection: makeSelection(),
-          },
-        }),
-      );
+      dispatchBridgeFromIframe(container, "http://127.0.0.1:49200", {
+        channel: DESIGN_MODE_CHANNEL,
+        token: "tok-cdp",
+        type: "element_selected",
+        selection: makeSelection(),
+      });
     });
 
     expect(container.textContent).toContain("附带元素像素截图与深度日志 (CDP)");
@@ -304,17 +310,12 @@ describe("Phase C2 PreviewBrowserTab & DesignSelectionCard CDP capture UX", () =
       findButtonByText(container, "连接").click();
     });
     await act(async () => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          origin: "http://127.0.0.1:49200",
-          data: {
-            channel: DESIGN_MODE_CHANNEL,
-            token: "tok-cdp",
-            type: "element_selected",
-            selection: makeSelection(),
-          },
-        }),
-      );
+      dispatchBridgeFromIframe(container, "http://127.0.0.1:49200", {
+        channel: DESIGN_MODE_CHANNEL,
+        token: "tok-cdp",
+        type: "element_selected",
+        selection: makeSelection(),
+      });
     });
 
     expect(container.textContent).toContain("未检测到本机 Edge/Chrome（自动降级纯文本）");
@@ -366,17 +367,12 @@ describe("Phase C2 PreviewBrowserTab & DesignSelectionCard CDP capture UX", () =
       findButtonByText(container, "连接").click();
     });
     await act(async () => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          origin: "http://127.0.0.1:49200",
-          data: {
-            channel: DESIGN_MODE_CHANNEL,
-            token: "tok-cdp",
-            type: "element_selected",
-            selection: makeSelection({ hasParent: true, hasChild: true }),
-          },
-        }),
-      );
+      dispatchBridgeFromIframe(container, "http://127.0.0.1:49200", {
+        channel: DESIGN_MODE_CHANNEL,
+        token: "tok-cdp",
+        type: "element_selected",
+        selection: makeSelection({ hasParent: true, hasChild: true }),
+      });
     });
 
     const textarea = container.querySelector("textarea");

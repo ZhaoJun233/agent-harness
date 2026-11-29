@@ -28,11 +28,12 @@ export function EditorTabBar({ tabs, activeTabKey, onSelectTab, onCloseTab }: Ed
 
   if (tabs.length === 0) return null;
 
-  const handleCloseClick = (key: string): void => {
-    const closed = onCloseTab(key, false);
+  const handleCloseClick = (tab: EditorTab): void => {
+    if (tab.saving) return;
+    const closed = onCloseTab(tab.key, false);
     if (!closed) {
-      setConfirmCloseKey(key);
-    } else if (confirmCloseKey === key) {
+      setConfirmCloseKey(tab.key);
+    } else if (confirmCloseKey === tab.key) {
       setConfirmCloseKey(null);
     }
   };
@@ -80,9 +81,10 @@ export function EditorTabBar({ tabs, activeTabKey, onSelectTab, onCloseTab }: Ed
               <button
                 type="button"
                 aria-label={`关闭 ${name}`}
-                title="关闭标签"
-                onClick={() => handleCloseClick(tab.key)}
-                className="shrink-0 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                title={tab.saving ? "保存中，暂不可关闭" : "关闭标签"}
+                disabled={tab.saving}
+                onClick={() => handleCloseClick(tab)}
+                className="shrink-0 rounded p-0.5 text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <CloseIcon className="h-2.5 w-2.5" />
               </button>
@@ -100,11 +102,13 @@ export function EditorTabBar({ tabs, activeTabKey, onSelectTab, onCloseTab }: Ed
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              disabled={pendingTab.saving}
               onClick={() => {
+                if (pendingTab.saving) return;
                 onCloseTab(pendingTab.key, true);
                 setConfirmCloseKey(null);
               }}
-              className="rounded border border-rose-500/40 bg-[var(--cta-danger-bg)] px-2 py-0.5 text-3xs font-medium text-[var(--state-danger)] hover:opacity-90"
+              className="rounded border border-rose-500/40 bg-[var(--cta-danger-bg)] px-2 py-0.5 text-3xs font-medium text-[var(--state-danger)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
               确认
             </button>

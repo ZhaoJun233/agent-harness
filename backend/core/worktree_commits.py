@@ -13,6 +13,7 @@ from models.schemas import WorkspaceInfo
 GitRunner = Callable[[Path, Sequence[str], bool], Awaitable[tuple[int, str, str]]]
 
 PROTECTED_TOP_DIRS = frozenset({".harness", "node_modules"})
+PROTECTED_PATH_PARTS = PROTECTED_TOP_DIRS | frozenset({".envrc"})
 LS_TREE_FIELD_COUNT = 3
 
 
@@ -23,11 +24,11 @@ def is_protected_commit_path(rel_path: str, extra_protected: frozenset[str]) -> 
     parts = PurePosixPath(cleaned).parts
     if not parts:
         return False
-    extra_lower = frozenset(p.lower() for p in extra_protected)
-    first_low = parts[0].lower()
-    if first_low in PROTECTED_TOP_DIRS or first_low in extra_lower:
+    if any(part.lower() in PROTECTED_PATH_PARTS for part in parts):
         return True
-    if cleaned.lower() in extra_lower:
+    extra_lower = frozenset(p.replace("\\", "/").strip("/").lower() for p in extra_protected if p)
+    cleaned_low = cleaned.lower()
+    if any(cleaned_low == item or cleaned_low.startswith(f"{item}/") for item in extra_lower):
         return True
     return is_private_env_path(cleaned)
 

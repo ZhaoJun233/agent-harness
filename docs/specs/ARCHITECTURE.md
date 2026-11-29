@@ -37,7 +37,7 @@ flowchart TB
     subgraph BE["backend/ (Python 3.12 · FastAPI · aiosqlite WAL · PTY)"]
         direction TB
         BE_Api["api/ (安全头部/Origin 校验、Depends 窄接口、REST/WS 路由)"]
-        BE_Core["core/ (运行时容器、任务调度、PTY、Worktree、安全策略、只读文件)"]
+        BE_Core["core/ (多仓注册与会话、任务调度、PTY、Worktree、安全策略、受控文件读写、预览代理与 CDP)"]
         BE_Db["db/ (BlackboardDB · isolation_level=None + asyncio.Lock)"]
         BE_Mod["models/ (frozen BaseModel · StrEnum · HarnessError)"]
         BE_Api --> BE_Core --> BE_Db --> BE_Mod
@@ -105,7 +105,7 @@ flowchart TB
 
 ### 5.1 核心架构与安全不变量
 
-1. **REST 快照与 WS 事件防乱序（`snapshotSync.ts`）**：工作区热切或首屏拉取快照期间缓存飞行中 WS 事件，待 `GET /api/tasks` / `GET /api/agents` / `GET /api/approvals` 快照落地后，按版本游标过滤旧工作区残留并重放有效增量。
+1. **REST 快照与 WS 事件防乱序（`snapshotSync.ts`）**：工作区切换或首屏拉取快照期间缓存飞行中 WS 事件，待 `GET /api/workspaces/{ws_id}/tasks` / `GET /api/workspaces/{ws_id}/agents` / `GET /api/workspaces/{ws_id}/approvals` 快照落地后，按版本游标过滤旧工作区残留并重放有效增量。
 2. **Worktree 拆解防误删主仓与防篡改（`teardown_pointers.py` / `worktree_ownership.py` / `env_manifest.py`）**：
    - 删除前先通过 `verify_teardown_pointers` 只读核对，确认不存在指向隔离区外且未登记在 Manifest 或已提交 Git 树中的异常 symlink/junction；
    - `prepare_teardown_pointers` 先自深向浅安全 `unlink_pointer_sync` 已验证内部指针与已提交外部 symlink，再执行 `git worktree remove --force`；
@@ -124,7 +124,7 @@ flowchart TB
 
 ### 5.3 关键选择与既有兼容义务
 
-- **关键取舍**：通过 `WorkspaceRegistry` 管理每仓完全独立的 `WorkspaceSession`（每仓各自拥有独立的 `BlackboardDB` SQLite WAL、`WorkspaceLock`、`RequestDrainGate`、`TerminalHub` 与 `PolicyProxy`），既实现最多 `8` 仓同屏常驻并发，又彻底杜绝跨仓表锁竞争与资源泄漏；卸载单仓仅排空该仓请求，零影响其他常驻仓。前端仅用轻量纯函数解析 Markdown 与 Diff，零新增 npm 依赖。
+- **关键取舍**：通过 `WorkspaceRegistry` 管理每仓完全独立的 `WorkspaceSession`（每仓各自拥有独立的 `BlackboardDB` SQLite WAL、`WorkspaceLock`、`RequestDrainGate`、`TerminalHub` 与 `PolicyProxy`），既实现最多 `8` 仓同屏常驻并发，又彻底杜绝跨仓表锁竞争与资源泄漏；卸载单仓仅排空该仓请求，零影响其他常驻仓。前端代码编辑器按需引入轻量模块化的 CodeMirror 6（`@codemirror/*`），Markdown 预览与 Unified Diff 则保持轻量纯函数解析、零新增重型 npm 依赖。
 - **既有兼容义务**：
   - REST 路由保留 `GET /api/workspaces/{ws_id}/agents/{agent_id}/diff` 作为 `GET /api/workspaces/{ws_id}/worktrees/{worktree_id}/diff` 的兼容映射端点，`POST /api/policy/check` 缺省 `workspace_id` 时回退当前聚焦仓兼容旧 Hook；
   - 前后端严格维持 `backend/models/` ⇄ `frontend/src/types/{protocol,requests,workspaces}.ts` 的 1:1 只读数据结构兼容；

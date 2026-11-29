@@ -20,13 +20,14 @@ export interface PendingWorkspaceTransition {
 export function useWorkbenchSessionPrefs(
   presets: readonly CliPresetStatus[],
   activeWorkspaceId: string | null,
+  isAgentRunning?: (wsId: string, agentId: string) => boolean,
 ) {
   const [selectedPreset, setSelectedPreset] = useState<CliPresetId>("shell");
   const userPickedPresetRef = useRef(false);
   const [customCmd, setCustomCmd] = useState("");
   const [paneCount, setPaneCount] = useState(2);
   const [autoFix, setAutoFix] = useState(true);
-  const [focusedAgentId, setFocusedAgentId] = useState<string>("agent-1");
+  const [focusedAgentId, setFocusedAgentIdRaw] = useState<string>("agent-1");
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -34,6 +35,18 @@ export function useWorkbenchSessionPrefs(
   const [inspectorRef, setInspectorRef] = useState<InspectorRef | null>(null);
   const writersRef = useRef<Map<string, (text: string) => void>>(new Map());
   const pendingTransitionRef = useRef<PendingWorkspaceTransition | null>(null);
+  const activeWsIdRef = useRef<string | null>(activeWorkspaceId);
+  activeWsIdRef.current = activeWorkspaceId;
+  const focusedAgentIdRef = useRef<string>(focusedAgentId);
+  focusedAgentIdRef.current = focusedAgentId;
+  const isAgentRunningRef = useRef(isAgentRunning);
+  isAgentRunningRef.current = isAgentRunning;
+
+  const setFocusedAgentId = useCallback((nextAgentId: string): void => {
+    focusedAgentIdRef.current = nextAgentId;
+    setFocusedAgentIdRaw(nextAgentId);
+    setExpandedAgentId((prev) => (prev !== null && prev !== nextAgentId ? null : prev));
+  }, []);
 
   const registerWriter = useCallback(
     (terminalKey: string, writer: ((text: string) => void) | null): void => {
@@ -43,25 +56,28 @@ export function useWorkbenchSessionPrefs(
     [],
   );
 
-  const insertPathToTerminal = useCallback(
-    (relPath: string): void => {
-      if (!activeWorkspaceId) return;
-      const token = formatSafeTerminalPathToken(relPath);
-      if (token === null) return;
-      writersRef.current.get(makeTerminalKey(activeWorkspaceId, focusedAgentId))?.(token);
-    },
-    [activeWorkspaceId, focusedAgentId],
-  );
+  const insertPathToTerminal = useCallback((relPath: string): void => {
+    const wsId = activeWsIdRef.current;
+    if (!wsId) return;
+    const token = formatSafeTerminalPathToken(relPath);
+    if (token === null) return;
+    writersRef.current.get(makeTerminalKey(wsId, focusedAgentIdRef.current))?.(token);
+  }, []);
 
-  const insertSnippetToTerminal = useCallback(
-    (rawText: string): void => {
-      if (!activeWorkspaceId) return;
-      const safe = ensureSingleLineTerminalText(rawText);
-      if (safe === null) return;
-      writersRef.current.get(makeTerminalKey(activeWorkspaceId, focusedAgentId))?.(safe);
-    },
-    [activeWorkspaceId, focusedAgentId],
-  );
+  const insertSnippetToTerminal = useCallback((rawText: string): boolean => {
+    const wsId = activeWsIdRef.current;
+    if (!wsId) return false;
+    const safe = ensureSingleLineTerminalText(rawText);
+    if (safe === null) return false;
+    const agentId = focusedAgentIdRef.current;
+    const writer = writersRef.current.get(makeTerminalKey(wsId, agentId));
+    if (!writer) return false;
+    if (isAgentRunningRef.current && !isAgentRunningRef.current(wsId, agentId)) {
+      return false;
+    }
+    writer(safe);
+    return true;
+  }, []);
 
   useEffect(() => {
     if (userPickedPresetRef.current || presets.length === 0) return;
@@ -79,11 +95,13 @@ export function useWorkbenchSessionPrefs(
       const pending = pendingTransitionRef.current;
       const matched = pending && pending.targetWsId === activeWorkspaceId ? pending : null;
       pendingTransitionRef.current = null;
+      const nextFocused = matched?.agentId ?? "agent-1";
+      focusedAgentIdRef.current = nextFocused;
       setTaskFormMode(null);
       setExpandedAgentId(null);
       setInspectorRef(matched?.inspectorRef ?? null);
       setRenameTarget(matched?.renameTarget ?? null);
-      setFocusedAgentId(matched?.agentId ?? "agent-1");
+      setFocusedAgentIdRaw(nextFocused);
     }
     prevWsIdRef.current = activeWorkspaceId;
   }, [activeWorkspaceId]);
@@ -106,8 +124,9 @@ export function useWorkbenchSessionPrefs(
   }, []);
 
   const toggleExpandPane = useCallback((agentId: string): void => {
+    focusedAgentIdRef.current = agentId;
     setExpandedAgentId((prev) => (prev === agentId ? null : agentId));
-    setFocusedAgentId(agentId);
+    setFocusedAgentIdRaw(agentId);
   }, []);
 
   return {

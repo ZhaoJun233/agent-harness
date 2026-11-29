@@ -33,7 +33,8 @@ class TaskLifecycleMutex:
         self._pending_deletes: set[str] = set()
         self._committed_deletes: set[str] = set()
         self._removing_counts: dict[str, int] = {}
-        self._retrying_worktrees: set[str] = set()
+        self._scoped_worktrees: set[str] = set()
+        self._retrying_worktrees: dict[str, asyncio.Task[object] | None] = {}
         self._merging_worktrees: set[str] = set()
 
     def _inc_removing(self, worktree_id: str) -> None:
@@ -106,6 +107,42 @@ class TaskLifecycleMutex:
                 HTTP_CONFLICT,
             )
 
+    async def _verify_remove_allowed(
+        self, worktree_id: str, wt_key: str, all_tasks: Sequence[TaskSpec]
+    ) -> list[str]:
+        matching_deletes = [
+            t.task_id
+            for t in all_tasks
+            if t.task_id in self._pending_deletes
+            and wt_key in {normalize_id_key(t.task_id), normalize_id_key(t.worktree_id or "")}
+        ]
+        for task_id in matching_deletes:
+            dep_child = next(
+                (
+                    c.task_id
+                    for c in all_tasks
+                    if c.status != TaskStatus.COMPLETED and task_id in c.depends_on
+                ),
+                None,
+            )
+            if dep_child is not None:
+                msg = f"Task {task_id} is required by unfinished task {dep_child}"
+                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+        retrying_owner = self._retrying_worktrees.get(wt_key)
+        current_task = asyncio.current_task()
+        if retrying_owner is not None and retrying_owner is not current_task:
+            msg = f"Worktree {worktree_id} is currently being retried"
+            raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+        if retrying_owner is None:
+            protected = {
+                normalize_id_key(pid)
+                for pid in await collect_protected_worktrees(self._repo_root_getter(), all_tasks)
+            }
+            if wt_key in protected:
+                msg = f"Worktree {worktree_id} has unfinished dependents"
+                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+        return matching_deletes
+
     @asynccontextmanager
     async def guard_scope(
         self, worktree_id: str, action: Literal["merge", "remove"]
@@ -114,6 +151,9 @@ class TaskLifecycleMutex:
         all_tasks = await self._db.list_tasks()
         self._assert_not_busy(worktree_id, all_tasks)
         if action == "merge":
+            if wt_key in self._scoped_worktrees:
+                msg = f"Worktree {worktree_id} is being removed"
+                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
             self._merging_worktrees.add(wt_key)
             try:
                 yield
@@ -123,40 +163,7 @@ class TaskLifecycleMutex:
         async with self._lock:
             all_tasks = await self._db.list_tasks()
             self._assert_not_busy(worktree_id, all_tasks)
-            matching_deletes = [
-                t.task_id
-                for t in all_tasks
-                if t.task_id in self._pending_deletes
-                and wt_key in {normalize_id_key(t.task_id), normalize_id_key(t.worktree_id or "")}
-            ]
-            for task_id in matching_deletes:
-                dep_child = next(
-                    (
-                        c.task_id
-                        for c in all_tasks
-                        if c.status != TaskStatus.COMPLETED and task_id in c.depends_on
-                    ),
-                    None,
-                )
-                if dep_child is not None:
-                    raise HarnessError(
-                        ErrorCode.CONFLICT,
-                        f"Task {task_id} is required by unfinished task {dep_child}",
-                        HTTP_CONFLICT,
-                    )
-            if wt_key not in self._retrying_worktrees:
-                protected = {
-                    normalize_id_key(pid)
-                    for pid in await collect_protected_worktrees(
-                        self._repo_root_getter(), all_tasks
-                    )
-                }
-                if wt_key in protected:
-                    raise HarnessError(
-                        ErrorCode.CONFLICT,
-                        f"Worktree {worktree_id} has unfinished dependents",
-                        HTTP_CONFLICT,
-                    )
+            matching_deletes = await self._verify_remove_allowed(worktree_id, wt_key, all_tasks)
             self._inc_removing(worktree_id)
             self._committed_deletes.update(matching_deletes)
         try:
@@ -199,12 +206,18 @@ class TaskLifecycleMutex:
         self, worktree_id: str, retrying: bool = False
     ) -> AsyncGenerator[None, None]:
         wt_key = normalize_id_key(worktree_id)
-        self._inc_removing(worktree_id)
-        if retrying:
-            self._retrying_worktrees.add(wt_key)
+        async with self._lock:
+            if wt_key in self._scoped_worktrees:
+                msg = f"Worktree {worktree_id} operation already in progress"
+                raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
+            self._scoped_worktrees.add(wt_key)
+            self._inc_removing(worktree_id)
+            if retrying:
+                self._retrying_worktrees[wt_key] = asyncio.current_task()
         try:
             yield
         finally:
+            self._scoped_worktrees.discard(wt_key)
             self._dec_removing(worktree_id)
             if retrying:
-                self._retrying_worktrees.discard(wt_key)
+                self._retrying_worktrees.pop(wt_key, None)

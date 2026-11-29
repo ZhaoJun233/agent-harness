@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from core.policy_shell import (
     extract_shell_wrapper_payload,
+    is_escaped_quote,
     normalize_shell_obfuscation,
     strip_outer_parens_linear,
 )
@@ -47,9 +48,9 @@ def _scan_dollar_subshell(command: str, start: int) -> tuple[str, int] | None:
     while idx < len(command):
         ch = command[idx]
         if quote:
-            if ch == quote and command[idx - 1] != "\\":
+            if ch == quote and not is_escaped_quote(command, idx, quote):
                 quote = ""
-        elif ch in {'"', "'"}:
+        elif ch in {'"', "'"} and not is_escaped_quote(command, idx, '"'):
             quote = ch
         elif ch == "(":
             depth += 1
@@ -64,9 +65,8 @@ def _scan_dollar_subshell(command: str, start: int) -> tuple[str, int] | None:
 def _update_quote_state(command: str, idx: int, quote: str) -> str:
     ch = command[idx]
     if quote:
-        escaped = quote != "'" and idx > 0 and command[idx - 1] == "\\"
-        return "" if ch == quote and not escaped else quote
-    return ch if ch in {'"', "'"} else ""
+        return "" if ch == quote and not is_escaped_quote(command, idx, quote) else quote
+    return ch if ch in {'"', "'"} and not is_escaped_quote(command, idx, '"') else ""
 
 
 def _extract_subshells(command: str, depth: int = 0) -> tuple[list[str], str | None]:
@@ -76,7 +76,8 @@ def _extract_subshells(command: str, depth: int = 0) -> tuple[list[str], str | N
     quote, idx = "", 0
     while idx < len(command):
         quote = _update_quote_state(command, idx, quote)
-        if quote != "'" and command[idx : idx + 2] == "$(":
+        two = command[idx : idx + 2]
+        if (quote != "'" and two == "$(") or (not quote and two in {"<(", ">("}):
             scanned = _scan_dollar_subshell(command, idx)
             if scanned is None:
                 return found, "Unclosed subshell expression"
@@ -148,10 +149,10 @@ def _split_top_level(part: str) -> tuple[list[str], bool]:
     while idx < len(part):
         ch = part[idx]
         if quote:
-            if ch == quote and (quote == "'" or idx == 0 or part[idx - 1] != "\\"):
+            if ch == quote and not is_escaped_quote(part, idx, quote):
                 quote = ""
             buf.append(ch)
-        elif ch in {'"', "'"}:
+        elif ch in {'"', "'"} and not is_escaped_quote(part, idx, '"'):
             quote = ch
             buf.append(ch)
         elif ch in {";", "|", "&", "\r", "\n"}:

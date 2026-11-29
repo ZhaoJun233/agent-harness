@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -41,15 +41,15 @@ async def test_open_redirect_normalization_and_backslash_block(tmp_path: Path) -
                 json={"target_url": upstream.origin},
             )
         ).json()
-        proxy_origin, token = str(info["proxy_origin"]), str(info["session_token"])
+        proxy_origin = str(info["proxy_origin"])
+        auth_token = parse_qs(urlsplit(str(info["proxy_url"])).query)["__harness_preview_token"][0]
         port = int(urlsplit(proxy_origin).port or 0)
-        cookie_hdr = f"{AUTH_COOKIE_NAME}_{port}={token}"
+        cookie_hdr = f"{AUTH_COOKIE_NAME}_{port}={auth_token}"
 
-        # Double-slash path with valid token must normalize to single slash (never //evil.com/).
-        redir = await direct.get(f"{proxy_origin}//evil.com/?__harness_preview_token={token}")
-        assert redir.status_code == 302
-        assert redir.headers["location"] == "/evil.com/"
-        assert not redir.headers["location"].startswith("//")
+        # Double-slash path with valid token normalizes to single slash and never open-redirects.
+        entry = await direct.get(f"{proxy_origin}//evil.com/?__harness_preview_token={auth_token}")
+        assert entry.status_code == 200
+        assert "location" not in entry.headers
 
         # Backslash relative redirect from upstream must be blocked with 403.
         bs_res = await direct.get(
@@ -140,7 +140,8 @@ async def test_ws_origin_enforcement_and_bridge_ping_pong_guard(tmp_path: Path) 
         ).json()
         proxy_origin = str(info["proxy_origin"])
         port = int(urlsplit(proxy_origin).port or 0)
-        cookie_hdr = {"Cookie": f"{AUTH_COOKIE_NAME}_{port}={info['session_token']}"}
+        auth_token = parse_qs(urlsplit(str(info["proxy_url"])).query)["__harness_preview_token"][0]
+        cookie_hdr = {"Cookie": f"{AUTH_COOKIE_NAME}_{port}={auth_token}"}
         ws_url = "ws://" + proxy_origin.removeprefix("http://") + "/hmr"
 
         for bad_origin in (None, Origin("null"), Origin("http://127.0.0.1:9999")):

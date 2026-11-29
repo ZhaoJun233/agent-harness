@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 const LAYOUT_PREFS_KEY = "ah.layoutPrefs.v1";
 
@@ -48,6 +48,43 @@ export function computeMaxRightPanelWidth(viewportWidth?: number): number {
     viewportWidth ??
     (typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1440);
   return Math.max(320, Math.round(viewport * 0.75));
+}
+
+export function computeEffectiveRightPanelMax(
+  viewportWidth: number,
+  leftSidebarWidth: number,
+): number {
+  const vw = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1440;
+  const leftWidth =
+    Number.isFinite(leftSidebarWidth) && leftSidebarWidth > 0 ? leftSidebarWidth : 0;
+  return Math.max(300, Math.min(Math.floor(vw * 0.75), vw - leftWidth - 320));
+}
+
+export function resolveEffectiveRightPanelWidth(
+  viewportWidth: number,
+  wideInspector: boolean,
+  prefs: Pick<LayoutPreferences, "sidebarOpen" | "sidebarWidth" | "rightPanelWidth">,
+): number {
+  const leftWidth = wideInspector ? 0 : prefs.sidebarOpen ? prefs.sidebarWidth : 0;
+  const maxRight = computeEffectiveRightPanelMax(viewportWidth, leftWidth);
+  if (wideInspector) {
+    return clampNumber(Math.round(viewportWidth * 0.62), Math.min(480, maxRight), maxRight);
+  }
+  return clampNumber(prefs.rightPanelWidth, Math.min(320, maxRight), maxRight);
+}
+
+export function useViewportWidth(): number {
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1440,
+  );
+  useEffect(() => {
+    const onResize = (): void => {
+      if (window.innerWidth > 0) setViewportWidth(window.innerWidth);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return viewportWidth;
 }
 
 function sanitizeExpandedIds(rawIds: readonly string[]): readonly string[] {

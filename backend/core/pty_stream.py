@@ -121,14 +121,22 @@ def strip_winpty_keepalive_chunk(text: str, pending_tail: str, token: str) -> tu
 
 
 def flush_tail_state(tail_state: list[str] | None) -> str:
-    return tail_state.pop() if tail_state and tail_state[0] else ""
+    if not tail_state:
+        return ""
+    flushed = tail_state[0]
+    tail_state[0] = ""
+    return flushed
 
 
 def filter_winpty_chunk(text: str, tail_state: list[str] | None, token: str, is_win: bool) -> str:
     if not is_win:
         return text
     if tail_state is not None:
-        cleaned, next_tail = strip_winpty_keepalive_chunk(text, tail_state[0], token)
-        tail_state[0] = next_tail
+        pending = tail_state[0] if tail_state else ""
+        cleaned, next_tail = strip_winpty_keepalive_chunk(text, pending, token)
+        if tail_state:
+            tail_state[0] = next_tail
+        else:
+            tail_state.append(next_tail)
         return cleaned
     return text.replace(token, "")

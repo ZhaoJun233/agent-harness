@@ -24,11 +24,18 @@ import {
 } from "./useCloseGuard";
 import { useHarnessSync } from "./useHarnessSync";
 import { type BootPhase, useHealthBootstrap } from "./useHealthBootstrap";
-import { selectActiveWorkspacesSummary, useMultiWorkspaceState } from "./useMultiWorkspaceState";
+import {
+  collectWorkspacesNeedingHydrate,
+  selectActiveWorkspacesSummary,
+  useMultiWorkspaceState,
+} from "./useMultiWorkspaceState";
 import { isSlotBusy } from "./useWorkbenchLayout";
 
 export type { BootPhase };
 export { isSlotBusy };
+
+const OWNERSHIP_CONFLICT_MSG =
+  "检测到本地 18420 端口已由另一个 Agent Harness 实例占用，当前窗口已断开连接。";
 
 export interface HarnessStateResult {
   readonly bootPhase: BootPhase;
@@ -53,6 +60,7 @@ export interface HarnessStateResult {
   readonly bannerError: string | null;
   readonly apiBaseUrl: string;
   readonly closeGuard: CloseGuardState;
+  readonly setDirtyTabCount: (count: number) => void;
   readonly retryBootstrap: () => void;
   readonly refreshAll: () => Promise<void>;
   readonly hydrateWorkspace: (wsId: string) => Promise<void>;
@@ -66,6 +74,7 @@ export function useHarnessState(): HarnessStateResult {
   const [wsStatus, setWsStatus] = useState<WsConnectionState>("closed");
   const [presets, setPresets] = useState<readonly CliPresetStatus[]>([]);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [dirtyTabCount, setDirtyTabCount] = useState(0);
 
   const multi = useMultiWorkspaceState();
   const {
@@ -94,9 +103,7 @@ export function useHarnessState(): HarnessStateResult {
     (err: unknown): void => {
       if (isInstanceMismatchError(err)) {
         clearAll();
-        failOwnership(
-          "检测到本地 18420 端口已由另一个 Agent Harness 实例占用，当前窗口已断开连接。",
-        );
+        failOwnership(OWNERSHIP_CONFLICT_MSG);
         return;
       }
       setBannerError(
@@ -126,14 +133,16 @@ export function useHarnessState(): HarnessStateResult {
     async (snapshot: WorkspacesSnapshotResponse): Promise<void> => {
       if (snapshot.revision < lastWorkspacesRevRef.current) return;
       lastWorkspacesRevRef.current = snapshot.revision;
-      const prevById = storeRef.current.workspacesById;
       const wsIds = snapshot.workspaces.map((w) => w.workspace_id);
-      const newlyAdded = wsIds.filter((id) => !prevById[id]?.loaded);
+      const needsHydrate = collectWorkspacesNeedingHydrate(
+        snapshot,
+        storeRef.current.workspacesById,
+      );
       registry.retainOnly(wsIds);
       pruneSyncEntries(wsIds);
       applySnapshot(snapshot);
-      if (newlyAdded.length > 0) {
-        await Promise.allSettled(newlyAdded.map((wsId) => hydrateWorkspace(wsId)));
+      if (needsHydrate.length > 0) {
+        await Promise.allSettled(needsHydrate.map((wsId) => hydrateWorkspace(wsId)));
       }
     },
     [applySnapshot, hydrateWorkspace, pruneSyncEntries, registry, storeRef],
@@ -142,11 +151,8 @@ export function useHarnessState(): HarnessStateResult {
   const triggerAgentResync = useCallback(
     (wsId: string, slot: AgentSlotState): void => {
       const orchRunning = storeRef.current.workspacesById[wsId]?.orchestratorRunning ?? false;
-      if (orchRunning && slot.status === "FAILED") {
-        void syncAgentSnapshot(wsId);
-      } else if (!orchRunning && isSlotBusy(slot)) {
-        requestAgentSync(wsId);
-      }
+      if (orchRunning && slot.status === "FAILED") void syncAgentSnapshot(wsId);
+      else if (!orchRunning && isSlotBusy(slot)) requestAgentSync(wsId);
     },
     [requestAgentSync, storeRef, syncAgentSnapshot],
   );
@@ -159,9 +165,7 @@ export function useHarnessState(): HarnessStateResult {
         return;
       }
       applyScopedEvent(event);
-      if (event.type === "agent_status") {
-        triggerAgentResync(event.workspace_id, event.payload);
-      }
+      if (event.type === "agent_status") triggerAgentResync(event.workspace_id, event.payload);
     },
     [applyScopedEvent, applyWorkspacesUpdate, registry, triggerAgentResync],
   );
@@ -176,9 +180,7 @@ export function useHarnessState(): HarnessStateResult {
       onReconnect: () => void refreshAll(),
       onOwnershipConflict: () => {
         clearAll();
-        failOwnership(
-          "检测到本地 18420 端口已由另一个 Agent Harness 实例占用，当前窗口已断开连接。",
-        );
+        failOwnership(OWNERSHIP_CONFLICT_MSG);
       },
     });
     return () => handle.dispose();
@@ -212,6 +214,7 @@ export function useHarnessState(): HarnessStateResult {
     forceStopAll,
     reportError,
     effectiveActiveWorkspaces,
+    dirtyTabCount,
   );
 
   return {
@@ -235,6 +238,7 @@ export function useHarnessState(): HarnessStateResult {
     bannerError,
     apiBaseUrl: api.baseUrl,
     closeGuard,
+    setDirtyTabCount,
     refreshAll,
     hydrateWorkspace,
     applyWorkspacesUpdate,

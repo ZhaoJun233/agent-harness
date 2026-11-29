@@ -9,19 +9,23 @@ export interface DesignCdpToggleProps {
 
 export function DesignCdpToggle(props: DesignCdpToggleProps) {
   const { cdpStatus, captureWithCdp, disabled = false, onToggle } = props;
+  const cdpUnavailable = cdpStatus?.available === false;
+  const checkboxDisabled = disabled || cdpUnavailable;
+  const checked = cdpUnavailable ? false : captureWithCdp;
   return (
     <div className="flex flex-wrap items-center justify-between gap-1.5 text-3xs">
       <label
+        title={cdpUnavailable ? "未检测到本机 Edge/Chrome，CDP 截图不可用" : undefined}
         className={`inline-flex items-center gap-1.5 text-[var(--text-secondary)] ${
-          disabled
+          checkboxDisabled
             ? "cursor-not-allowed opacity-50"
             : "cursor-pointer hover:text-[var(--text-primary)]"
         }`}
       >
         <input
           type="checkbox"
-          checked={captureWithCdp}
-          disabled={disabled}
+          checked={checked}
+          disabled={checkboxDisabled}
           onChange={(e) => onToggle(e.target.checked)}
           className="h-3.5 w-3.5 rounded border-[var(--border-subtle)] accent-[var(--state-running)] disabled:cursor-not-allowed"
         />

@@ -81,12 +81,20 @@ jobs:
       - name: Verify release tag matches app version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          uv run --project backend python -B - << 'EOF'
+          uv run --project backend --frozen python -B - << 'EOF'
           import json, pathlib, tomllib
           tag_ver = "${{ github.ref_name }}".removeprefix("v")
           tauri_ver = json.loads(pathlib.Path("src-tauri/tauri.conf.json").read_text("utf-8"))["version"]
           cargo_ver = tomllib.loads(pathlib.Path("src-tauri/Cargo.toml").read_text("utf-8"))["package"]["version"]
-          assert tag_ver == tauri_ver == cargo_ver, (tag_ver, tauri_ver, cargo_ver)
+          py_ver = tomllib.loads(pathlib.Path("backend/pyproject.toml").read_text("utf-8"))["project"]["version"]
+          fe_ver = json.loads(pathlib.Path("frontend/package.json").read_text("utf-8"))["version"]
+          assert tag_ver == tauri_ver == cargo_ver == py_ver == fe_ver, (
+              tag_ver,
+              tauri_ver,
+              cargo_ver,
+              py_ver,
+              fe_ver,
+          )
           EOF
 
       - name: Install frozen Python dev dependencies for verification
@@ -104,12 +112,12 @@ jobs:
         run: uv sync --project backend --no-dev --group packaging --frozen
 
       - name: Build Python Sidecar
-        run: uv run --project backend --no-dev --group packaging python scripts/build_sidecar.py
+        run: uv run --project backend --no-dev --group packaging --frozen python scripts/build_sidecar.py
 
       - name: Smoke test packaged Sidecar
         shell: bash
         run: |
-          uv run --project backend --no-dev python -B - << 'EOF'
+          uv run --project backend --no-dev --group packaging --frozen python -B - << 'EOF'
           import json, os, pathlib, subprocess, tempfile, time, urllib.request
           bins = sorted(pathlib.Path("src-tauri/binaries").glob("agent-harness-backend-*"))
           exe = next((b for b in bins if b.stat().st_size > 1048576), None)
@@ -127,9 +135,28 @@ jobs:
                           time.sleep(0.25)
                   else:
                       raise AssertionError("Sidecar health smoke test timed out")
+                  headers = {"X-Harness-Client": "desktop-ui"}
+                  ws_req = urllib.request.Request("http://127.0.0.1:18429/api/workspaces", headers=headers)
+                  with urllib.request.urlopen(ws_req, timeout=5) as r:
+                      assert r.status == 200
+                      ws_data = json.loads(r.read())
+                  ws_id = ws_data.get("active_workspace_id")
+                  assert ws_id, ws_data
+                  cdp_req = urllib.request.Request(
+                      f"http://127.0.0.1:18429/api/workspaces/{ws_id}/preview/cdp-status",
+                      headers=headers,
+                  )
+                  with urllib.request.urlopen(cdp_req, timeout=5) as r:
+                      assert r.status == 200
+                      cdp_data = json.loads(r.read())
+                  assert isinstance(cdp_data.get("available"), bool), cdp_data
               finally:
                   proc.terminate()
-                  proc.wait(timeout=5)
+                  try:
+                      proc.wait(timeout=5)
+                  except subprocess.TimeoutExpired:
+                      proc.kill()
+                      proc.wait(timeout=5)
           EOF
 
       - name: Build Tauri installers

@@ -19,7 +19,7 @@ from core.worktree_env import ungraft_worktree_env
 from db.blackboard import BlackboardDB
 from models.errors import ErrorCode, HarnessError
 from models.requests import CreateTaskRequest, RetryTaskRequest, TaskPatch
-from models.schemas import TaskStatus
+from models.schemas import AgentSlotState, AgentStatus, TaskStatus
 
 
 class _FakeRaw:
@@ -188,6 +188,11 @@ async def test_waiting_approval_status_sync_and_ws_unsubscribe(tmp_path: Path) -
         task = await sess.board.create_task(CreateTaskRequest(title="PauseCheck", prompt="p"))
         async with BlackboardDB(repo / ".harness" / "blackboard.db") as db:
             await db.update_task(task.task_id, TaskPatch(status=TaskStatus.RUNNING))
+        await sess.slots.update_slot(
+            AgentSlotState(
+                agent_id="agent-1", status=AgentStatus.RUNNING, current_task_id=task.task_id
+            )
+        )
         check_fut = asyncio.create_task(
             client.post(
                 "/api/policy/check",

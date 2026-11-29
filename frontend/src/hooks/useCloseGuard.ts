@@ -30,6 +30,7 @@ export interface CloseGuardState {
   readonly closeConfirmOpen: boolean;
   readonly forceClosing: boolean;
   readonly activeWorkspaces: readonly ActiveWorkspaceWorkSummary[];
+  readonly dirtyTabCount: number;
   readonly cancelClose: () => void;
   readonly confirmForceClose: () => Promise<void>;
   readonly exitApp: () => Promise<void>;
@@ -39,8 +40,9 @@ export function shouldInterceptCloseRequest(
   disposed: boolean,
   hasActiveWork: boolean,
   forceClosing: boolean,
+  dirtyTabCount = 0,
 ): boolean {
-  return !disposed && (hasActiveWork || forceClosing);
+  return !disposed && (hasActiveWork || dirtyTabCount > 0 || forceClosing);
 }
 
 export interface ForceCloseDeps {
@@ -80,9 +82,14 @@ export function useCloseGuard(
   onForceStop: () => Promise<void>,
   onError?: (err: unknown) => void,
   activeWorkspaces: readonly ActiveWorkspaceWorkSummary[] = [],
+  dirtyTabCount = 0,
 ): CloseGuardState {
+  const safeDirtyCount = Math.max(0, Math.trunc(dirtyTabCount));
+  const hasPendingGuard = hasActiveWork || safeDirtyCount > 0;
   const activeRef = useRef(hasActiveWork);
   activeRef.current = hasActiveWork;
+  const dirtyRef = useRef(safeDirtyCount);
+  dirtyRef.current = safeDirtyCount;
   const forceStopRef = useRef(onForceStop);
   forceStopRef.current = onForceStop;
   const onErrorRef = useRef(onError);
@@ -93,14 +100,14 @@ export function useCloseGuard(
   const [forceClosing, setForceClosing] = useState(false);
 
   useEffect(() => {
-    if (!hasActiveWork && !forceClosing) {
+    if (!hasPendingGuard && !forceClosing) {
       setCloseConfirmOpen(false);
     }
-  }, [forceClosing, hasActiveWork]);
+  }, [forceClosing, hasPendingGuard]);
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
-      if (!activeRef.current) return;
+      if (!activeRef.current && dirtyRef.current <= 0) return;
       event.preventDefault();
       event.returnValue = "";
     };
@@ -118,7 +125,14 @@ export function useCloseGuard(
     void import("@tauri-apps/api/window")
       .then(({ getCurrentWindow }) =>
         getCurrentWindow().onCloseRequested((event) => {
-          if (!shouldInterceptCloseRequest(disposed, activeRef.current, forceClosingRef.current)) {
+          if (
+            !shouldInterceptCloseRequest(
+              disposed,
+              activeRef.current,
+              forceClosingRef.current,
+              dirtyRef.current,
+            )
+          ) {
             return;
           }
           event.preventDefault();
@@ -168,7 +182,14 @@ export function useCloseGuard(
   }, []);
 
   const exitApp = useCallback(async (): Promise<void> => {
-    if (shouldInterceptCloseRequest(false, activeRef.current, forceClosingRef.current)) {
+    if (
+      shouldInterceptCloseRequest(
+        false,
+        activeRef.current,
+        forceClosingRef.current,
+        dirtyRef.current,
+      )
+    ) {
       setCloseConfirmOpen(true);
       return;
     }
@@ -188,6 +209,7 @@ export function useCloseGuard(
     closeConfirmOpen,
     forceClosing,
     activeWorkspaces,
+    dirtyTabCount: safeDirtyCount,
     cancelClose,
     confirmForceClose,
     exitApp,

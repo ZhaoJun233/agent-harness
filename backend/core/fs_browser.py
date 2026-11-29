@@ -18,7 +18,7 @@ from models.errors import (
     HarnessError,
 )
 from models.requests import DirectoryBrowseResponse
-from models.schemas import DirectoryEntry
+from models.schemas import WIN_RESERVED_DEVICE_NAMES, DirectoryEntry
 
 SKIPPED_DIR_NAMES = frozenset({"$recycle.bin", "system volume information", "recovery", "perflogs"})
 BARE_DRIVE_RE = re.compile(r"^[a-zA-Z]:$")
@@ -28,7 +28,7 @@ HIDDEN_SYS_ATTRS = getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 2) | getattr(
     stat, "FILE_ATTRIBUTE_SYSTEM", 4
 )
 PREVIEW_BLOCKED_DIRS = frozenset({".git", ".harness"})
-SENSITIVE_EXACT = frozenset({".env", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"})
+SENSITIVE_EXACT = frozenset({".env", ".envrc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"})
 SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore")
 LANG_MAP = MappingProxyType(
     {
@@ -54,11 +54,15 @@ LANG_MAP = MappingProxyType(
 
 def is_sensitive_filename(name: str) -> bool:
     lower = name.lower()
-    if lower in SENSITIVE_EXACT or lower.startswith(".env."):
+    if lower in SENSITIVE_EXACT or lower.startswith((".env.", ".envrc.")):
         return True
     if lower.startswith(("id_rsa.", "id_ed25519.", "id_ecdsa.", "id_dsa.")):
         return True
     return lower.endswith(SENSITIVE_SUFFIXES)
+
+
+def has_sensitive_segment(parts: tuple[str, ...] | list[str]) -> bool:
+    return any(is_sensitive_filename(part) for part in parts if part)
 
 
 def infer_language(name: str) -> str:
@@ -72,22 +76,34 @@ def assert_safe_preview_segments(parts: tuple[str, ...] | list[str]) -> None:
         )
 
 
+def _is_reserved_device_name(part: str) -> bool:
+    return part.split(".", 1)[0].rstrip(" ").upper() in WIN_RESERVED_DEVICE_NAMES
+
+
 def _assert_safe_rel_parts(parts: list[str]) -> None:
     if any(":" in part for part in parts):
         raise HarnessError(ErrorCode.FORBIDDEN, "Invalid colon in path", HTTP_FORBIDDEN)
-    if os.name == "nt" and any(part.endswith((".", " ")) for part in parts):
+    if any(_is_reserved_device_name(part) for part in parts):
         raise HarnessError(
-            ErrorCode.FORBIDDEN,
-            "Trailing dot or space in path segment is not allowed",
-            HTTP_FORBIDDEN,
+            ErrorCode.FORBIDDEN, "Reserved device name in path is not allowed", HTTP_FORBIDDEN
         )
 
 
 def normalize_rel_path(raw: str) -> str:
     if "\r" in raw or "\n" in raw or "\x00" in raw:
         raise HarnessError(ErrorCode.VALIDATION_ERROR, "Invalid control character in path")
-    cleaned = raw.strip().replace("\\", "/")
-    if not cleaned or cleaned == ".":
+    if not raw.strip():
+        return ""
+    raw_slashed = raw.replace("\\", "/")
+    raw_segs = raw_slashed.split("/")
+    if any(p not in ("", ".", "..") and (p[-1] == "." or p[-1].isspace()) for p in raw_segs):
+        raise HarnessError(
+            ErrorCode.FORBIDDEN,
+            "Trailing dot or space in path segment is not allowed",
+            HTTP_FORBIDDEN,
+        )
+    cleaned = raw_slashed.strip()
+    if cleaned == ".":
         return ""
     if cleaned.startswith("/") or WINDOWS_DRIVE_RE.match(cleaned):
         raise HarnessError(ErrorCode.FORBIDDEN, "Absolute paths are not allowed", HTTP_FORBIDDEN)
@@ -185,10 +201,12 @@ def _scan_entries_sync(target: Path) -> tuple[DirectoryEntry, ...]:
 
 
 def _normalize_target(raw_path: str | None) -> Path:
+    if raw_path is not None and "\x00" in raw_path:
+        raise HarnessError(ErrorCode.VALIDATION_ERROR, "Invalid control character in path")
     if not raw_path or not raw_path.strip():
         return Path.home()
     cleaned = raw_path.strip()
-    if cleaned.startswith(("\\\\", "//")):
+    if cleaned.replace("\\", "/").startswith("//"):
         raise HarnessError(ErrorCode.VALIDATION_ERROR, "UNC network paths are not supported")
     if os.name == "nt" and BARE_DRIVE_RE.fullmatch(cleaned):
         cleaned = f"{cleaned}\\"

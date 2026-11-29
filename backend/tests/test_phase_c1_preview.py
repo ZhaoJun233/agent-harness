@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -76,33 +76,38 @@ async def test_transparent_http_proxy_auth_injection_and_redirects(tmp_path: Pat
         assert created.status_code == 200
         info = created.json()
         proxy_origin = str(info["proxy_origin"])
-        proxy_url, token = str(info["proxy_url"]), str(info["session_token"])
+        proxy_url, bridge_token = str(info["proxy_url"]), str(info["session_token"])
+        auth_token = parse_qs(urlsplit(proxy_url).query)["__harness_preview_token"][0]
+        assert auth_token != bridge_token
         cookie_name = f"{AUTH_COOKIE_NAME}_{urlsplit(proxy_origin).port or 0}"
 
         assert (await direct.get(f"{proxy_origin}/")).status_code == 403
         assert (await direct.get(f"{proxy_origin}/?__harness_preview_token=bad")).status_code == 403
+        bad_url = f"{proxy_origin}/?__harness_preview_token={bridge_token}"
+        assert (await direct.get(bad_url)).status_code == 403
 
         auth_res = await direct.get(proxy_url)
-        assert auth_res.status_code == 302
-        assert auth_res.headers["location"] == "/?view=home"
+        assert auth_res.status_code == 200
         set_cookie = auth_res.headers["set-cookie"]
-        assert f"{cookie_name}={token}" in set_cookie
+        assert f"{cookie_name}={auth_token}" in set_cookie and "Max-Age=1800" in set_cookie
         assert "HttpOnly" in set_cookie and "SameSite=Lax" in set_cookie
+        assert auth_res.headers.get("referrer-policy") == "same-origin"
+        assert BRIDGE_MARKER in auth_res.text and bridge_token in auth_res.text
+        assert auth_token not in auth_res.text
 
-        cookie_header = f"{cookie_name}={token}; app_sid=keepme"
+        cookie_header = f"{cookie_name}={auth_token}; app_sid=keepme"
         html_res = await direct.get(f"{proxy_origin}/", headers={"Cookie": cookie_header})
-        assert html_res.status_code == 200
-        assert "x-frame-options" not in html_res.headers
-        assert "frame-ancestors" not in html_res.headers.get("content-security-policy", "")
-        assert "default-src 'self'" in html_res.headers.get("content-security-policy", "")
-        assert BRIDGE_MARKER in html_res.text and token in html_res.text
+        assert html_res.status_code == 200 and "x-frame-options" not in html_res.headers
+        csp = html_res.headers.get("content-security-policy", "")
+        assert "frame-ancestors" not in csp and "default-src 'self'" in csp
+        assert BRIDGE_MARKER in html_res.text and bridge_token in html_res.text
+        assert auth_token not in html_res.text
         assert AUTH_COOKIE_NAME not in upstream.seen_http_cookies[-1]
         assert "app_sid=keepme" in upstream.seen_http_cookies[-1]
 
         json_res = await direct.get(f"{proxy_origin}/api/data", headers={"Cookie": cookie_header})
         assert json_res.status_code == 200 and json_res.json()["ok"] is True
         assert BRIDGE_MARKER not in json_res.text
-
         js_res = await direct.get(f"{proxy_origin}/asset.js", headers={"Cookie": cookie_header})
         assert js_res.status_code == 200 and js_res.text == "window.APP_BOOT = 1;"
 
@@ -110,7 +115,6 @@ async def test_transparent_http_proxy_auth_injection_and_redirects(tmp_path: Pat
             f"{proxy_origin}/redirect-internal", headers={"Cookie": cookie_header}
         )
         assert int_redir.status_code == 302 and int_redir.headers["location"] == "/done?ok=1"
-
         evil_redir = await direct.get(
             f"{proxy_origin}/redirect-evil", headers={"Cookie": cookie_header}
         )
@@ -139,13 +143,13 @@ async def test_websocket_hmr_proxy_auth_and_forwarding(tmp_path: Path) -> None:
         proxy_port = int(urlsplit(proxy_origin).port or 0)
         cookie_name = f"{AUTH_COOKIE_NAME}_{proxy_port}"
         ws_url = "ws://" + proxy_origin.removeprefix("http://") + "/hmr"
-        token = str(info["session_token"])
+        auth_token = parse_qs(urlsplit(str(info["proxy_url"])).query)["__harness_preview_token"][0]
 
         with pytest.raises((InvalidStatus, ConnectionClosed)):
             async with ws_connect(ws_url, proxy=None):
                 pass
 
-        cookie = f"{cookie_name}={token}; hmr_cookie=yes"
+        cookie = f"{cookie_name}={auth_token}; hmr_cookie=yes"
         async with ws_connect(
             ws_url, origin=Origin(proxy_origin), additional_headers={"Cookie": cookie}, proxy=None
         ) as ws:
@@ -235,14 +239,12 @@ async def test_design_note_persistence_and_sanitization(tmp_path: Path) -> None:
         assert res.status_code == 200
         body = res.json()
         assert body["rel_path"].startswith(".harness/design-notes/dn-")
-        note_file = repo / body["rel_path"]
-        assert note_file.is_file()
-        content = note_file.read_text(encoding="utf-8")
+        content = (repo / body["rel_path"]).read_text(encoding="utf-8")
         assert "SaveButton" in content and "src/App.tsx:42:8" in content
         assert "paddingTop" in content and "TypeError" in content
         term_prompt = body["terminal_prompt"]
-        assert body["rel_path"] in term_prompt
-        assert "\n" not in term_prompt and "\r" not in term_prompt
+        assert (
+            body["rel_path"] in term_prompt and "\n" not in term_prompt and "\r" not in term_prompt
+        )
         assert all(ord(ch) >= 0x20 and not (0x7F <= ord(ch) <= 0x9F) for ch in term_prompt)
-        assert len(body["task_title"]) <= 120
-        assert body["rel_path"] in body["task_prompt"]
+        assert len(body["task_title"]) <= 120 and body["rel_path"] in body["task_prompt"]

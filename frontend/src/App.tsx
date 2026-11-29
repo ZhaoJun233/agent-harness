@@ -1,10 +1,10 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { CloseConfirmModal } from "./components/CloseConfirmModal";
 import { StartupGuard } from "./components/StartupGuard";
 import { WorkbenchShell } from "./components/WorkbenchShell";
 import { useAgentAliases } from "./hooks/useAgentAliases";
 import { useHarnessActions } from "./hooks/useHarnessActions";
-import { useHarnessState } from "./hooks/useHarnessState";
+import { isSlotBusy, useHarnessState } from "./hooks/useHarnessState";
 import { useLayoutPreferences } from "./hooks/useLayoutPreferences";
 import { useThemePreference } from "./hooks/useThemePreference";
 import {
@@ -28,7 +28,13 @@ export function App() {
 
   const currentRepo = state.workspace?.repo_root ?? null;
   const aliasState = useAgentAliases(currentRepo);
-  const prefs = useWorkbenchSessionPrefs(state.presets, state.activeWorkspaceId);
+  const workspacesByIdRef = useRef(state.workspacesById);
+  workspacesByIdRef.current = state.workspacesById;
+  const isAgentRunning = useCallback((wsId: string, agentId: string): boolean => {
+    const slot = workspacesByIdRef.current[wsId]?.agents.find((a) => a.agent_id === agentId);
+    return slot !== undefined && isSlotBusy(slot);
+  }, []);
+  const prefs = useWorkbenchSessionPrefs(state.presets, state.activeWorkspaceId, isAgentRunning);
   const minPaneCount = useMemo(() => computeMinPaneCount(state.agents), [state.agents]);
   const effectivePaneCount = Math.max(prefs.paneCount, minPaneCount);
   const visibleSlots = useMemo(
@@ -55,6 +61,7 @@ export function App() {
           open={state.closeGuard.closeConfirmOpen}
           busy={state.closeGuard.forceClosing}
           activeWorkspaces={state.closeGuard.activeWorkspaces}
+          dirtyTabCount={state.closeGuard.dirtyTabCount}
           onCancel={state.closeGuard.cancelClose}
           onConfirmForceClose={state.closeGuard.confirmForceClose}
         />

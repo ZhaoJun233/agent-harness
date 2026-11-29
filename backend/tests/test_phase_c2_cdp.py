@@ -144,7 +144,8 @@ async def test_proxy_rewrite_utf8_query_and_markdown_sanitization(
         assert shot in body["terminal_prompt"] and shot in body["task_prompt"]
         md = (repo / body["rel_path"]).read_text(encoding="utf-8")
         assert "## Visual Screenshot (CDP)" in md and "## CDP Console & Network Logs" in md
-        assert "- [console] `[error] bad 'code' [31minjected`" in md
+        assert "- [console] `[error] bad 'code' injected`" in md
+        assert "\x1b" not in md and "[31m" not in md
         assert "- [network] `[Fetch] http://127.0.0.1/x: 'err' line2`" in md
 
 

@@ -29,7 +29,7 @@ from core.worktree_registration import require_released_registration
 from db.blackboard import ACTIVE_STATUSES, BlackboardDB
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 from models.requests import RemoveWorktreeResponse, TaskPatch, WorktreeDiffResponse
-from models.schemas import MergeResult, TaskStatus, WorkspaceInfo
+from models.schemas import MergeResult, TaskStatus, WorkspaceInfo, normalize_id_key
 from models.ws import TaskUpdatedEvent, WorkspaceChangedEvent
 
 
@@ -68,8 +68,13 @@ async def recover_orphaned_tasks(db: BlackboardDB, repo_root: Path | None = None
 
 async def assert_worktree_idle(db: BlackboardDB, slots: SlotRegistry, worktree_id: str) -> None:
     all_tasks = await db.list_tasks()
-    busy_tasks = {t.worktree_id for t in all_tasks if t.status in ACTIVE_STATUSES and t.worktree_id}
-    if worktree_id in (slots.active_worktree_ids | busy_tasks):
+    busy_tasks = {
+        normalize_id_key(t.worktree_id)
+        for t in all_tasks
+        if t.status in ACTIVE_STATUSES and t.worktree_id
+    }
+    active_slots = {normalize_id_key(wid) for wid in slots.active_worktree_ids}
+    if normalize_id_key(worktree_id) in (active_slots | busy_tasks):
         raise HarnessError(
             ErrorCode.CONFLICT, f"Cannot operate on active worktree: {worktree_id}", HTTP_CONFLICT
         )
@@ -116,9 +121,10 @@ class WorktreeService:
         return result
 
     async def _reconcile_removed_worktree(self, worktree_id: str) -> None:
+        wt_key = normalize_id_key(worktree_id)
         all_tasks = await self._db.list_tasks()
         for task in all_tasks:
-            if task.worktree_id == worktree_id:
+            if task.worktree_id and normalize_id_key(task.worktree_id) == wt_key:
                 patch = TaskPatch(worktree_id=None, worktree_path=None)
                 cleared = await self._db.update_task(task.task_id, patch)
                 await self._events.publish(TaskUpdatedEvent(payload=cleared))

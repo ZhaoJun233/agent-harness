@@ -66,7 +66,7 @@
 | `GET /api/workspaces/{ws_id}/file` | `desktop-ui` | Query: `path: string`, `worktree_id?: SafeIdStr` | `WorkspaceFilePreviewResponse` | 拒绝绝对路径/`..`/`:`/`.git`/`.harness`（`403`）；符号链接环或不存在返 `404`；命中 `.env*`/`id_*`/`*.pem`/`*.key` 返 `redacted: true`；上限 `512 KB` / `5000` 行；返回 `etag`（SHA-256）、`mtime_ns`、`editable` 与 `readonly_reason` |
 | `PUT /api/workspaces/{ws_id}/file` | `desktop-ui` | Body: `WriteWorkspaceFileRequest` | `WriteWorkspaceFileResponse` | 仅限覆写已有常规文本文件（不存在返 `404`）；硬阻断 `.git`/`.harness`/敏感文件/symlink/只读文件/嫁接文件（`403`）；强校验 `expected_etag` SHA-256 乐观锁（失配返 `409`，除非 `force_overwrite=true`）；上限 `1 MB` UTF-8 拒 `\x00`；同目录 `.tmp` + `fsync` + `os.replace` 原子落盘 |
 | `GET /api/workspaces/{ws_id}/worktrees/{worktree_id}/diff` | `desktop-ui` | Path: `ws_id`, `worktree_id: SafeIdStr` | `WorktreeDiffResponse` | 不存在返 `404`；基于 `base_commit` 计算并过滤 `.harness/env-links/<id>.json` 中记录的嫁接路径 |
-| `GET /api/workspaces/{ws_id}/agents/{agent_id}/diff` | `desktop-ui` | Path: `ws_id`, `agent_id: AgentIdStr` | `WorktreeDiffResponse` | **兼容别名**：若槽位未绑定 `worktree_id` 返 `404`，绑定则转发查询对应隔离区 Diff |
+| `GET /api/workspaces/{ws_id}/agents/{agent_id}/diff` | `desktop-ui` | Path: `ws_id`, `agent_id: AgentIdStr` | `WorktreeDiffResponse` | **兼容别名**：优先使用槽位已绑定的 `worktree_id`；未绑定时回退按 `target_id = agent_id` 查询对应 Worktree Diff，对应隔离区不存在再返 `404` |
 | `POST /api/workspaces/{ws_id}/worktrees/{worktree_id}/merge` | `desktop-ui` | Path: `ws_id`, `worktree_id: SafeIdStr` | `MergeResult` | 不存在返 `404`；先剥离嫁接防泄密、创建提交再执行 `git merge --no-ff`；活跃占用、指针异常或冲突均返 `409` |
 | `DELETE /api/workspaces/{ws_id}/worktrees/{worktree_id}` | `desktop-ui` | Path: `ws_id`, `worktree_id: SafeIdStr` | `RemoveWorktreeResponse` | 不存在返 `404`；活跃或被未完成子任务依赖返 `409`；校验指针、卸载内部指针并带退避清理目录后置空任务 `worktree_id` |
 
@@ -99,10 +99,12 @@
 | :--- | :---: | :--- | :--- | :--- |
 | `GET /api/workspaces/{ws_id}/preview/ports` | `desktop-ui` | 无 | `PreviewPortsResponse` | 并发轻探测常见本机开发端口（跳过 `api_port` 与自身代理端口），返回活跃地址建议 |
 | `GET /api/workspaces/{ws_id}/preview/sessions` | `desktop-ui` | 无 | `list[PreviewSessionInfo]` | 返回当前仓库已创建的活跃临时端口反向代理会话 |
-| `POST /api/workspaces/{ws_id}/preview/sessions` | `desktop-ui` | `CreatePreviewSessionRequest` | `PreviewSessionInfo` | 仅放行本机回环 `http://127.0.0.1\|localhost\|[::1]:<port>` 且禁指向 `api_port`/代理端口（违者 `403`）；全局上限 `4` 并发（超限 `409`）；独立端口透明转发 HTTP + HMR WS（按端口独立 Cookie + 严格 `Origin` 校验）并注入 Design Mode 探针 |
+| `POST /api/workspaces/{ws_id}/preview/sessions` | `desktop-ui` | `CreatePreviewSessionRequest` | `PreviewSessionInfo` | 仅放行本机回环 `http://127.0.0.1\|localhost\|[::1]:<port>` 且禁指向 `api_port`/代理端口（违者 `403`）；全局上限 `4` 并发（超限 `409`）；独立端口透明转发 HTTP + HMR WS（入口直返上游 `200` + `Set-Cookie` + `Referrer-Policy: same-origin` 并隔离 `auth_token` 与 `bridge_token`，严格 `Origin` 校验）并注入 Design Mode 探针 |
 | `DELETE /api/workspaces/{ws_id}/preview/sessions/{session_id}` | `desktop-ui` | Path: `ws_id`, `session_id: SafeIdStr` | `ClosePreviewSessionResponse` | 立即关闭代理并释放临时端口；未知或跨仓返 `404` |
-| `GET /api/workspaces/{ws_id}/preview/cdp-status` | `desktop-ui` | 无 | `CdpStatusResponse` | 探测本机预装 Edge/Chrome/Chromium 可用性（零额外安装包体量），返回 `available` / `browser_name` |
+| `GET /api/workspaces/{ws_id}/preview/cdp-status` | `desktop-ui` | 无 | `CdpStatusResponse` | 探测本机预装 Edge/Chrome/Chromium 可用性（零额外安装包体量），返回 `available` / `browser_name` / `executable_path` |
 | `POST /api/workspaces/{ws_id}/preview/design-note` | `desktop-ui` | `CreateDesignNoteRequest` | `DesignNoteResponse` | 原子落盘 `.harness/design-notes/dn-<id>.md`；可选启用 `include_screenshot` / `include_cdp_logs` 通过受 CDP `Fetch` SSRF 守护的本机 headless 浏览器截取 `.harness/design-captures/cap-<id>.png` 与 Console/Network 日志，无浏览器或超时优雅降级纯文本不阻塞 |
+
+> **预览代理鉴权与隔离说明**：前端 iframe 加载 `proxy_url` 入口（携带一次性查询参数 `auth_token`）时，代理解析校验后**直接转发并返回上游 `200` 响应**，同时下发分端口 `Set-Cookie`（`HttpOnly; SameSite=Lax`）与 `Referrer-Policy: same-origin`（规避跨站 iframe 重定向导致的 `SameSite=Lax` 拦截与入口 Token 经 `Referer` 泄漏）；注入页面的 Design Mode 桥接脚本使用独立随机生成的 `bridge_token` 与父窗口进行 `postMessage` 握手校验，与 Cookie/入口 `auth_token` 严格隔离。
 
 ---
 
@@ -160,8 +162,18 @@
 - **`WorkspaceFileEntry`**：`{ name, rel_path, is_dir, size, is_sensitive, is_ignored }`
 - **`WorkspaceFilesResponse`**：`{ root_label, worktree_id, current_rel_path, entries }`
 - **`WorkspaceFilePreviewResponse`**：`{ rel_path, worktree_id, size, line_count, is_binary, redacted, truncated, language_hint, content, etag, mtime_ns, editable, readonly_reason }`
-- **`WriteWorkspaceFileRequest`**：`{ path: NonBlankStr(<=4096), worktree_id?: OptionalSafeId, content: str(<=1MB), expected_etag?: str(<=128) | null, force_overwrite?: bool = false }`
+- **`WriteWorkspaceFileRequest`**：`{ path: NonBlankStr(<=4096), worktree_id?: SafeIdStr | null (空串拒 422), content: str(<=1MB), expected_etag?: str(<=128) | null, force_overwrite?: bool = false }`
 - **`WriteWorkspaceFileResponse`**：`{ rel_path, worktree_id, size, line_count, etag, mtime_ns }`
+- **`CreatePreviewSessionRequest`**：`{ target_url: NonBlankStr(<=2048) }`
+- **`PreviewSessionInfo`**：`{ session_id: str, workspace_id: str, target_url: str, proxy_origin: str, proxy_url: str, session_token: str, created_at: str }`（`session_token` 仅用于 `postMessage` Design Mode 桥接校验，与入口/Cookie `auth_token` 隔离）
+- **`ClosePreviewSessionResponse`**：`{ session_id: str, closed: bool = true }`
+- **`LocalPortCandidate` / `PreviewPortsResponse`**：`LocalPortCandidate { port: int, url: str, label: str }`；`PreviewPortsResponse { ports: LocalPortCandidate[] }`
+- **`CdpStatusResponse`**：`{ available: bool, browser_name: str | null = null, executable_path: str | null = null }`
+- **`DesignViewport`**：`{ width: int (0..16384), height: int (0..16384) }`
+- **`DesignBoundingRect`**：`{ x: float (-100000..100000), y: float (-100000..100000), width: float (0..100000), height: float (0..100000) }`
+- **`DesignSourceHint`**：`{ file_name: str(<=1024), line_number?: int | null, column_number?: int | null, component_name?: str(<=256) | null }`
+- **`CreateDesignNoteRequest`**：`{ page_url?: str(<=2048, 空串或合法 http/https URL) = "", viewport: DesignViewport, selector: NonBlankStr(<=2048), outer_html?: str(<=8192) = "", computed_styles?: dict[str(<=64), str(<=512)] (<=40项), bounding_rect: DesignBoundingRect, text_summary?: str(<=2000) = "", source_hint?: DesignSourceHint | null, console_errors?: str(<=1024)[] (<=20项), user_note: NonBlankStr(<=8000), session_id?: OptionalSafeId = null, include_screenshot?: bool = false, include_cdp_logs?: bool = false, scroll_x?: int (0..1000000) = 0, scroll_y?: int (0..1000000) = 0 }`
+- **`DesignNoteResponse`**：`{ note_id: str, rel_path: str, terminal_prompt: str, task_title: str, task_prompt: str, screenshot_rel_path: str | null = null, cdp_console_errors: str[], cdp_network_errors: str[], capture_status: "skipped" | "captured" | "unavailable" | "failed" = "skipped", capture_warning: str | null = null }`
 
 ---
 

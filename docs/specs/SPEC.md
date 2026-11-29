@@ -18,19 +18,19 @@ flowchart TB
 
     subgraph FE["frontend/src (React 19 + Strict TS + Tailwind v4 + Biome 2.x)"]
         direction TB
-        Comp["components/ (WorkbenchShell, Toolbar, WorkspaceSidebar, WorkspaceTree, AgentTreeRow, TaskBoard, TerminalWorkspace, RightInspectorPanel, FilePreviewPane, StartupGuard, ApprovalModal 等)"]
-        Hooks["hooks/ (useHarnessState, useHarnessSync, snapshotSync, useHarnessActions, useAgentTerminal, useWorktreeDiff, useWorkspaceFiles, useThemePreference 等)"]
-        Svc["services/ (apiClient.ts, apiErrors.ts, wsClient.ts)"]
-        Types["types/ (protocol.ts, requests.ts, diff.ts, diffPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts)"]
+        Comp["components/ (WorkbenchShell, Toolbar, BackgroundApprovalBanner, WorkspaceSidebar, WorkspaceTree, AgentTreeRow, TaskBoard, TerminalWorkspace, RightInspectorPanel, CodeEditorPane, PreviewBrowserTab, FilePreviewPane, StartupGuard, ApprovalModal 等)"]
+        Hooks["hooks/ (useMultiWorkspaceState, useHarnessState, useHarnessSync, snapshotSync, useHarnessActions, useCodeEditor, usePreviewSession, usePreviewBridge, useAgentTerminal, useWorktreeDiff, useWorkspaceFiles, useThemePreference 等)"]
+        Svc["services/ (apiTransport.ts, apiClient.ts, previewApi.ts, apiErrors.ts, wsClient.ts)"]
+        Types["types/ (protocol.ts, requests.ts, workspaces.ts, workspaceFiles.ts, editorThemes.ts, designMode.ts, designModeSchemas.ts, diff.ts, diffPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts)"]
         Comp --> Hooks --> Svc --> Types
     end
 
     subgraph BE["backend/ (Python 3.12+ + FastAPI + aiosqlite WAL + PTY)"]
         direction TB
-        API["api/ (security, deps, listener, watchdog, routes_workspace, routes_tasks, routes_agents, ws)"]
-        Core["core/ (runtime, slot_registry, board, orchestrator, task_executor, exec_gate, terminal_hub, pty_runner, worktree*, teardown_pointers, policy*, line_guard, fs_browser, workspace_files 等)"]
+        API["api/ (security, deps, listener, watchdog, routes_workspaces, routes_workspace, routes_tasks, routes_agents, routes_preview, ws)"]
+        Core["core/ (workspace_registry, workspace_session, slot_registry, board, orchestrator, task_executor, exec_gate, terminal_hub, pty_runner, worktree*, teardown_pointers, policy*, line_guard, fs_browser, workspace_files, workspace_file_write, preview_*, cdp_* 等)"]
         DB["db/ (blackboard.py, schema.py - isolation_level=None + asyncio.Lock + json_each)"]
-        Models["models/ (schemas.py, requests.py, ws.py, errors.py)"]
+        Models["models/ (schemas.py, requests.py, workspaces.py, files.py, preview.py, ws.py, errors.py)"]
         API --> Core --> DB --> Models
     end
 
@@ -55,24 +55,25 @@ agent-harness/
 ├── backend/
 │   ├── pyproject.toml
 │   ├── main.py                  # create_app 工厂 + CORS 白名单 + --parent-pid 看门狗
-│   ├── models/                  # schemas.py, requests.py, ws.py, errors.py
+│   ├── models/                  # schemas.py, requests.py, workspaces.py, files.py, preview.py, ws.py, errors.py
 │   ├── db/                      # blackboard.py, schema.py (aiosqlite WAL + BEGIN IMMEDIATE)
-│   ├── core/                    # runtime, runtime_guard, slot_registry, board, orchestrator,
-│   │                            # task_executor, exec_gate, manual_runner, lifecycle_guard,
-│   │                            # terminal_hub, pty_runner, pty_adapter, pty_stream, worktree*,
-│   │                            # teardown_pointers, env_manifest, git_ops, fs_browser,
-│   │                            # workspace_files, task_logger, policy*, line_guard, presets,
-│   │                            # compressor, events, recent_store, workspace_lock, local_endpoint
-│   ├── api/                     # security, deps, listener, watchdog, routes_workspace,
-│   │                            # routes_tasks, routes_agents, ws
+│   ├── core/                    # workspace_registry, workspace_queries, workspace_session, open_workspaces_store,
+│   │                            # runtime, runtime_guard, slot_registry, board, orchestrator, task_executor,
+│   │                            # exec_gate, manual_runner, lifecycle_guard, terminal_hub, pty_runner,
+│   │                            # pty_adapter, pty_stream, worktree*, teardown_pointers, env_manifest,
+│   │                            # git_ops, fs_browser, workspace_files, workspace_file_write, preview_*,
+│   │                            # cdp_*, task_logger, policy*, line_guard, presets, compressor, events,
+│   │                            # recent_store, workspace_lock, local_endpoint
+│   ├── api/                     # security, deps, listener, watchdog, routes_workspaces, routes_workspace,
+│   │                            # routes_tasks, routes_agents, routes_preview, ws
 │   └── tests/                   # test_architecture*.py 及各子系统单测与安全回归测试
 └── frontend/
     ├── package.json / tsconfig*.json / biome.json
     └── src/
-        ├── types/               # protocol.ts, requests.ts, diff.ts, diffPath.ts, shellPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts
-        ├── services/            # apiClient.ts, apiErrors.ts, wsClient.ts
-        ├── hooks/               # 18 个状态同步、终端保活（terminalFit）、快捷键、主题、Diff 与只读文件预览 Hook
-        └── components/          # WorkbenchShell, Toolbar, WorkspaceSidebar, TerminalWorkspace, RightInspectorPanel 等
+        ├── types/               # protocol.ts, requests.ts, workspaces.ts, workspaceFiles.ts, editorThemes.ts, designMode*.ts, diff*.ts, shellPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts
+        ├── services/            # apiTransport.ts, apiClient.ts, previewApi.ts, apiErrors.ts, wsClient.ts
+        ├── hooks/               # 27 个多仓状态同步、代码编辑、页面预览、终端保活（terminalFit）、快捷键、主题、Diff 与文件树 Hook/状态模块
+        └── components/          # WorkbenchShell, Toolbar, WorkspaceSidebar, TerminalWorkspace, RightInspectorPanel, CodeEditorPane, PreviewBrowserTab 等
 ```
 
 ## 2. 前后端 1:1 共享数据契约 (`backend/models/` ⇄ `frontend/src/types/protocol.ts`)
@@ -91,11 +92,12 @@ agent-harness/
   - `WorkspaceSummary` & `WorkspacesSnapshotResponse`: 汇总多仓常驻状态（`revision`、`workspaces`、`active_workspace_id`、`recent_workspaces`）
   - `CliPresetStatus`: `preset_id: CliPresetId`, `label: str`, `executable: str`, `available: bool`, `resolved_path: str | None`
   - `HealthResponse`: `status: Literal["ok"] = "ok"`, `app: Literal["agent-harness"] = "agent-harness"`, `workspaces_count: int = 0`, `total_active_agents: int = 0`, `active_workspace_id: str | None = None`, `active_workspace: WorkspaceInfo | None = None`, `parent_pid: int | None = None`
-  - **只读扩展文件契约**：
+  - **受控文件读写与页面预览契约**：
     - `WorkspaceFileEntry`: `name: str`, `rel_path: str`, `is_dir: bool`, `size: int = 0`, `is_sensitive: bool = False`, `is_ignored: bool = False`
     - `WorkspaceFilesResponse`: `root_label: str`, `worktree_id: str | None = None`, `current_rel_path: str = ""`, `entries: tuple[WorkspaceFileEntry, ...] = ()`
     - `WorkspaceFilePreviewResponse`: `rel_path: str`, `worktree_id: str | None = None`, `size: int`, `line_count: int`, `is_binary: bool = False`, `redacted: bool = False`, `truncated: bool = False`, `language_hint: str`, `content: str | None = None`, `etag: str | None = None`, `mtime_ns: int | None = None`, `editable: bool = False`, `readonly_reason: str | None = None`
     - `WriteWorkspaceFileRequest` / `WriteWorkspaceFileResponse`: 安全乐观锁写盘契约（`path`, `worktree_id`, `content`, `expected_etag`, `force_overwrite` -> `rel_path`, `worktree_id`, `size`, `line_count`, `etag`, `mtime_ns`）
+    - `PreviewSessionInfo` / `PreviewPortsResponse` / `CdpStatusResponse` / `CreateDesignNoteRequest` / `DesignNoteResponse`：本机回环预览代理会话、端口探测、按需本机 Edge/Chrome CDP 状态与 Design Mode 批注落盘契约（逐字段定义见 [API.md](./API.md)）
 - **WebSocket 协议**：
   - `WS /ws/terminal/{workspace_id}/{agent_id}`：按仓库与槽位双键路由，服务端推送 UTF-8 终端输出文本流（含 ANSI 序列）；前端发送 JSON 控制帧 `{"type": "input", "data": str}` 或 `{"type": "resize", "cols": int, "rows": int}`。
   - `WS /ws/events`（7 类判别联合事件，6 类业务事件均携带 `workspace_id: str`）：
@@ -136,6 +138,12 @@ agent-harness/
 | 隔离区合并 | `DELETE /api/workspaces/{ws_id}/worktrees/{id}` | `— -> RemoveWorktreeResponse` | 被未完成子任务依赖或运行中返 `409`；先拆指针再删目录，置空任务 `worktree_id` |
 | 安全网关 | `GET/POST /api/workspaces/{ws_id}/approvals*` | `ResolveApprovalRequest -> ApprovalRequest` | 首屏与重连拉取待决审批；支持任务级 `(agent_id, task_id, action_type)` 免问缓存 |
 | 安全网关 | `POST /api/policy/check` | `PolicyCheckRequest -> PolicyCheckResponse` | 全局 Hook 端点：支持可选 `workspace_id`（缺省回退聚焦仓），放行 `cli-hook` / `desktop-ui`，断连自动撤销挂起 |
+| 页面预览 | `GET /api/workspaces/{ws_id}/preview/ports` | `— -> PreviewPortsResponse` | 并发轻探测常见本机回环开发端口（跳过 `api_port` 与代理自身端口） |
+| 页面预览 | `GET /api/workspaces/{ws_id}/preview/cdp-status` | `— -> CdpStatusResponse` | 探测本机预装 Edge/Chrome/Chromium 可用性，返回 `available` / `browser_name` / `executable_path` |
+| 页面预览 | `GET /api/workspaces/{ws_id}/preview/sessions` | `— -> list[PreviewSessionInfo]` | 列出当前仓库已创建的活跃临时端口反向代理会话 |
+| 页面预览 | `POST /api/workspaces/{ws_id}/preview/sessions` | `CreatePreviewSessionRequest -> PreviewSessionInfo` | 仅放行回环 `http://127.0.0.1\|localhost\|[::1]:<port>`（全局上限 `4` 并发），入口直返 `200` + `Set-Cookie` + `Referrer-Policy: same-origin`，隔离 `auth_token` 与 `bridge_token` |
+| 页面预览 | `DELETE /api/workspaces/{ws_id}/preview/sessions/{session_id}` | `— -> ClosePreviewSessionResponse` | 立即关闭指定反向代理会话并释放临时端口；未知或跨仓返 `404` |
+| 页面预览 | `POST /api/workspaces/{ws_id}/preview/design-note` | `CreateDesignNoteRequest -> DesignNoteResponse` | 原子落盘 `.harness/design-notes/dn-<id>.md`，可选按需调用本机 headless CDP 截取 `.harness/design-captures/cap-<id>.png` 与 Console/Network 日志 |
 
 ### 3.2 共享状态总线 (`backend/db/blackboard.py`)
 - 连接初始化执行 `PRAGMA journal_mode=WAL;`、`PRAGMA busy_timeout=5000;`、`PRAGMA synchronous=NORMAL;`，采用 `isolation_level=None` + 显式 `asyncio.Lock` 串行写事务。

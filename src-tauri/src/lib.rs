@@ -98,23 +98,35 @@ fn spawn_backend_sidecar(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_shell::init())
-        .setup(|app| {
-            let (child, expected_pid, init_error, init_terminated) = if !tauri::is_dev() {
-                let pid = std::process::id();
-                match spawn_backend_sidecar(app, pid) {
-                    Ok(c) => (Some(c), Some(pid), None, false),
-                    Err(err) => (
-                        None,
-                        Some(pid),
-                        Some(format!("内置后端引擎无法启动：{err}")),
-                        true,
-                    ),
-                }
-            } else {
-                (None, None, None, false)
-            };
+    let mut builder = tauri::Builder::default().plugin(tauri_plugin_shell::init());
+    let expected_parent_pid = if !tauri::is_dev() {
+        let pid = std::process::id();
+        builder = builder.plugin(
+            tauri::plugin::Builder::<tauri::Wry, ()>::new("harness-init")
+                .js_init_script(format!("window.__HARNESS_EXPECTED_PARENT_PID__ = {pid};"))
+                .build(),
+        );
+        Some(pid)
+    } else {
+        None
+    };
+
+    builder
+        .setup(move |app| {
+            let (child, expected_pid, init_error, init_terminated) =
+                if let Some(pid) = expected_parent_pid {
+                    match spawn_backend_sidecar(app, pid) {
+                        Ok(c) => (Some(c), Some(pid), None, false),
+                        Err(err) => (
+                            None,
+                            Some(pid),
+                            Some(format!("内置后端引擎无法启动：{err}")),
+                            true,
+                        ),
+                    }
+                } else {
+                    (None, None, None, false)
+                };
             app.manage(SidecarGuard {
                 child: Mutex::new(child),
                 expected_parent_pid: expected_pid,
@@ -123,7 +135,10 @@ pub fn run() {
             });
             Ok(())
         })
-        .on_page_load(|webview, _| {
+        .on_page_load(|webview, payload| {
+            if payload.event() != tauri::webview::PageLoadEvent::Finished {
+                return;
+            }
             let app = webview.app_handle();
             let guard = app.state::<SidecarGuard>();
             if let Some(pid) = guard.expected_parent_pid {

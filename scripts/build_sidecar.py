@@ -38,6 +38,7 @@ HIDDEN_IMPORTS = (
     "uvicorn.protocols.websockets.websockets_impl",
     "uvicorn.lifespan",
     "uvicorn.lifespan.on",
+    "uvicorn.lifespan.off",
     "websockets",
     "aiosqlite",
 )
@@ -151,6 +152,11 @@ def _verify_artifact_sync(target_path: Path) -> int:
     return target_path.stat().st_size
 
 
+def _cleanup_work_dir_sync(work_dir: Path) -> None:
+    if work_dir.exists():
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
 async def build_sidecar(target_triple: str | None) -> int:
     env = _build_env()
     triple = target_triple or await detect_host_triple(env)
@@ -163,7 +169,8 @@ async def build_sidecar(target_triple: str | None) -> int:
     if importlib.util.find_spec("PyInstaller") is None:
         raise RuntimeError(
             "PyInstaller is not installed in the active Python. "
-            "Run: uv run --project backend --group packaging python scripts/build_sidecar.py"
+            "Run: uv run --project backend --no-dev --group packaging "
+            "python scripts/build_sidecar.py"
         )
     is_windows = "windows" in triple.lower()
     pyi_args = build_pyinstaller_args(triple, is_windows)
@@ -178,6 +185,7 @@ async def build_sidecar(target_triple: str | None) -> int:
     if size < MIN_BINARY_BYTES:
         print(f"[FAIL] Sidecar artifact missing or invalid: {artifact}", file=sys.stderr)
         return 1
+    await asyncio.to_thread(_cleanup_work_dir_sync, PYINSTALLER_WORK_DIR)
     size_mib = size / BYTES_PER_MIB
     print(f"[OK] Built sidecar: {artifact} ({size_mib:.2f} MiB)")
     return 0

@@ -6,12 +6,13 @@ import asyncio
 import hashlib
 import os
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from core.env_manifest import is_grafted_path_sync
 from core.fs_browser import (
     assert_safe_preview_segments,
     decode_utf8_chunk,
+    has_sensitive_segment,
     infer_language,
     map_preview_fs_error,
 )
@@ -82,13 +83,19 @@ def _build_dir_entry(
         resolved = Path(entry.path).resolve()
         if not resolved.is_relative_to(root_resolved):
             return None
+        resolved_parts = resolved.relative_to(root_resolved).parts
+        is_link = entry.is_symlink() or os.path.isjunction(entry.path)
+        if is_link:
+            assert_safe_preview_segments(resolved_parts)
         is_dir = resolved.is_dir()
+        if is_link and is_dir and has_sensitive_segment(resolved_parts):
+            return None
         size = 0 if is_dir else resolved.stat().st_size
-    except (OSError, ValueError, RuntimeError):
+    except (OSError, ValueError, RuntimeError, HarnessError):
         return None
     item_rel = f"{normalized}/{entry.name}" if normalized else entry.name
     sensitive = (not is_dir) and (
-        is_sensitive_filename(entry.name) or is_sensitive_filename(resolved.name)
+        has_sensitive_segment(item_rel.split("/")) or has_sensitive_segment(resolved_parts)
     )
     return WorkspaceFileEntry(
         name=entry.name,
@@ -150,15 +157,17 @@ def _meta_preview(
     )
 
 
-def _read_target_bytes_sync(target: Path, normalized: str) -> tuple[os.stat_result, bytes | None]:
+def _read_target_bytes_sync(
+    root_resolved: Path, target: Path, normalized: str
+) -> tuple[os.stat_result, bytes | None]:
     try:
         if not normalized or not target.exists():
             raise HarnessError(ErrorCode.NOT_FOUND, f"File not found: {normalized}", HTTP_NOT_FOUND)
         if not target.is_file():
             raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Not a regular file: {normalized}")
         st = target.stat()
-        req_name = PurePosixPath(normalized).name
-        if is_sensitive_filename(target.name) or is_sensitive_filename(req_name):
+        resolved_parts = target.relative_to(root_resolved).parts
+        if has_sensitive_segment(normalized.split("/")) or has_sensitive_segment(resolved_parts):
             return st, None
         with target.open("rb") as fh:
             return st, fh.read(MAX_PREVIEW_BYTES + 1)
@@ -181,7 +190,7 @@ def _read_file_sync(
 ) -> WorkspaceFilePreviewResponse:
     root_resolved = base_root.resolve()
     target, normalized = resolve_target_sync(root_resolved, rel_path)
-    st, raw = _read_target_bytes_sync(target, normalized)
+    st, raw = _read_target_bytes_sync(root_resolved, target, normalized)
     lang = infer_language(target.name)
     if raw is None:
         return _meta_preview("redacted", normalized, worktree_id, st, lang)

@@ -58,14 +58,7 @@ function mergeExistingSlice(
 ): WorkspaceSlice {
   return {
     ...prev,
-    summary: prev.loaded
-      ? {
-          ...summary,
-          active_agents: prev.agents.filter(isSlotBusy).length,
-          orchestrator_running: summary.orchestrator_running,
-          pending_approvals: prev.approvals.length,
-        }
-      : summary,
+    summary,
     info: prev.info
       ? {
           ...prev.info,

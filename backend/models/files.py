@@ -62,7 +62,7 @@ class WriteWorkspaceFileRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     path: Annotated[NonBlankStr, Field(max_length=MAX_FILE_PATH_LEN)]
-    worktree_id: OptionalSafeId = None
+    worktree_id: SafeIdStr | None = None
     content: str = Field(max_length=MAX_WRITE_CONTENT_CHARS)
     expected_etag: str | None = Field(default=None, max_length=MAX_ETAG_LEN)
     force_overwrite: bool = False

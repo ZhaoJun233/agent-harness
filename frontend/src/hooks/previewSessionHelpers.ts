@@ -1,68 +1,34 @@
-import { ApiError, type HarnessApiClient } from "../services/apiClient";
+import { ApiError } from "../services/apiClient";
 import {
   type CdpStatusResponse,
-  type DesignElementSelection,
   type DesignNoteResponse,
-  isLoopbackHttpUrl,
-  type LocalPortCandidate,
   type PreviewSessionInfo,
   toCreateDesignNoteRequest,
 } from "../types/designMode";
+import {
+  CLEARED_SESSION_PATCH,
+  createPreviewSessionRefs,
+  INITIAL_PREVIEW_RUNTIME,
+  type PreviewApi,
+  type PreviewFeedback,
+  type PreviewRuntimeState,
+  type PreviewSessionRefs,
+  readRecentPreviewUrls,
+  resetPreviewRefsForWorkspace,
+  saveRecentPreviewUrl,
+} from "./previewSessionState";
 
-export type PreviewApi = Pick<
-  HarnessApiClient,
-  | "probePreviewPorts"
-  | "getPreviewCdpStatus"
-  | "listPreviewSessions"
-  | "createPreviewSession"
-  | "closePreviewSession"
-  | "createDesignNote"
->;
-
-export interface PreviewFeedback {
-  readonly ok: boolean;
-  readonly text: string;
-}
-
-export interface PreviewRuntimeState {
-  readonly detectedPorts: readonly LocalPortCandidate[];
-  readonly probingPorts: boolean;
-  readonly cdpStatus: CdpStatusResponse | null;
-  readonly session: PreviewSessionInfo | null;
-  readonly connecting: boolean;
-  readonly error: string | null;
-  readonly reloadNonce: number;
-  readonly designMode: boolean;
-  readonly bridgeReady: boolean;
-  readonly selection: DesignElementSelection | null;
-  readonly consoleErrors: readonly string[];
-  readonly savingNote: boolean;
-  readonly noteFeedback: PreviewFeedback | null;
-}
-
-export const INITIAL_PREVIEW_RUNTIME: PreviewRuntimeState = {
-  detectedPorts: [],
-  probingPorts: false,
-  cdpStatus: null,
-  session: null,
-  connecting: false,
-  error: null,
-  reloadNonce: 0,
-  designMode: false,
-  bridgeReady: false,
-  selection: null,
-  consoleErrors: [],
-  savingNote: false,
-  noteFeedback: null,
-};
-
-export const CLEARED_SESSION_PATCH: Partial<PreviewRuntimeState> = {
-  session: null,
-  bridgeReady: false,
-  selection: null,
-  consoleErrors: [],
-  noteFeedback: null,
-  error: null,
+export {
+  CLEARED_SESSION_PATCH,
+  createPreviewSessionRefs,
+  INITIAL_PREVIEW_RUNTIME,
+  type PreviewApi,
+  type PreviewFeedback,
+  type PreviewRuntimeState,
+  type PreviewSessionRefs,
+  readRecentPreviewUrls,
+  resetPreviewRefsForWorkspace,
+  saveRecentPreviewUrl,
 };
 
 export type ReplaceSessionResult =
@@ -94,37 +60,20 @@ export function closeOrphanedSession(
   void api.closePreviewSession(workspaceId, result.session.session_id).catch(() => undefined);
 }
 
-const RECENT_URLS_KEY = "ah.previewUrls.v1";
-const MAX_RECENT_URLS = 6;
-
-export function readRecentPreviewUrls(): readonly string[] {
-  try {
-    const raw = window.localStorage.getItem(RECENT_URLS_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const valid = parsed.filter(
-      (item): item is string => typeof item === "string" && isLoopbackHttpUrl(item),
-    );
-    return Array.from(new Set(valid)).slice(0, MAX_RECENT_URLS);
-  } catch {
-    return [];
-  }
-}
-
-export function saveRecentPreviewUrl(prev: readonly string[], url: string): readonly string[] {
-  if (!isLoopbackHttpUrl(url)) return prev;
-  const next = [url, ...prev.filter((item) => item !== url)].slice(0, MAX_RECENT_URLS);
-  try {
-    window.localStorage.setItem(RECENT_URLS_KEY, JSON.stringify(next));
-  } catch {
-    // 忽略受限存储异常
-  }
-  return next;
-}
-
 export function formatPreviewError(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
+}
+
+export function buildConnectOutcomePatch(
+  result: ReplaceSessionResult,
+): Partial<PreviewRuntimeState> {
+  return result.ok
+    ? { ...CLEARED_SESSION_PATCH, session: result.session, connecting: false, reloadNonce: 0 }
+    : {
+        ...CLEARED_SESSION_PATCH,
+        connecting: false,
+        error: formatPreviewError(result.err, "创建预览代理会话失败"),
+      };
 }
 
 export function formatDesignNoteFeedback(res: DesignNoteResponse): PreviewFeedback {
@@ -140,25 +89,76 @@ export function formatDesignNoteFeedback(res: DesignNoteResponse): PreviewFeedba
   return { ok: true, text: `已保存设计批注：${res.rel_path}` };
 }
 
+export async function runProbePortsAndCdp(opts: {
+  readonly api: PreviewApi;
+  readonly workspaceId: string;
+  readonly needCdp: boolean;
+  readonly isStale: () => boolean;
+  readonly onCdpStatus: (status: CdpStatusResponse) => void;
+  readonly onResult: (patch: Partial<PreviewRuntimeState>) => void;
+}): Promise<void> {
+  const { api, workspaceId, needCdp, isStale, onCdpStatus, onResult } = opts;
+  onResult({ probingPorts: true });
+  if (needCdp) {
+    void api
+      .getPreviewCdpStatus(workspaceId)
+      .then((status) => {
+        if (!isStale()) onCdpStatus(status);
+      })
+      .catch(() => undefined);
+  }
+  try {
+    const res = await api.probePreviewPorts(workspaceId);
+    if (!isStale()) onResult({ detectedPorts: res.ports, probingPorts: false });
+  } catch (err) {
+    if (!isStale()) {
+      onResult({ probingPorts: false, error: formatPreviewError(err, "探测本机端口失败") });
+    }
+  }
+}
+
 export function hydrateWorkspacePreview(opts: {
   readonly api: PreviewApi;
   readonly workspaceId: string;
-  readonly isStale: () => boolean;
+  readonly isWorkspaceStale: () => boolean;
+  readonly isSessionOpStale: () => boolean;
   readonly hasSession: () => boolean;
   readonly onCdpStatus: (status: CdpStatusResponse) => void;
+  readonly onCdpError: () => void;
   readonly onRestoreSession: (session: PreviewSessionInfo) => void;
+  readonly onPortsPatch: (patch: Partial<PreviewRuntimeState>) => void;
 }): void {
-  const { api, workspaceId, isStale, hasSession, onCdpStatus, onRestoreSession } = opts;
+  const {
+    api,
+    workspaceId,
+    isWorkspaceStale,
+    isSessionOpStale,
+    hasSession,
+    onCdpStatus,
+    onCdpError,
+    onRestoreSession,
+    onPortsPatch,
+  } = opts;
+  void runProbePortsAndCdp({
+    api,
+    workspaceId,
+    needCdp: false,
+    isStale: isWorkspaceStale,
+    onCdpStatus,
+    onResult: onPortsPatch,
+  });
   void api
     .getPreviewCdpStatus(workspaceId)
     .then((status) => {
-      if (!isStale()) onCdpStatus(status);
+      if (!isWorkspaceStale()) onCdpStatus(status);
     })
-    .catch(() => undefined);
+    .catch(() => {
+      if (!isWorkspaceStale()) onCdpError();
+    });
   void api
     .listPreviewSessions(workspaceId)
     .then((sessions) => {
-      if (isStale() || hasSession()) return;
+      if (isWorkspaceStale() || isSessionOpStale() || hasSession()) return;
       const first = sessions[0];
       if (first) onRestoreSession(first);
     })

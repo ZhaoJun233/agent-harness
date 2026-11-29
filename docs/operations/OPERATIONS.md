@@ -96,7 +96,7 @@ RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
 ```
 
 - **核验序列（前序 AST 行数扫描 + 共 11 项命令步骤，全部返回 `0` 才算通过）**：
-  1. AST 物理体量扫描（[verify.py](../../scripts/verify.py) `_scan_budgets`：统一扫描 Python/TS/TSX/Rust 全库 `<= 250` 行、Python `<= 5` 形参、`<= 5` 公开方法）
+  1. AST 物理体量扫描（[verify.py](../../scripts/verify.py) `_scan_budgets`：统一扫描 `backend/` 与 `scripts/` 下 Python、`frontend/src/` 下 TS/TSX 及 `scripts/check_ts_budgets.mjs` `<= 250` 行，并检 Python `<= 5` 形参与 `<= 5` 公开方法；`src-tauri/` 下 `.rs` 文件 `<= 250` 行预算与零业务 Rust 红线在第 5 步 `pytest` 架构单测 `test_architecture_fe_rust.py` 中执行）
   2. `ruff check`（含导入分层禁令与 `ASYNC` 异步规则）
   3. `ruff format --check`（格式一致性核验）
   4. `pyright` 严格静态类型检查（`backend` 与 `scripts`）
@@ -118,7 +118,7 @@ RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
 
 - **命令**（仓库根目录）：
   ```bash
-  uv run --project backend --group packaging python scripts/build_sidecar.py
+  uv run --project backend --no-dev --group packaging python scripts/build_sidecar.py
   ```
 - **核心约束**：
   - 自动解析 `rustc -vV` 中的 host target triple 并强校验与打包 Python 位数/OS 一致（不支持跨系统交叉打包）；
@@ -145,10 +145,10 @@ RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
 
 在独立临时目录初始化测试 Git 仓库，使用空闲端口（如 `18429`）并设置隔离 `HOME`/`USERPROFILE` 启动 Sidecar 后校验：
 
-1. `GET /api/health` 返回 `200` 且 `app === "agent-harness"`；
-2. 未携带 `X-Harness-Client` 访问 `/api/workspace/files` 返回 `403`；
-3. 携带 `X-Harness-Client: desktop-ui` 访问 `/api/workspace/files` 与 `/api/workspace/file?path=README.md` 返回 `200`；
-4. 访问 `path=../outside` 返回 `403`，访问 `.env` 返回 `200` 且 `redacted: true, content: null`；
+1. `GET /api/health` 返回 `200` 且 `app === "agent-harness"`，并通过 `GET /api/workspaces`（携带 `X-Harness-Client: desktop-ui`）取得当前 `active_workspace_id`（记为 `{ws_id}`）；
+2. 未携带 `X-Harness-Client` 访问 `/api/workspaces/{ws_id}/files` 返回 `403`；
+3. 携带 `X-Harness-Client: desktop-ui` 访问 `/api/workspaces/{ws_id}/files`、`/api/workspaces/{ws_id}/file?path=README.md` 与 `/api/workspaces/{ws_id}/preview/cdp-status` 返回 `200`；
+4. 访问 `/api/workspaces/{ws_id}/file?path=../outside` 返回 `403`，访问 `/api/workspaces/{ws_id}/file?path=.env` 返回 `200` 且 `redacted: true, content: null`；
 5. 验证完成后通过系统进程树命令终止测试进程并核实测试端口释放。
 
 ---
@@ -158,7 +158,9 @@ RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
 | 数据分类 | 位置 | 备份与清理注意事项 |
 | :--- | :--- | :--- |
 | **任务队列与隔离舱状态** | `<repo_root>/.harness/blackboard.db`（WAL） | 删除任务/切换仓库前确认无运行中进程；`git exclude` 已忽略 `.harness/` |
-| **隔离舱源码与环境嫁接** | `<repo_root>/.harness/worktrees/<id>` + `.harness/env-links/<id>.json` | **严禁**对含 Junction 的目录直接执行 `rm -rf` 或资源管理器误操作前未拆指针；应优先通过 UI / `DELETE /api/worktrees/{id}` 清理 |
+| **隔离舱源码与环境嫁接** | `<repo_root>/.harness/worktrees/<id>` + `.harness/env-links/<id>.json` | **严禁**对含 Junction 的目录直接执行 `rm -rf` 或资源管理器误操作前未拆指针；应优先通过 UI / `DELETE /api/workspaces/{ws_id}/worktrees/{id}` 清理 |
+| **Design Mode 批注与 CDP 截图** | `<repo_root>/.harness/design-notes/` 与 `<repo_root>/.harness/design-captures/` | 存放可视化批注 Markdown 与按需截取的局部 PNG（单图上限 `8 MB`）；已受 `.harness/` Git exclude 忽略，可按需安全清理 |
+| **常驻打开工作区清单** | Windows `%LOCALAPPDATA%\AgentHarness\open_workspaces.json`；POSIX `~/.agent-harness/open_workspaces.json` | 跨重启持久化已挂载仓库列表（上限 `8` 仓）与聚焦路径，带 `.lock` 跨实例并发写锁；支持直接删除重建 |
 | **最近工作区索引** | Windows `%LOCALAPPDATA%\AgentHarness\recent_workspaces.json`；POSIX `~/.agent-harness/recent_workspaces.json` | 带 `.lock` 跨实例并发写锁；支持直接删除重建 |
 | **前端界面与别名偏好** | 浏览器 `localStorage` | 包含主题、左右侧栏尺寸、终端字号及按 `repo_root` 隔离的 Agent 别名 |
 

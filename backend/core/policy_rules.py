@@ -79,7 +79,10 @@ def _is_rm_root_danger(tokens: Sequence[str], segment: str) -> bool:
     rm_cmds = {"rm", "rm.exe", "rmdir", "rd", "remove-item", "ri", "del", "erase"}
     if cmd_name not in rm_cmds:
         return False
-    if cmd_name not in {"rmdir", "rd"} and not RM_RECURSIVE_RE.search(segment):
+    cmd_text = " ".join(strip_token_quotes(t) for t in tokens)
+    if cmd_name not in {"rmdir", "rd"} and not (
+        RM_RECURSIVE_RE.search(segment) or RM_RECURSIVE_RE.search(cmd_text)
+    ):
         return False
     for raw_tok in tokens[1:]:
         tok = strip_token_quotes(raw_tok)
@@ -176,9 +179,10 @@ def _match_approval_rule(
     git_hit = match_git_danger(cmd_tokens)
     if git_hit is not None:
         return git_hit
+    cmd_text = " ".join(strip_token_quotes(t) for t in cmd_tokens)
     if REMOTE_SHELL_RE.match(head) or (
         HTTP_UPLOAD_RE.match(head)
-        and UPLOAD_FLAG_RE.search(segment)
+        and (UPLOAD_FLAG_RE.search(segment) or UPLOAD_FLAG_RE.search(cmd_text))
         and not is_strict_loopback_upload(cmd_tokens, api_port)
     ):
         return "network_transfer", "External network transfer requires approval"

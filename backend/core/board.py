@@ -25,7 +25,7 @@ from models.requests import (
     TaskLogResponse,
     TaskPatch,
 )
-from models.schemas import RiskLevel, TaskSpec, TaskStatus
+from models.schemas import RiskLevel, TaskSpec, TaskStatus, normalize_id_key
 from models.ws import TaskDeletedEvent, TaskDeletedPayload, TaskUpdatedEvent
 
 
@@ -122,8 +122,10 @@ class TaskBoardService:
                 self._worktrees.repo_root, task_id
             ):
                 cleanup_wt_id = task_id
-            busy = active_worktree_ids | self._lifecycle.active_worktree_ids
-            if cleanup_wt_id and cleanup_wt_id in busy:
+            busy = {
+                normalize_id_key(wid) for wid in active_worktree_ids
+            } | self._lifecycle.active_worktree_ids
+            if cleanup_wt_id and normalize_id_key(cleanup_wt_id) in busy:
                 raise HarnessError(
                     ErrorCode.CONFLICT, f"Worktree {cleanup_wt_id} is still busy", HTTP_CONFLICT
                 )
@@ -172,8 +174,10 @@ class TaskBoardService:
                 self._worktrees.repo_root, task_id
             ):
                 cleanup_wt_id = task_id
-            busy = active_worktree_ids | self._lifecycle.active_worktree_ids
-            if cleanup_wt_id and cleanup_wt_id in busy:
+            busy = {
+                normalize_id_key(wid) for wid in active_worktree_ids
+            } | self._lifecycle.active_worktree_ids
+            if cleanup_wt_id and normalize_id_key(cleanup_wt_id) in busy:
                 raise HarnessError(
                     ErrorCode.CONFLICT,
                     f"Task {task_id} worktree is currently active",

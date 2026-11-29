@@ -78,6 +78,7 @@ export function WorkbenchModals({ state, actions, prefs, aliases }: WorkbenchMod
         open={state.closeGuard.closeConfirmOpen}
         busy={state.closeGuard.forceClosing}
         activeWorkspaces={state.closeGuard.activeWorkspaces}
+        dirtyTabCount={state.closeGuard.dirtyTabCount}
         onCancel={state.closeGuard.cancelClose}
         onConfirmForceClose={state.closeGuard.confirmForceClose}
       />

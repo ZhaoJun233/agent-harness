@@ -78,7 +78,9 @@ async def post_design_note(
                 bounding_rect=body.bounding_rect,
                 include_screenshot=body.include_screenshot,
                 include_logs=body.include_cdp_logs,
-                blocked_ports=registry.preview.blocked_ports,
+                get_blocked_ports=lambda: registry.preview.blocked_ports,
+                scroll_x=body.scroll_x,
+                scroll_y=body.scroll_y,
             ),
             registry.preview.cdp_semaphore,
         )

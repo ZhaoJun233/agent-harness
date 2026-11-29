@@ -109,23 +109,16 @@ async def _wait_with_disconnect(
 def _resolve_active_wt_root(
     body: PolicyCheckRequest, repo_root: Path, slots: tuple[AgentSlotState, ...]
 ) -> tuple[Path | None, str | None]:
-    resolved_task_id = body.task_id
+    resolved_task_id: str | None = None
     wt_root: Path | None = None
     for slot in slots:
         if slot.agent_id != body.agent_id:
             continue
-        if slot.status != AgentStatus.IDLE or resolved_task_id is None:
+        if slot.status != AgentStatus.IDLE:
             resolved_task_id = slot.current_task_id
-        if slot.worktree_path:
-            wt_root = Path(slot.worktree_path)
+            if slot.worktree_path:
+                wt_root = Path(slot.worktree_path)
         break
-    if resolved_task_id and any(
-        s.agent_id != body.agent_id
-        and s.status != AgentStatus.IDLE
-        and s.current_task_id == resolved_task_id
-        for s in slots
-    ):
-        resolved_task_id = None
     if wt_root is None and resolved_task_id:
         wt_root = repo_root / ".harness" / "worktrees" / resolved_task_id
     if wt_root is None:
@@ -163,21 +156,23 @@ async def post_policy_check(
             worktree_root=wt_root,
         )
         decision, pending = await session.policy.evaluate(subject, body.command, Path(body.cwd))
-    if decision.risk_level == RiskLevel.SAFE:
-        return PolicyCheckResponse(risk_level=RiskLevel.SAFE, allowed=True, reason=decision.reason)
-    if decision.risk_level == RiskLevel.BLOCKED or pending is None:
-        return PolicyCheckResponse(
-            risk_level=RiskLevel.BLOCKED, allowed=False, reason=decision.reason
-        )
-    resolved = await _wait_with_disconnect(request, session.policy, pending.request_id)
-    if resolved is None:
+        if decision.risk_level == RiskLevel.SAFE:
+            return PolicyCheckResponse(
+                risk_level=RiskLevel.SAFE, allowed=True, reason=decision.reason
+            )
+        if decision.risk_level == RiskLevel.BLOCKED or pending is None:
+            return PolicyCheckResponse(
+                risk_level=RiskLevel.BLOCKED, allowed=False, reason=decision.reason
+            )
+        resolved = await _wait_with_disconnect(request, session.policy, pending.request_id)
+        if resolved is None:
+            return PolicyCheckResponse(
+                risk_level=RiskLevel.REQUIRES_APPROVAL,
+                allowed=False,
+                reason="Policy check client disconnected; pending approval cancelled",
+            )
         return PolicyCheckResponse(
             risk_level=RiskLevel.REQUIRES_APPROVAL,
-            allowed=False,
-            reason="Policy check client disconnected; pending approval cancelled",
+            allowed=bool(resolved.approved),
+            reason=decision.reason,
         )
-    return PolicyCheckResponse(
-        risk_level=RiskLevel.REQUIRES_APPROVAL,
-        allowed=bool(resolved.approved),
-        reason=decision.reason,
-    )

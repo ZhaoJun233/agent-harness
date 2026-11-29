@@ -18,39 +18,33 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.listener import bind_listener
-from api.routes_agents import hook_router as agents_hook_router
-from api.routes_agents import router as agents_router
-from api.routes_preview import router as preview_router
-from api.routes_tasks import router as tasks_router
-from api.routes_workspace import router as workspace_router
-from api.routes_workspaces import public_router as workspaces_public_router
-from api.routes_workspaces import router as workspaces_router
+from api.routes_agents import hook_router as ah_router
+from api.routes_agents import router as a_router
+from api.routes_preview import router as p_router
+from api.routes_tasks import router as t_router
+from api.routes_workspace import router as w_router
+from api.routes_workspaces import public_router as wp_router
+from api.routes_workspaces import router as ws_router
 from api.security import allowed_origins_for
 from api.watchdog import default_user_data_dir as _default_user_data_dir
 from api.watchdog import default_user_workspace as _default_user_workspace
 from api.watchdog import is_dir_writable_sync as _is_dir_writable_sync
 from api.watchdog import parse_args, register_exception_handlers
-from api.ws import router as ws_router
+from api.ws import router as sock_router
 from core.local_endpoint import DEFAULT_PORT
 from core.workspace_registry import WorkspaceRegistry, clear_all_session_policies
 
-WATCHDOG_POLL_SEC = 0.25
-BIND_RETRY_TIMEOUT_SEC = 3.0
-BIND_RETRY_INTERVAL_SEC = 0.15
-GRACEFUL_SHUTDOWN_SEC = 2
-WIN_SYNCHRONIZE = 0x00100000
-WIN_WAIT_TIMEOUT = 0x00000102
-WIN_ERROR_ACCESS_DENIED = 5
-WIN_SOCKET_ACCESS_DENIED = 10013
+WATCHDOG_POLL_SEC, PS_ZOMBIE_TIMEOUT_SEC = 0.25, 1.0
+BIND_RETRY_TIMEOUT_SEC, BIND_RETRY_INTERVAL_SEC, GRACEFUL_SHUTDOWN_SEC = 3.0, 0.15, 2
+WIN_SYNCHRONIZE, WIN_WAIT_TIMEOUT = 0x00100000, 0x00000102
+WIN_ERROR_ACCESS_DENIED, WIN_SOCKET_ACCESS_DENIED = 5, 10013
 
 
 def resolve_initial_workspace(explicit: str | None, cwd: Path | None = None) -> Path:
     if explicit:
         return Path(explicit)
     candidate = cwd or Path.cwd()
-    if _is_dir_writable_sync(candidate):
-        return candidate
-    return _default_user_workspace()
+    return candidate if _is_dir_writable_sync(candidate) else _default_user_workspace()
 
 
 @functools.cache
@@ -64,8 +58,7 @@ def _get_win32_kernel32() -> ctypes.CDLL | None:
     dll.OpenProcess.restype = wintypes.HANDLE
     dll.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     dll.WaitForSingleObject.restype = wintypes.DWORD
-    dll.CloseHandle.argtypes = [wintypes.HANDLE]
-    dll.CloseHandle.restype = wintypes.BOOL
+    dll.CloseHandle.argtypes, dll.CloseHandle.restype = [wintypes.HANDLE], wintypes.BOOL
     return dll
 
 
@@ -82,38 +75,29 @@ def _is_posix_zombie_sync(pid: int) -> bool:
 
 
 def _open_win_parent_handle(parent_pid: int) -> int | None:
-    if sys.platform != "win32" or parent_pid <= 0:
+    if sys.platform != "win32" or parent_pid <= 0 or (k32 := _get_win32_kernel32()) is None:
         return None
-    kernel32 = _get_win32_kernel32()
-    if kernel32 is None:
-        return None
-    handle = int(kernel32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid))
-    return handle or None
+    return int(k32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid)) or None
 
 
 def _is_win32_parent_alive_sync(parent_pid: int, pinned_handle: int | None) -> bool | None:
-    if sys.platform != "win32":
-        return None
-    kernel32 = _get_win32_kernel32()
-    if kernel32 is None:
+    if sys.platform != "win32" or (k32 := _get_win32_kernel32()) is None:
         return None
     if pinned_handle is not None:
-        return int(kernel32.WaitForSingleObject(pinned_handle, 0)) == WIN_WAIT_TIMEOUT
-    handle = kernel32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid)
-    if not handle:
+        return int(k32.WaitForSingleObject(pinned_handle, 0)) == WIN_WAIT_TIMEOUT
+    if not (handle := k32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid)):
         return ctypes.get_last_error() == WIN_ERROR_ACCESS_DENIED
     try:
-        return int(kernel32.WaitForSingleObject(handle, 0)) == WIN_WAIT_TIMEOUT
+        return int(k32.WaitForSingleObject(handle, 0)) == WIN_WAIT_TIMEOUT
     finally:
-        kernel32.CloseHandle(handle)
+        k32.CloseHandle(handle)
 
 
 def is_parent_alive_sync(parent_pid: int, pinned_handle: int | None = None) -> bool:
     if parent_pid <= 0:
         return False
     if sys.platform == "win32":
-        win_alive = _is_win32_parent_alive_sync(parent_pid, pinned_handle)
-        if win_alive is not None:
+        if (win_alive := _is_win32_parent_alive_sync(parent_pid, pinned_handle)) is not None:
             return win_alive
     try:
         os.kill(parent_pid, 0)
@@ -124,6 +108,34 @@ def is_parent_alive_sync(parent_pid: int, pinned_handle: int | None = None) -> b
         return True
 
 
+async def _is_posix_zombie_ps(pid: int) -> bool:
+    if sys.platform == "win32" or await asyncio.to_thread(Path(f"/proc/{pid}/stat").is_file):
+        return False
+    cmd = ("ps", "-o", "stat=", "-p", str(pid))
+    pipe, devnull = asyncio.subprocess.PIPE, asyncio.subprocess.DEVNULL
+    try:
+        proc = await asyncio.create_subprocess_exec(*cmd, stdout=pipe, stderr=devnull)
+    except OSError:
+        return False
+    try:
+        async with asyncio.timeout(PS_ZOMBIE_TIMEOUT_SEC):
+            out, _ = await proc.communicate()
+    except BaseException as exc:
+        with suppress(ProcessLookupError):
+            proc.kill()
+        await asyncio.shield(proc.wait())
+        if isinstance(exc, TimeoutError):
+            return False
+        raise
+    state = out.decode("utf-8", errors="replace").strip().upper()
+    return proc.returncode == 0 and state.startswith("Z")
+
+
+async def is_parent_alive(parent_pid: int, pinned_handle: int | None = None) -> bool:
+    alive = await asyncio.to_thread(is_parent_alive_sync, parent_pid, pinned_handle)
+    return alive and not await _is_posix_zombie_ps(parent_pid)
+
+
 def create_app(
     initial_workspace: Path | None = None,
     api_port: int = DEFAULT_PORT,
@@ -132,14 +144,14 @@ def create_app(
     allow_dev_origin: bool = False,
 ) -> FastAPI:
     workspace = initial_workspace or Path.cwd()
+    origins = sorted(allowed_origins_for(allow_dev_origin))
 
     @asynccontextmanager
     async def _lifespan(app_instance: FastAPI) -> AsyncGenerator[None, None]:
         registry = WorkspaceRegistry(workspace, api_port, parent_pid, recent_store_path)
         app_instance.state.registry = registry
-        preview_origins = tuple(sorted(allowed_origins_for(allow_dev_origin)))
         try:
-            await registry.startup(preview_parent_origins=preview_origins)
+            await registry.startup(preview_parent_origins=tuple(origins))
             yield
         finally:
             await registry.shutdown()
@@ -155,20 +167,15 @@ def create_app(
     app.state.allow_dev_origin = allow_dev_origin
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=sorted(allowed_origins_for(allow_dev_origin)),
+        allow_origins=origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["Content-Type", "X-Harness-Client", "X-Harness-Parent-Pid"],
     )
     register_exception_handlers(app)
-    app.include_router(workspaces_public_router)
-    app.include_router(workspaces_router)
-    app.include_router(workspace_router)
-    app.include_router(tasks_router)
-    app.include_router(agents_router)
-    app.include_router(agents_hook_router)
-    app.include_router(preview_router)
-    app.include_router(ws_router)
+    routers = (wp_router, ws_router, w_router, t_router, a_router, ah_router, p_router, sock_router)
+    for router in routers:
+        app.include_router(router)
     return app
 
 
@@ -176,14 +183,13 @@ async def _reserve_listener(host: str, port: int, parent_pid: int | None) -> soc
     loop = asyncio.get_running_loop()
     deadline = loop.time() + BIND_RETRY_TIMEOUT_SEC
     while True:
-        if parent_pid is not None and not await asyncio.to_thread(is_parent_alive_sync, parent_pid):
+        if parent_pid is not None and not await is_parent_alive(parent_pid):
             return None
         try:
             return bind_listener(host, port)
         except OSError as exc:
-            busy = exc.errno == errno.EADDRINUSE or (
-                getattr(exc, "winerror", None) == WIN_SOCKET_ACCESS_DENIED
-            )
+            win_err = getattr(exc, "winerror", None)
+            busy = exc.errno == errno.EADDRINUSE or win_err == WIN_SOCKET_ACCESS_DENIED
             if parent_pid is None or not busy or loop.time() >= deadline:
                 raise SystemExit(f"Cannot listen on {host}:{port}: {exc}") from exc
         await asyncio.sleep(BIND_RETRY_INTERVAL_SEC)
@@ -200,8 +206,7 @@ async def _serve_with_watchdog(
         pinned = await asyncio.to_thread(_open_win_parent_handle, parent_pid)
         try:
             while not server.should_exit:
-                alive = await asyncio.to_thread(is_parent_alive_sync, parent_pid, pinned)
-                if not alive:
+                if not await is_parent_alive(parent_pid, pinned):
                     registry = getattr(getattr(config.app, "state", None), "registry", None)
                     if registry is not None:
                         with suppress(Exception):
@@ -230,17 +235,13 @@ async def _run_backend() -> None:
     with listener:
         workspace = await asyncio.to_thread(resolve_initial_workspace, args.workspace)
         recent_path = (await asyncio.to_thread(_default_user_data_dir)) / "recent_workspaces.json"
-        app = create_app(
-            workspace,
-            listener.getsockname()[1],
-            args.parent_pid,
-            recent_path,
-            allow_dev_origin=bool(getattr(args, "allow_dev_origin", False)),
-        )
-        config = uvicorn.Config(
+        allow_dev = bool(getattr(args, "allow_dev_origin", False))
+        port = listener.getsockname()[1]
+        app = create_app(workspace, port, args.parent_pid, recent_path, allow_dev)
+        cfg = uvicorn.Config(
             app, host=args.host, port=args.port, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SEC
         )
-        await _serve_with_watchdog(config, args.parent_pid, listener)
+        await _serve_with_watchdog(cfg, args.parent_pid, listener)
 
 
 if __name__ == "__main__":

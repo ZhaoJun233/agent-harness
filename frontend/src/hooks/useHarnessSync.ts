@@ -170,7 +170,6 @@ export function useHarnessSync(options: UseHarnessSyncOptions) {
             agents: next.agents,
             orchestratorRunning: next.orchestrator_running,
             autoFixEnabled: next.auto_fix_enabled,
-            loaded: true,
           });
         }
       } catch {

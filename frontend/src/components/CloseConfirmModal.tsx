@@ -4,20 +4,51 @@ interface CloseConfirmModalProps {
   readonly open: boolean;
   readonly busy: boolean;
   readonly activeWorkspaces?: readonly ActiveWorkspaceWorkSummary[];
+  readonly dirtyTabCount?: number;
   readonly onCancel: () => void;
   readonly onConfirmForceClose: () => Promise<void>;
+}
+
+function resolveCloseModalCopy(hasActiveWork: boolean, dirtyTabCount: number) {
+  const hasDirtyTabs = dirtyTabCount > 0;
+  if (hasActiveWork && hasDirtyTabs) {
+    return {
+      heading: "仍有运行中任务与未保存文件",
+      description: `当前仍有活跃终端进程，且存在 ${dirtyTabCount} 个未保存的代码编辑标签。直接关闭将强杀子进程树并放弃未保存更改。`,
+      confirmLabel: "强制停止并退出",
+    };
+  }
+  if (!hasActiveWork && hasDirtyTabs) {
+    return {
+      heading: "仍有未保存的编辑文件",
+      description: `当前仍有 ${dirtyTabCount} 个代码编辑标签存在未保存修改。直接关闭窗口将放弃这些未保存内容。`,
+      confirmLabel: "放弃修改并退出",
+    };
+  }
+  return {
+    heading: "仍有 Agent 正在执行",
+    description:
+      "当前仍有运行中、验收中或待审批的终端进程。直接关闭窗口将强杀全部受影响工作区的子进程树并中断任务。",
+    confirmLabel: "强制停止并退出",
+  };
 }
 
 export function CloseConfirmModal({
   open,
   busy,
   activeWorkspaces = [],
+  dirtyTabCount = 0,
   onCancel,
   onConfirmForceClose,
 }: CloseConfirmModalProps) {
   if (!open) return null;
 
   const totalAgents = activeWorkspaces.reduce((sum, item) => sum + item.activeAgents, 0);
+  const hasDirtyTabs = dirtyTabCount > 0;
+  const { heading, description, confirmLabel } = resolveCloseModalCopy(
+    activeWorkspaces.length > 0,
+    dirtyTabCount,
+  );
 
   return (
     <div
@@ -25,10 +56,18 @@ export function CloseConfirmModal({
       style={{ backgroundColor: "var(--overlay-scrim)" }}
     >
       <div className="w-full max-w-md rounded-2xl border border-rose-500/45 bg-[var(--bg-card)] p-5 shadow-2xl">
-        <h2 className="text-sm font-semibold text-[var(--text-primary)]">仍有 Agent 正在执行</h2>
-        <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">
-          当前仍有运行中、验收中或待审批的终端进程。直接关闭窗口将强杀全部受影响工作区的子进程树并中断任务。
-        </p>
+        <h2 className="text-sm font-semibold text-[var(--text-primary)]">{heading}</h2>
+        <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">{description}</p>
+
+        {hasDirtyTabs && (
+          <div
+            data-close-dirty-summary="true"
+            className="mt-3 flex items-center justify-between rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-2xs text-[var(--state-warning)]"
+          >
+            <span>未保存代码编辑标签</span>
+            <span className="font-mono font-semibold tabular-nums">{dirtyTabCount} 个文件</span>
+          </div>
+        )}
 
         {activeWorkspaces.length > 0 && (
           <div
@@ -79,7 +118,7 @@ export function CloseConfirmModal({
             onClick={() => void onConfirmForceClose()}
             className="rounded-lg bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
           >
-            {busy ? "正在清理..." : "强制停止并退出"}
+            {busy ? "正在清理..." : confirmLabel}
           </button>
         </div>
       </div>

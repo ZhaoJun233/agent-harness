@@ -5,6 +5,9 @@ import {
   DESIGN_MODE_CHANNEL,
   type DesignElementSelection,
   DesignElementSelectionSchema,
+  MAX_DESIGN_BOUNDING_COORD,
+  MAX_DESIGN_USER_NOTE_LEN,
+  MAX_DESIGN_VIEWPORT_DIM,
 } from "./designModeSchemas";
 
 export * from "./designModeSchemas";
@@ -90,33 +93,76 @@ export interface DesignNoteCaptureOptions {
   readonly includeCdpLogs?: boolean;
 }
 
+function clampFinite(value: number, min: number, max: number, fallback = 0): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+function sanitizeComputedStyles(raw: Readonly<Record<string, string>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= 40) break;
+    const key = k.slice(0, 64);
+    if (!key) continue;
+    out[key] = v.slice(0, 512);
+    count += 1;
+  }
+  return out;
+}
+
 export function toCreateDesignNoteRequest(
   selection: DesignElementSelection,
   userNote: string,
   extraConsoleErrors: readonly string[] = [],
   captureOptions?: DesignNoteCaptureOptions,
 ): CreateDesignNoteRequest {
+  const scrollX =
+    selection.scrollX !== undefined
+      ? clampFinite(selection.scrollX, 0, MAX_DESIGN_BOUNDING_COORD, 0)
+      : undefined;
+  const scrollY =
+    selection.scrollY !== undefined
+      ? clampFinite(selection.scrollY, 0, MAX_DESIGN_BOUNDING_COORD, 0)
+      : undefined;
   return {
-    page_url: selection.pageUrl,
+    page_url: selection.pageUrl.slice(0, 2048),
     viewport: {
-      width: Math.max(0, Math.round(selection.viewport.width)),
-      height: Math.max(0, Math.round(selection.viewport.height)),
+      width: Math.round(clampFinite(selection.viewport.width, 1, MAX_DESIGN_VIEWPORT_DIM, 1)),
+      height: Math.round(clampFinite(selection.viewport.height, 1, MAX_DESIGN_VIEWPORT_DIM, 1)),
     },
-    selector: selection.selector,
-    outer_html: selection.outerHtml,
-    computed_styles: { ...selection.computedStyles },
-    bounding_rect: { ...selection.boundingRect },
-    text_summary: selection.textSummary,
+    selector: selection.selector.slice(0, 2048),
+    outer_html: selection.outerHtml.slice(0, 8192),
+    computed_styles: sanitizeComputedStyles(selection.computedStyles),
+    bounding_rect: {
+      x: clampFinite(
+        selection.boundingRect.x,
+        -MAX_DESIGN_BOUNDING_COORD,
+        MAX_DESIGN_BOUNDING_COORD,
+      ),
+      y: clampFinite(
+        selection.boundingRect.y,
+        -MAX_DESIGN_BOUNDING_COORD,
+        MAX_DESIGN_BOUNDING_COORD,
+      ),
+      width: clampFinite(selection.boundingRect.width, 0, MAX_DESIGN_BOUNDING_COORD),
+      height: clampFinite(selection.boundingRect.height, 0, MAX_DESIGN_BOUNDING_COORD),
+    },
+    text_summary: selection.textSummary.slice(0, 2000),
     source_hint: selection.sourceHint
       ? {
-          file_name: selection.sourceHint.fileName,
+          file_name: selection.sourceHint.fileName.slice(0, 1024),
           line_number: selection.sourceHint.lineNumber,
           column_number: selection.sourceHint.columnNumber,
-          component_name: selection.sourceHint.componentName,
+          component_name: selection.sourceHint.componentName?.slice(0, 256) ?? null,
         }
       : null,
-    console_errors: mergeConsoleErrors(selection.consoleErrors, extraConsoleErrors),
-    user_note: userNote.trim(),
+    console_errors: mergeConsoleErrors(selection.consoleErrors, extraConsoleErrors).map((item) =>
+      item.slice(0, 1024),
+    ),
+    user_note: userNote.trim().slice(0, MAX_DESIGN_USER_NOTE_LEN),
+    ...(scrollX !== undefined ? { scroll_x: scrollX } : {}),
+    ...(scrollY !== undefined ? { scroll_y: scrollY } : {}),
     ...(captureOptions?.sessionId !== undefined ? { session_id: captureOptions.sessionId } : {}),
     ...(captureOptions?.includeScreenshot !== undefined
       ? { include_screenshot: captureOptions.includeScreenshot }

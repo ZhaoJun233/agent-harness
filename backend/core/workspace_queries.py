@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from pathlib import Path
 from typing import Protocol
 
 from core.git_ops import resolve_git_toplevel
+from core.open_workspaces_store import workspace_id_for_resolved
 from core.recent_store import load_recent_workspaces
 from core.runtime_guard import MAX_RECENT_WORKSPACES, merge_recent_snapshot
 from core.workspace_session import WorkspaceSession
@@ -85,13 +87,35 @@ def resolve_hook_session(
     return next((s for s in registry.sessions if s.workspace_id == target_id), None)
 
 
+UNC_PATH_PREFIXES = ("\\\\", "//", "\\/", "/\\")
+
+
+def _reject_unc_path(path: Path) -> None:
+    raw = str(path)
+    if raw.startswith(UNC_PATH_PREFIXES):
+        raise HarnessError(
+            ErrorCode.VALIDATION_ERROR, f"UNC network workspace path is not allowed: {raw}"
+        )
+
+
 async def resolve_existing_root(candidate: Path) -> Path:
+    _reject_unc_path(candidate)
     resolved = await asyncio.to_thread(candidate.resolve)
+    _reject_unc_path(resolved)
     if not await asyncio.to_thread(resolved.is_dir):
         raise HarnessError(
             ErrorCode.NOT_FOUND, f"Workspace directory not found: {resolved}", HTTP_NOT_FOUND
         )
     return await resolve_git_toplevel(resolved) or resolved
+
+
+async def resolve_unique_saved_roots(saved_roots: tuple[str, ...]) -> dict[str, Path]:
+    deduped: dict[str, Path] = {}
+    for raw in saved_roots:
+        with suppress(HarnessError, OSError):
+            resolved = await resolve_existing_root(Path(raw))
+            deduped.setdefault(workspace_id_for_resolved(resolved), resolved)
+    return deduped
 
 
 async def shutdown_sessions(sessions: list[WorkspaceSession]) -> None:

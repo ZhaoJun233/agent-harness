@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import sys
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -28,7 +29,7 @@ class EnvManifest(BaseModel):
 
 def is_private_env_name(name: str) -> bool:
     lower = name.lower()
-    is_env = lower == ".env" or lower.startswith(".env.")
+    is_env = lower in {".env", ".envrc"} or lower.startswith((".env.", ".envrc."))
     return is_env and not lower.endswith(PUBLIC_ENV_SUFFIXES)
 
 
@@ -73,7 +74,7 @@ def read_manifest_sync(manifest_file: Path) -> tuple[EnvManifest, bool]:
 
 def _path_key(rel: str) -> str:
     cleaned = rel.strip().replace("\\", "/").strip("/")
-    return cleaned.casefold() if os.name == "nt" else cleaned
+    return cleaned.casefold() if (os.name == "nt" or sys.platform == "darwin") else cleaned
 
 
 def _is_fallback_grafted_key(target_key: str) -> bool:

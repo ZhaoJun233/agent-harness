@@ -8,7 +8,8 @@ import { StatusDot } from "./StatusDot";
 export interface PreviewBrowserTabProps {
   readonly preview: PreviewSessionHandle;
   readonly hasWorkspace: boolean;
-  readonly onInsertSnippetToTerminal?: (text: string) => void;
+  readonly focusedTerminalRunning?: boolean;
+  readonly onInsertSnippetToTerminal?: (text: string) => unknown;
   readonly onCreateDesignTask?: (title: string, prompt: string) => void;
 }
 
@@ -162,6 +163,7 @@ export function PreviewBrowserTab(props: PreviewBrowserTabProps) {
           noteFeedback={preview.noteFeedback}
           cdpStatus={preview.cdpStatus}
           captureWithCdp={preview.captureWithCdp}
+          focusedTerminalRunning={props.focusedTerminalRunning}
           onToggleCaptureWithCdp={preview.setCaptureWithCdp}
           onNavigate={preview.navigateHierarchy}
           onClear={preview.clearSelection}
