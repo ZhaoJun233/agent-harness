@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import os
 import signal
 import sys
@@ -97,8 +98,10 @@ def _spawn_raw_sync(
         )
         return raw  # type: ignore[return-value]
     raw = ptyprocess.PtyProcessUnicode.spawn(  # type: ignore[attr-defined]
-        cmd_list, cwd=str(cwd), env=dict(env), dimensions=(rows, cols), codec_errors="replace"
+        cmd_list, cwd=str(cwd), env=dict(env), dimensions=(rows, cols)
     )
+    raw.codec_errors = "replace"
+    raw.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     return raw  # type: ignore[return-value]
 
 

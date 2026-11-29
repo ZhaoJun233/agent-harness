@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import core.pty_adapter as pty_adapter_mod
 from core.line_guard import LineInputGuard
 from core.policy_rules import evaluate_command
 from core.pty_adapter import PtyAdapter
@@ -107,3 +110,65 @@ async def test_pty_spawn_cancellation_cleans_up_aborted_process(
     with pytest.raises(asyncio.CancelledError):
         await task
     assert killed_pids == [43210]
+
+
+@pytest.mark.asyncio
+async def test_posix_spawn_configures_incremental_replace_decoder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    captured_kwargs: dict[str, object] = {}
+    spawned: list[_FakePosixPty] = []
+
+    class _FakePosixPty:
+        pid, exitstatus = 1234, None
+        codec_errors = "strict"
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
+
+        def read(self, size: int = 1024) -> str:
+            return ""
+
+        def write(self, s: str) -> object:
+            return len(s)
+
+        def setwinsize(self, rows: int, cols: int) -> None:
+            return None
+
+        def wait(self) -> int:
+            return 0
+
+        def close(self, force: bool = True) -> None:
+            return None
+
+    class _FakePtyUnicode:
+        @classmethod
+        def spawn(
+            cls,
+            argv: list[str],
+            cwd: str | None = None,
+            env: dict[str, str] | None = None,
+            dimensions: tuple[int, int] = (24, 80),
+        ) -> _FakePosixPty:
+            captured_kwargs.update({"argv": argv, "cwd": cwd, "env": env, "dimensions": dimensions})
+            inst = _FakePosixPty()
+            spawned.append(inst)
+            return inst
+
+    monkeypatch.setattr(pty_adapter_mod.sys, "platform", "linux")
+    monkeypatch.setattr(
+        pty_adapter_mod,
+        "ptyprocess",
+        SimpleNamespace(PtyProcessUnicode=_FakePtyUnicode),
+        raising=False,
+    )
+    adapter = PtyAdapter()
+    await adapter.spawn(["echo", "hi"], tmp_path, {"A": "1"}, dims=(30, 100))
+    assert captured_kwargs["dimensions"] == (30, 100)
+    assert len(spawned) == 1
+    raw = spawned[0]
+    assert raw.codec_errors == "replace"
+    assert isinstance(raw.decoder, codecs.IncrementalDecoder)
+    assert raw.decoder.decode(b"\xff", final=False) == "\ufffd"
+    utf8_zh = "中".encode()
+    assert raw.decoder.decode(utf8_zh[:1], final=False) == ""
+    assert raw.decoder.decode(utf8_zh[1:], final=False) == "中"
+    await adapter.close_and_wait()

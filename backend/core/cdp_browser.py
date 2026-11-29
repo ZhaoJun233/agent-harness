@@ -27,9 +27,9 @@ SIGTERM_GRACE_SEC, PROC_WAIT_TIMEOUT_SEC, KILLER_REAP_TIMEOUT_SEC = 0.3, 3.0, 1.
 MIN_PORT, MAX_PORT, MIN_DEVTOOLS_LINES = 1, 65535, 2
 
 WIN_BROWSER_CANDIDATES: tuple[tuple[str, tuple[str, ...], str], ...] = (
-    ("Microsoft Edge", ("msedge", "msedge.exe"), r"Microsoft\Edge\Application\msedge.exe"),
-    ("Google Chrome", ("chrome", "chrome.exe"), r"Google\Chrome\Application\chrome.exe"),
-    ("Chromium", ("chromium", "chromium.exe"), r"Chromium\Application\chrome.exe"),
+    ("Microsoft Edge", ("msedge", "msedge.exe"), "Microsoft/Edge/Application/msedge.exe"),
+    ("Google Chrome", ("chrome", "chrome.exe"), "Google/Chrome/Application/chrome.exe"),
+    ("Chromium", ("chromium", "chromium.exe"), "Chromium/Application/chrome.exe"),
 )
 WIN_ROOT_ENV_VARS: tuple[str, ...] = ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData")
 MAC_BROWSER_CANDIDATES: tuple[tuple[str, tuple[str, ...]], ...] = (
