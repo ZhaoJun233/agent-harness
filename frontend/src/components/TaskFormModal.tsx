@@ -47,8 +47,8 @@ export function TaskFormModal({
       setVerifyCmd(mode.task.verify_cmd ?? "");
       setDependsOn([...mode.task.depends_on]);
     } else {
-      setTitle("");
-      setPrompt("");
+      setTitle(mode.initialTitle ?? "");
+      setPrompt(mode.initialPrompt ?? "");
       setVerifyCmd("");
       setDependsOn([]);
     }

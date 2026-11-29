@@ -7,6 +7,7 @@ import { SLOT_IDS } from "../hooks/useWorkbenchLayout";
 import type { WorkbenchSessionPrefs } from "../hooks/useWorkbenchSessionPrefs";
 import type { DiffDrawerTarget } from "../hooks/useWorktreeDiff";
 import type { AgentSlotState } from "../types/protocol";
+import { PreviewBrowserTab } from "./PreviewBrowserTab";
 import { RightInspectorPanel } from "./RightInspectorPanel";
 import { TerminalWorkspace } from "./TerminalWorkspace";
 import { Toolbar } from "./Toolbar";
@@ -172,6 +173,14 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
               compact={ctrl.effectiveRightPanelWidth < 520}
               onInsertToTerminal={prefs.insertPathToTerminal}
               onInsertSnippetToTerminal={prefs.insertSnippetToTerminal}
+            />
+          }
+          previewTabContent={
+            <PreviewBrowserTab
+              preview={ctrl.previewSession}
+              hasWorkspace={state.activeWorkspaceId !== null}
+              onInsertSnippetToTerminal={prefs.insertSnippetToTerminal}
+              onCreateDesignTask={ctrl.openDesignTask}
             />
           }
           onChangeWidth={ctrl.changeRightPanelWidth}

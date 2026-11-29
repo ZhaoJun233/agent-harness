@@ -10,7 +10,7 @@ import { formatDiffLineRef } from "../types/shellPath";
 import { DiffFileSidebar } from "./DiffFileSidebar";
 import { DiffFileViewer, fileAnchorId, type SendDiffLineHandler } from "./DiffFileViewer";
 import { InspectorHeader } from "./InspectorHeader";
-import { StatusDot } from "./StatusDot";
+import { InspectorTabBar } from "./InspectorTabBar";
 
 export interface RightInspectorPanelProps {
   readonly open: boolean;
@@ -22,6 +22,7 @@ export interface RightInspectorPanelProps {
   readonly aliases: Readonly<Record<string, string>>;
   readonly wideView?: boolean;
   readonly filesTabContent?: ReactNode;
+  readonly previewTabContent?: ReactNode;
   readonly onChangeWidth: (width: number) => void;
   readonly onChangeTab: (tab: InspectorTab) => void;
   readonly onToggleWideView?: () => void;
@@ -37,6 +38,7 @@ function InspectorBody(opts: {
   readonly loading: boolean;
   readonly compact: boolean;
   readonly filesTabContent?: ReactNode;
+  readonly previewTabContent?: ReactNode;
   readonly parsedFiles: readonly ParsedDiffFile[];
   readonly logText: string;
   readonly selectedFileId: string | null;
@@ -48,6 +50,15 @@ function InspectorBody(opts: {
       opts.filesTabContent ?? (
         <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
           工作区代码编辑与文件浏览尚未挂载。
+        </div>
+      )
+    );
+  }
+  if (opts.activeTab === "preview") {
+    return (
+      opts.previewTabContent ?? (
+        <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
+          本地页面预览尚未挂载。
         </div>
       )
     );
@@ -134,15 +145,6 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
     onChangeTab("diff");
     document.getElementById(fileAnchorId(fileId))?.scrollIntoView({ behavior: "smooth" });
   };
-  const tabs = [
-    { id: "files", label: "代码编辑", disabled: false },
-    {
-      id: "diff",
-      label: `变更 Diff (${diff.parsedFiles.length})`,
-      disabled: !diff.activeWorktreeId && activeTab !== "diff",
-    },
-    { id: "log", label: "运行日志", disabled: !target?.taskId && activeTab !== "log" },
-  ] as const;
 
   return (
     <aside
@@ -168,26 +170,14 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
         onReload={diff.reload}
         onClose={props.onClose}
       />
-      <div className="flex items-center gap-1 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5 text-xs">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            disabled={tab.disabled}
-            onClick={() => onChangeTab(tab.id)}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-2xs font-medium transition ${
-              activeTab === tab.id
-                ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-            } disabled:cursor-not-allowed disabled:opacity-45`}
-          >
-            <span>{tab.label}</span>
-            {tab.id === "log" && hasLogWarning && (
-              <StatusDot tone="warning" sizeClass="h-1.5 w-1.5" label="日志含警告" />
-            )}
-          </button>
-        ))}
-      </div>
+      <InspectorTabBar
+        activeTab={activeTab}
+        diffFileCount={diff.parsedFiles.length}
+        hasWorktree={Boolean(diff.activeWorktreeId)}
+        hasTask={Boolean(target?.taskId)}
+        hasLogWarning={hasLogWarning}
+        onChangeTab={onChangeTab}
+      />
       {diff.feedback && (
         <div
           className={`border-b px-4 py-1.5 text-2xs ${
@@ -205,6 +195,7 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
           loading={diff.loading}
           compact={width < 520}
           filesTabContent={props.filesTabContent}
+          previewTabContent={props.previewTabContent}
           parsedFiles={diff.parsedFiles}
           logText={diff.logText}
           selectedFileId={selectedFileId}
@@ -212,7 +203,7 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
           onSendDiffLine={onSendDiffLine}
         />
       </div>
-      {diff.activeWorktreeId && (
+      {diff.activeWorktreeId && activeTab !== "preview" && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-4 py-2.5">
           <span className="text-2xs text-[var(--text-secondary)] tabular-nums">
             {`将合并至当前分支：${targetBranch ?? "HEAD"}（${diff.parsedFiles.length} 文件，+${totalAdd} -${totalDel}）`}

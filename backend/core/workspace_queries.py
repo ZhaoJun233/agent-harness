@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 from typing import Protocol
 
+from core.git_ops import resolve_git_toplevel
 from core.recent_store import load_recent_workspaces
 from core.runtime_guard import MAX_RECENT_WORKSPACES, merge_recent_snapshot
 from core.workspace_session import WorkspaceSession
@@ -82,3 +83,16 @@ def resolve_hook_session(
     if not target_id:
         return None
     return next((s for s in registry.sessions if s.workspace_id == target_id), None)
+
+
+async def resolve_existing_root(candidate: Path) -> Path:
+    resolved = await asyncio.to_thread(candidate.resolve)
+    if not await asyncio.to_thread(resolved.is_dir):
+        raise HarnessError(
+            ErrorCode.NOT_FOUND, f"Workspace directory not found: {resolved}", HTTP_NOT_FOUND
+        )
+    return await resolve_git_toplevel(resolved) or resolved
+
+
+async def shutdown_sessions(sessions: list[WorkspaceSession]) -> None:
+    await asyncio.gather(*(s.shutdown() for s in sessions), return_exceptions=True)

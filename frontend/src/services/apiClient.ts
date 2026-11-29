@@ -50,6 +50,7 @@ import {
 } from "../types/workspaces";
 import { ApiError, type ClientErrorCode } from "./apiErrors";
 import { createTransport, DEFAULT_API_BASE_URL } from "./apiTransport";
+import { createPreviewApi } from "./previewApi";
 
 export { ApiError, type ClientErrorCode, DEFAULT_API_BASE_URL };
 
@@ -58,11 +59,13 @@ function wsPath(wsId: string, suffix: string): string {
 }
 
 export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
-  const { baseUrl: base, checkHealth, get, post, put, del } = createTransport(baseUrl);
+  const transport = createTransport(baseUrl);
+  const { baseUrl: base, checkHealth, get, post, put, del } = transport;
 
   return {
     baseUrl: base,
     checkHealth,
+    ...createPreviewApi(transport),
     browseDirectory: (path?: string): Promise<DirectoryBrowseResponse> => {
       const qs = path ? `?path=${encodeURIComponent(path)}` : "";
       return get(`/api/workspace/browse${qs}`, DirectoryBrowseResponseSchema);

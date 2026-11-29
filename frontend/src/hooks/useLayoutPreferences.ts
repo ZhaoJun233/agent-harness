@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 
 const LAYOUT_PREFS_KEY = "ah.layoutPrefs.v1";
 
-export type InspectorTab = "files" | "diff" | "log";
+export type InspectorTab = "files" | "diff" | "log" | "preview";
 export type TerminalViewMode = "grid" | "tabs";
 
 export interface LayoutPreferences {
@@ -80,7 +80,7 @@ function readBool(val: unknown, fallback: boolean): boolean {
 }
 
 function readTab(val: unknown): InspectorTab {
-  return val === "files" || val === "diff" || val === "log" ? val : "diff";
+  return val === "files" || val === "diff" || val === "log" || val === "preview" ? val : "diff";
 }
 
 function readLayoutPrefs(): LayoutPreferences {

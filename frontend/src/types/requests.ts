@@ -27,7 +27,11 @@ export {
 } from "./workspaces";
 
 export type TaskFormMode =
-  | { readonly kind: "create" }
+  | {
+      readonly kind: "create";
+      readonly initialTitle?: string;
+      readonly initialPrompt?: string;
+    }
   | { readonly kind: "retry"; readonly task: TaskSpec };
 
 function validateCustomCmdRule(

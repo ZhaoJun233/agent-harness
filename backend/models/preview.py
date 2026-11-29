@@ -1,0 +1,125 @@
+"""内置浏览器预览代理会话与 Design Mode 批注契约模型。"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from models.schemas import NonBlankStr
+
+MAX_URL_LEN = 2048
+MAX_VIEWPORT_DIM = 16384
+MAX_FILE_NAME_LEN = 1024
+MAX_COMPONENT_NAME_LEN = 256
+MAX_OUTER_HTML_LEN = 8192
+MAX_TEXT_SUMMARY_LEN = 2000
+MAX_USER_NOTE_LEN = 8000
+MAX_CONSOLE_ERRORS = 20
+MAX_CONSOLE_ERROR_ITEM_LEN = 1024
+MAX_COMPUTED_STYLE_ENTRIES = 40
+MAX_STYLE_KEY_LEN = 64
+MAX_STYLE_VALUE_LEN = 512
+
+
+class CreatePreviewSessionRequest(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    target_url: Annotated[NonBlankStr, Field(max_length=MAX_URL_LEN)]
+
+
+class PreviewSessionInfo(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    session_id: str
+    workspace_id: str
+    target_url: str
+    proxy_origin: str
+    proxy_url: str
+    session_token: str
+    created_at: str
+
+
+class ClosePreviewSessionResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    session_id: str
+    closed: bool = True
+
+
+class LocalPortCandidate(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    port: int
+    url: str
+    label: str
+
+
+class PreviewPortsResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    ports: tuple[LocalPortCandidate, ...] = ()
+
+
+class DesignViewport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    width: int = Field(ge=0, le=MAX_VIEWPORT_DIM)
+    height: int = Field(ge=0, le=MAX_VIEWPORT_DIM)
+
+
+class DesignBoundingRect(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    x: float = Field(allow_inf_nan=False)
+    y: float = Field(allow_inf_nan=False)
+    width: float = Field(allow_inf_nan=False)
+    height: float = Field(allow_inf_nan=False)
+
+
+class DesignSourceHint(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    file_name: str = Field(max_length=MAX_FILE_NAME_LEN)
+    line_number: int | None = None
+    column_number: int | None = None
+    component_name: str | None = Field(default=None, max_length=MAX_COMPONENT_NAME_LEN)
+
+
+class CreateDesignNoteRequest(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    page_url: Annotated[NonBlankStr, Field(max_length=MAX_URL_LEN)]
+    viewport: DesignViewport
+    selector: Annotated[NonBlankStr, Field(max_length=MAX_URL_LEN)]
+    outer_html: str = Field(default="", max_length=MAX_OUTER_HTML_LEN)
+    computed_styles: dict[str, str] = Field(default_factory=dict)
+    bounding_rect: DesignBoundingRect
+    text_summary: str = Field(default="", max_length=MAX_TEXT_SUMMARY_LEN)
+    source_hint: DesignSourceHint | None = None
+    console_errors: tuple[Annotated[str, Field(max_length=MAX_CONSOLE_ERROR_ITEM_LEN)], ...] = (
+        Field(default=(), max_length=MAX_CONSOLE_ERRORS)
+    )
+    user_note: Annotated[NonBlankStr, Field(max_length=MAX_USER_NOTE_LEN)]
+
+    @field_validator("computed_styles")
+    @classmethod
+    def _validate_computed_styles(cls, value: dict[str, str]) -> dict[str, str]:
+        if len(value) > MAX_COMPUTED_STYLE_ENTRIES:
+            raise ValueError(f"computed_styles exceeds {MAX_COMPUTED_STYLE_ENTRIES} entries")
+        for key, item in value.items():
+            if len(key) > MAX_STYLE_KEY_LEN:
+                raise ValueError(f"computed_styles key exceeds {MAX_STYLE_KEY_LEN} chars")
+            if len(item) > MAX_STYLE_VALUE_LEN:
+                raise ValueError(f"computed_styles value exceeds {MAX_STYLE_VALUE_LEN} chars")
+        return value
+
+
+class DesignNoteResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    note_id: str
+    rel_path: str
+    terminal_prompt: str
+    task_title: str
+    task_prompt: str

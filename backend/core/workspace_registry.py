@@ -7,7 +7,6 @@ from contextlib import suppress
 from pathlib import Path
 
 from core.events import EventBus
-from core.git_ops import resolve_git_toplevel
 from core.local_endpoint import DEFAULT_PORT
 from core.open_workspaces_store import (
     MAX_OPEN_WORKSPACES,
@@ -17,22 +16,17 @@ from core.open_workspaces_store import (
     save_open_workspaces,
     workspace_id_for_resolved,
 )
+from core.preview_proxy import PreviewProxyManager
 from core.recent_store import load_recent_workspaces, record_recent_workspace
 from core.runtime_guard import MAX_RECENT_WORKSPACES, await_uninterruptible
 from core.workspace_queries import (
-    build_health_response as build_health_response,
-)
-from core.workspace_queries import (
-    build_workspaces_snapshot as build_workspaces_snapshot,
-)
-from core.workspace_queries import (
-    clear_all_session_policies as clear_all_session_policies,
-)
-from core.workspace_queries import (
-    get_session_or_404 as get_session_or_404,
-)
-from core.workspace_queries import (
-    resolve_hook_session as resolve_hook_session,
+    build_health_response,
+    build_workspaces_snapshot,
+    clear_all_session_policies,
+    get_session_or_404,
+    resolve_existing_root,
+    resolve_hook_session,
+    shutdown_sessions,
 )
 from core.workspace_session import WorkspaceSession
 from core.worktree_service import resolve_effective_root
@@ -40,18 +34,14 @@ from models.errors import HTTP_CONFLICT, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.workspaces import CloseWorkspaceResponse, WorkspacesSnapshotResponse
 from models.ws import WorkspacesChangedEvent
 
-
-async def _resolve_existing_root(candidate: Path) -> Path:
-    resolved = await asyncio.to_thread(candidate.resolve)
-    if not await asyncio.to_thread(resolved.is_dir):
-        raise HarnessError(
-            ErrorCode.NOT_FOUND, f"Workspace directory not found: {resolved}", HTTP_NOT_FOUND
-        )
-    return await resolve_git_toplevel(resolved) or resolved
-
-
-async def _shutdown_sessions(sessions: list[WorkspaceSession]) -> None:
-    await asyncio.gather(*(s.shutdown() for s in sessions), return_exceptions=True)
+__all__ = (
+    "WorkspaceRegistry",
+    "build_health_response",
+    "build_workspaces_snapshot",
+    "clear_all_session_policies",
+    "get_session_or_404",
+    "resolve_hook_session",
+)
 
 
 class WorkspaceRegistry:
@@ -66,10 +56,15 @@ class WorkspaceRegistry:
         self._parent_pid, self._recent_store_path = parent_pid, recent_store_path
         self._open_store_path = open_store_path_for(recent_store_path)
         self._events, self._lock = EventBus(), asyncio.Lock()
+        self._preview = PreviewProxyManager(api_port=api_port)
         self._sessions: dict[str, WorkspaceSession] = {}
         self._active_id: str | None = None
         self._recent: list[str] = []
         self._revision = 0
+
+    @property
+    def preview(self) -> PreviewProxyManager:
+        return self._preview
 
     @property
     def parent_pid(self) -> int | None:
@@ -122,7 +117,7 @@ class WorkspaceRegistry:
         resolved_roots: list[tuple[str, Path]] = []
         for raw in saved_roots:
             with suppress(HarnessError, OSError):
-                resolved = await _resolve_existing_root(Path(raw))
+                resolved = await resolve_existing_root(Path(raw))
                 resolved_roots.append((workspace_id_for_resolved(resolved), resolved))
         has_initial = any(ws_id == initial_id for ws_id, _ in resolved_roots)
         limit = MAX_OPEN_WORKSPACES if has_initial else MAX_OPEN_WORKSPACES - 1
@@ -136,11 +131,15 @@ class WorkspaceRegistry:
         self._sessions.clear()
         self._active_id = None
         if sessions:
-            await await_uninterruptible(_shutdown_sessions(sessions))
+            await await_uninterruptible(shutdown_sessions(sessions))
 
-    async def startup(self) -> WorkspacesSnapshotResponse:
+    async def startup(
+        self, preview_parent_origins: tuple[str, ...] | None = None
+    ) -> WorkspacesSnapshotResponse:
         async with self._lock:
             try:
+                if preview_parent_origins is not None:
+                    self._preview = PreviewProxyManager(self._api_port, preview_parent_origins)
                 if self._recent_store_path is not None:
                     self._recent = await load_recent_workspaces(
                         self._recent_store_path, MAX_RECENT_WORKSPACES
@@ -162,6 +161,7 @@ class WorkspaceRegistry:
                 raise
 
     async def shutdown(self) -> None:
+        await self._preview.shutdown()
         async with self._lock:
             sessions = list(self._sessions.values())
             self._sessions.clear()
@@ -170,7 +170,7 @@ class WorkspaceRegistry:
             await asyncio.gather(*(s.shutdown() for s in sessions), return_exceptions=True)
 
     async def open_workspace(self, repo_root: Path) -> WorkspacesSnapshotResponse:
-        root = await _resolve_existing_root(repo_root)
+        root = await resolve_existing_root(repo_root)
         ws_id = workspace_id_for_resolved(root)
         async with self._lock:
             session = self._sessions.get(ws_id)
@@ -198,8 +198,9 @@ class WorkspaceRegistry:
             msg = f"Cannot close workspace '{ws_id}' while orchestrator or agents are active"
             raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
 
-    async def _teardown_and_persist(self, session: WorkspaceSession) -> None:
+    async def _teardown_and_persist(self, ws_id: str, session: WorkspaceSession) -> None:
         try:
+            await self._preview.close_workspace_sessions(ws_id)
             await session.shutdown()
         finally:
             await self._persist_open_state()
@@ -235,7 +236,7 @@ class WorkspaceRegistry:
                 self._revision += 1
                 next_active = self._active_id
                 snapshot = build_workspaces_snapshot(self)
-                await await_uninterruptible(self._teardown_and_persist(session))
+                await await_uninterruptible(self._teardown_and_persist(ws_id, session))
         finally:
             if snapshot is not None:
                 await await_uninterruptible(

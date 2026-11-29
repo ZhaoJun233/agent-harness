@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.listener import bind_listener
 from api.routes_agents import hook_router as agents_hook_router
 from api.routes_agents import router as agents_router
+from api.routes_preview import router as preview_router
 from api.routes_tasks import router as tasks_router
 from api.routes_workspace import router as workspace_router
 from api.routes_workspaces import public_router as workspaces_public_router
@@ -136,8 +137,9 @@ def create_app(
     async def _lifespan(app_instance: FastAPI) -> AsyncGenerator[None, None]:
         registry = WorkspaceRegistry(workspace, api_port, parent_pid, recent_store_path)
         app_instance.state.registry = registry
+        preview_origins = tuple(sorted(allowed_origins_for(allow_dev_origin)))
         try:
-            await registry.startup()
+            await registry.startup(preview_parent_origins=preview_origins)
             yield
         finally:
             await registry.shutdown()
@@ -165,6 +167,7 @@ def create_app(
     app.include_router(tasks_router)
     app.include_router(agents_router)
     app.include_router(agents_hook_router)
+    app.include_router(preview_router)
     app.include_router(ws_router)
     return app
 

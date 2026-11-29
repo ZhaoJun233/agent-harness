@@ -9,6 +9,7 @@ import {
   computeMaxRightPanelWidth,
   type LayoutPreferencesHandle,
 } from "./useLayoutPreferences";
+import { usePreviewSession } from "./usePreviewSession";
 import type { ThemePreferenceState } from "./useThemePreference";
 import { isSlotBusy } from "./useWorkbenchLayout";
 import type { WorkbenchSessionPrefs } from "./useWorkbenchSessionPrefs";
@@ -47,6 +48,16 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     workspaceId: state.activeWorkspaceId,
     sourceWorktreeId: workspaceFiles.sourceWorktreeId,
   });
+  const previewSession = usePreviewSession({
+    workspaceId: state.activeWorkspaceId,
+    active: layout.prefs.rightPanelOpen && layout.prefs.activeInspectorTab === "preview",
+  });
+  const openDesignTask = useCallback(
+    (title: string, prompt: string): void => {
+      prefs.setTaskFormMode({ kind: "create", initialTitle: title, initialPrompt: prompt });
+    },
+    [prefs],
+  );
   const [wideInspector, setWideInspector] = useState(false);
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1440,
@@ -201,6 +212,8 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   return {
     workspaceFiles,
     codeEditor,
+    previewSession,
+    openDesignTask,
     wideInspector,
     effectiveSidebarOpen,
     effectiveRightPanelWidth,

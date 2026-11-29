@@ -44,7 +44,7 @@
 
 ---
 
-## 3. HTTP REST 接口全表（27 个端点）
+## 3. HTTP REST 接口全表（32 个端点）
 
 ### 3.1 系统探测、全局与多仓库生命周期（`routes_workspaces.py`）
 
@@ -92,6 +92,16 @@
 | `GET /api/workspaces/{ws_id}/approvals` | `desktop-ui` | 无 | `list[ApprovalRequest]` | 返回按序号排序的该仓当前全部待决审批 |
 | `POST /api/workspaces/{ws_id}/approvals/{request_id}` | `desktop-ui` | `ResolveApprovalRequest` | `ApprovalRequest` | 未知 `request_id` 返 `404`；提交批准/拒绝决议，仅非手动任务 (`task_id != null`) 且批准时写入 `(agent_id, task_id, action_type)` 免问缓存 |
 | `POST /api/policy/check` | `cli-hook` / `desktop-ui` | `PolicyCheckRequest` | `PolicyCheckResponse` | 全局 Hook 端点：按可选 `workspace_id` 定位会话（缺省回退聚焦仓）；未知仓或未注册/非活跃 `agent_id` 返 `403`；`REQUIRES_APPROVAL` 挂起长轮询并每 `0.25s` 检测客户端断开 |
+
+### 3.5 内置页面预览代理与 Design Mode 批注（`routes_preview.py`，作用域 `/api/workspaces/{ws_id}/preview`）
+
+| 方法与路径 | 鉴权 | Query / Request Body | Response (`200`) | 关键安全护栏与约束 |
+| :--- | :---: | :--- | :--- | :--- |
+| `GET /api/workspaces/{ws_id}/preview/ports` | `desktop-ui` | 无 | `PreviewPortsResponse` | 并发轻探测常见本机开发端口（跳过 `api_port` 与自身代理端口），返回活跃地址建议 |
+| `GET /api/workspaces/{ws_id}/preview/sessions` | `desktop-ui` | 无 | `list[PreviewSessionInfo]` | 返回当前仓库已创建的活跃临时端口反向代理会话 |
+| `POST /api/workspaces/{ws_id}/preview/sessions` | `desktop-ui` | `CreatePreviewSessionRequest` | `PreviewSessionInfo` | 仅放行本机回环 `http://127.0.0.1\|localhost\|[::1]:<port>` 且禁指向 `api_port`/代理端口（违者 `403`）；全局上限 `4` 并发（超限 `409`）；独立端口透明转发 HTTP + HMR WS（按端口独立 Cookie + 严格 `Origin` 校验）并注入 Design Mode 探针 |
+| `DELETE /api/workspaces/{ws_id}/preview/sessions/{session_id}` | `desktop-ui` | Path: `ws_id`, `session_id: SafeIdStr` | `ClosePreviewSessionResponse` | 立即关闭代理并释放临时端口；未知或跨仓返 `404` |
+| `POST /api/workspaces/{ws_id}/preview/design-note` | `desktop-ui` | `CreateDesignNoteRequest` | `DesignNoteResponse` | 原子落盘 `.harness/design-notes/dn-<id>.md`（防 symlink/junction 逃逸），返回单行安全 `terminal_prompt` 与新建任务预填 `task_title`/`task_prompt` |
 
 ---
 
