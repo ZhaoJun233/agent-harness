@@ -7,12 +7,9 @@
 ## 1. 传输基线、Origin 白名单与防盗连鉴权
 
 - **默认监听地址**：HTTP `http://127.0.0.1:18420`、WebSocket `ws://127.0.0.1:18420`（`--host` 仅限 `127.0.0.1` 或 `localhost`）。
-- **CORS & WebSocket `Origin` 白名单**（拒绝 `"null"` 来源）：
-  - `http://127.0.0.1:5173`
-  - `http://localhost:5173`
-  - `tauri://localhost`
-  - `http://tauri.localhost`
-  - `https://tauri.localhost`
+- **CORS & WebSocket `Origin` 白名单**（拒绝 `"null"` 来源；生产态默认仅放行 Tauri Origin，`5173` 开发地址与 `/docs`、`/redoc`、`/openapi.json` 仅在显式开启 `--allow-dev-origin` 时放行）：
+  - Tauri 默认放行：`tauri://localhost`、`http://tauri.localhost`、`https://tauri.localhost`
+  - 仅 `--allow-dev-origin` 额外放行：`http://127.0.0.1:5173`、`http://localhost:5173`
 - **CORS 允许请求头**：`Content-Type`、`X-Harness-Client`、`X-Harness-Parent-Pid`。
 - **三档鉴权守卫（`backend/api/security.py`）**：
   1. **公开端点**：仅 `GET /api/health` 免鉴权头（返回固定应用指纹 `app: "agent-harness"`）。
@@ -54,10 +51,10 @@
 | 方法与路径 | 鉴权 | Query / Request Body | Response (`200`) | 关键错误码与约束 |
 | :--- | :---: | :--- | :--- | :--- |
 | `GET /api/health` | 公开 | 无 | `HealthResponse` | 返回 `status: "ok"`、`app: "agent-harness"`、`workspace`、`active_agents`、`parent_pid` |
-| `GET /api/workspace/browse` | `desktop-ui` | Query: `path?: string` | `DirectoryBrowseResponse` | 枚举目录子文件夹并标注 `.git` 仓库与系统盘符；跳过无权限目录 |
-| `GET /api/workspace/files` | `desktop-ui` | Query: `path: string = ""`, `worktree_id?: SafeIdStr` | `WorkspaceFilesResponse` | 单层懒加载文件树；过滤逃逸根路径的 symlink，标注 `is_sensitive` 与 `is_ignored`（`.git`/`node_modules`/`.harness`/`__pycache__`/`.venv`/`dist`/`target`） |
-| `GET /api/workspace/file` | `desktop-ui` | Query: `path: string`, `worktree_id?: SafeIdStr` | `WorkspaceFilePreviewResponse` | 拒绝绝对路径/`..`（`403`）；符号链接环返 `404`；请求名或解析目标名命中 `.env`/`.env.*`/`id_*`/`*.pem`/`*.key` 等返回 `redacted: true, content: null`；空字节或非 UTF-8 返 `is_binary: true`；上限 `256 KB` / `2000` 行截断（`truncated: true`） |
-| `POST /api/workspace` | `desktop-ui` | `SwitchWorkspaceRequest` | `WorkspaceInfo` | 有活跃 Agent 或编排运行中返 `409`；写入 `--git-common-dir/info/exclude` 并更新最近工作区清单，广播 `workspace_changed` |
+| `GET /api/workspace/browse` | `desktop-ui` | Query: `path?: string` | `DirectoryBrowseResponse` | 枚举目录子文件夹并标注 `.git` 仓库与系统盘符；非法 UNC 路径返 `400`，目录不存在返 `404` |
+| `GET /api/workspace/files` | `desktop-ui` | Query: `path: string = ""`, `worktree_id?: SafeIdStr` | `WorkspaceFilesResponse` | 单层懒加载文件树；`.git`/`.harness`/越界路径返 `403`，未知 `worktree_id` 或缺失目录返 `404`；过滤逃逸 symlink，标注 `is_sensitive` 与 `is_ignored` |
+| `GET /api/workspace/file` | `desktop-ui` | Query: `path: string`, `worktree_id?: SafeIdStr` | `WorkspaceFilePreviewResponse` | 拒绝绝对路径/`..`/`.git`/`.harness`（`403`）；符号链接环或目标不存在返 `404`；命中 `.env*`/`id_*`/`*.pem`/`*.key` 等返 `redacted: true, content: null`；二进制返 `is_binary: true`；上限 `256 KB` / `2000` 行（`truncated: true`） |
+| `POST /api/workspace` | `desktop-ui` | `SwitchWorkspaceRequest` | `WorkspaceInfo` | 路径不存在返 `404`，非 Git 仓库或目录 lock 冲突/活跃 Agent 或编排运行中返 `409`；写入 `--git-common-dir/info/exclude` 并更新最近工作区清单，广播 `workspace_changed` |
 | `GET /api/presets` | `desktop-ui` | 无 | `list[CliPresetStatus]` | 清洗 `CLAUDECODE` 环境变量后探测本机 `claude`、`codex`、`gemini`、`shell` 与 `custom` 可用性 |
 
 ### 3.2 任务看板与 DAG 队列（`routes_tasks.py`）
@@ -65,37 +62,37 @@
 | 方法与路径 | 鉴权 | Query / Request Body | Response (`200`) | 关键错误码与约束 |
 | :--- | :---: | :--- | :--- | :--- |
 | `GET /api/tasks` | `desktop-ui` | 无 | `list[TaskSpec]` | 按看板返回任务清单（含 `depends_on`、`snapshot_commit`、`attempt_count`） |
-| `POST /api/tasks` | `desktop-ui` | `CreateTaskRequest` | `TaskSpec` | 校验全部 `depends_on` 存在，服务端生成 UUID 短串 `task_id` 并广播 `task_updated` |
-| `POST /api/tasks/{task_id}/retry` | `desktop-ui` | Body 可选: `RetryTaskRequest` | `TaskSpec` | `task_id` 须匹配 `SAFE_ID_PATTERN`；仅 `FAILED` 可重试，安全清理残留重名隔离区并重置 `PENDING` |
-| `DELETE /api/tasks/{task_id}` | `desktop-ui` | 无 | `DeleteTaskResponse` | 运行中或被未完成子任务依赖返 `409`；清理日志、隔离区并广播 `task_deleted` |
-| `GET /api/tasks/{task_id}/log` | `desktop-ui` | 无 | `TaskLogResponse` | 读取 `.harness/logs/<task_id>.log` 并去除 ANSI 控制符 |
+| `POST /api/tasks` | `desktop-ui` | `CreateTaskRequest` | `TaskSpec` | 校验全部 `depends_on` 存在（缺失返 `404`），服务端生成 UUID 短串 `task_id` 并广播 `task_updated` |
+| `POST /api/tasks/{task_id}/retry` | `desktop-ui` | Body 可选: `RetryTaskRequest` | `TaskSpec` | 未知 `task_id` 返 `404`；非 `FAILED` 状态返 `409`；安全清理残留重名隔离区并重置 `PENDING` |
+| `DELETE /api/tasks/{task_id}` | `desktop-ui` | 无 | `DeleteTaskResponse` | 未知 `task_id` 返 `404`；运行中或被未完成子任务依赖返 `409`；清理日志、隔离区并广播 `task_deleted` |
+| `GET /api/tasks/{task_id}/log` | `desktop-ui` | 无 | `TaskLogResponse` | 未知 `task_id` 返 `404`；读取 `.harness/logs/<task_id>.log` 并去除 ANSI 控制符 |
 
 ### 3.3 编排器与 Agent 终端控制（`routes_agents.py`）
 
 | 方法与路径 | 鉴权 | Request Body | Response (`200`) | 关键错误码与约束 |
 | :--- | :---: | :--- | :--- | :--- |
 | `GET /api/agents` | `desktop-ui` | 无 | `AgentsSnapshotResponse` | 返回 `orchestrator_running`、`auto_fix_enabled` 与 1–4 槽位实时状态 |
-| `POST /api/agents/{agent_id}/start` | `desktop-ui` | Body 可选: `StartAgentRequest` | `AgentSlotState` | 启动手动终端（默认 `shell`）；命中 `BLOCKED` 返 `403`；命中高危动作则挂起并立返 `WAITING_APPROVAL` 槽位状态 |
+| `POST /api/agents/{agent_id}/start` | `desktop-ui` | Body 可选: `StartAgentRequest` | `AgentSlotState` | 启动手动终端（默认 `shell`）；命中 `BLOCKED` 返 `403`；编排运行中/槽位或任务 ID 冲突返 `409`；命中高危动作则挂起并立返 `WAITING_APPROVAL` 槽位状态 |
 | `POST /api/agents/{agent_id}/kill` | `desktop-ui` | 无 | `KillAgentResponse` | 连带强杀主 PTY 与验收子进程树，清空该槽位/任务免问缓存，中断的任务置 `FAILED` |
-| `POST /api/orchestrator/start` | `desktop-ui` | Body 可选: `StartOrchestratorRequest` | `OrchestratorStateResponse` | 默认启动 `("agent-1", "agent-2")` + `claude` + `auto_fix=true`；禁止传 `shell` |
+| `POST /api/orchestrator/start` | `desktop-ui` | Body 可选: `StartOrchestratorRequest` | `OrchestratorStateResponse` | 默认启动 `("agent-1", "agent-2")` + `claude` + `auto_fix=true`；禁止传 `shell`；已有运行会话或停机中返 `409` |
 | `POST /api/orchestrator/stop` | `desktop-ui` | 无 | `OrchestratorStateResponse` | 取消所有工作协程并强杀所有活跃槽位进程树 |
 
 ### 3.4 Worktree Diff、合并与安全清理（`routes_workspace.py`）
 
 | 方法与路径 | 鉴权 | Params / Body | Response (`200`) | 关键错误码与约束 |
 | :--- | :---: | :--- | :--- | :--- |
-| `GET /api/worktrees/{worktree_id}/diff` | `desktop-ui` | Path: `worktree_id: SafeIdStr` | `WorktreeDiffResponse` | 基于 `base_commit` 计算并过滤 `.harness/env-links/<id>.json` 中记录的嫁接路径 |
-| `GET /api/agents/{agent_id}/diff` | `desktop-ui` | Path: `agent_id: AgentIdStr` | `WorktreeDiffResponse` | **兼容别名**：若槽位当前绑定了 `worktree_id` 则转发查询对应隔离区 Diff |
-| `POST /api/worktrees/{worktree_id}/merge` | `desktop-ui` | Path: `worktree_id: SafeIdStr` | `MergeResult` | 先剥离嫁接防泄密、创建提交再执行 `git merge --no-ff`；冲突时回滚并返回 `409` |
-| `DELETE /api/worktrees/{worktree_id}` | `desktop-ui` | Path: `worktree_id: SafeIdStr` | `RemoveWorktreeResponse` | 活跃或被未完成子任务依赖返 `409`；校验指针、卸载内部指针并带退避清理目录后置空任务 `worktree_id` |
+| `GET /api/worktrees/{worktree_id}/diff` | `desktop-ui` | Path: `worktree_id: SafeIdStr` | `WorktreeDiffResponse` | 不存在返 `404`；基于 `base_commit` 计算并过滤 `.harness/env-links/<id>.json` 中记录的嫁接路径 |
+| `GET /api/agents/{agent_id}/diff` | `desktop-ui` | Path: `agent_id: AgentIdStr` | `WorktreeDiffResponse` | **兼容别名**：若槽位未绑定 `worktree_id` 返 `404`，绑定则转发查询对应隔离区 Diff |
+| `POST /api/worktrees/{worktree_id}/merge` | `desktop-ui` | Path: `worktree_id: SafeIdStr` | `MergeResult` | 不存在返 `404`；先剥离嫁接防泄密、创建提交再执行 `git merge --no-ff`；活跃占用、指针异常或冲突均返 `409` |
+| `DELETE /api/worktrees/{worktree_id}` | `desktop-ui` | Path: `worktree_id: SafeIdStr` | `RemoveWorktreeResponse` | 不存在返 `404`；活跃或被未完成子任务依赖返 `409`；校验指针、卸载内部指针并带退避清理目录后置空任务 `worktree_id` |
 
 ### 3.5 安全审批与外部 Hook 策略网关（`routes_agents.py`）
 
 | 方法与路径 | 鉴权 | Request Body | Response (`200`) | 关键行为 |
 | :--- | :---: | :--- | :--- | :--- |
 | `GET /api/approvals` | `desktop-ui` | 无 | `list[ApprovalRequest]` | 返回按序号排序的当前全部待决审批 |
-| `POST /api/approvals/{request_id}` | `desktop-ui` | `ResolveApprovalRequest` | `ApprovalRequest` | 提交批准/拒绝决议；仅非手动任务 (`task_id != null`) 且批准时可写入免问缓存 |
-| `POST /api/policy/check` | `cli-hook` / `desktop-ui` | `PolicyCheckRequest` | `PolicyCheckResponse` | `SAFE` 立返 `allowed=true`；`BLOCKED` 立返 `allowed=false`；`REQUIRES_APPROVAL` 挂起长轮询并每 `0.25s` 检测客户端是否断开 |
+| `POST /api/approvals/{request_id}` | `desktop-ui` | `ResolveApprovalRequest` | `ApprovalRequest` | 未知 `request_id` 返 `404`；提交批准/拒绝决议，仅非手动任务 (`task_id != null`) 且批准时写入 `(agent_id, task_id, action_type)` 免问缓存 |
+| `POST /api/policy/check` | `cli-hook` / `desktop-ui` | `PolicyCheckRequest` | `PolicyCheckResponse` | 未注册/非活跃 `agent_id` 返 `403`；`SAFE` 立返 `allowed=true`；`BLOCKED` 立返 `allowed=false`；`REQUIRES_APPROVAL` 挂起长轮询并每 `0.25s` 检测客户端是否断开 |
 
 ---
 
@@ -115,7 +112,7 @@
 ### 4.2 `WS /ws/terminal/{agent_id}` — 伪终端双向流通道
 
 - **连接准入**：校验 `Origin`、`parent_pid` 与 `agent_id` 正则 `SAFE_ID_PATTERN`（不合规关闭码 `1008`）。
-- **建连回放与推流**：建连立即发送终端中心保存的最近历史输出快照（环形缓存上限约 1MB）；随后通过有界队列（`maxsize = 256`）实时发送 UTF-8 原始 ANSI 文本块。
+- **建连回放与推流**：建连立即发送终端中心保存的最近历史输出快照（环形缓存上限 `128 KB` / `131_072` 字符）；随后通过有界队列（`maxsize = 256`）实时发送 UTF-8 原始 ANSI 文本块。
 - **客户端上行 JSON 控制帧**（`TerminalClientFrame`）：
   - **输入帧**：`{"type": "input", "data": "<keystrokes>"}` — 经 `LineInputGuard` 检查命令提交行后再注入 PTY；
   - **尺寸同步帧**：`{"type": "resize", "cols": 120, "rows": 32}` — `cols` 与 `rows` 约束范围为 `1..1000` 整数。
@@ -142,6 +139,12 @@
   - `auto_fix`: `boolean`（默认 `true`）
   - `task_timeout_sec`: `number`（默认 `900.0`，范围 `(0, 86400]`）
   - `verify_timeout_sec`: `number`（默认 `300.0`，范围 `(0, 86400]`）
+- **`SwitchWorkspaceRequest`**：`{ repo_root: NonBlankStr(<=4096) }`
+- **`CreateTaskRequest`**：`{ title: NonBlankStr(<=200), prompt: NonBlankStr(<=100000), verify_cmd?: string | null (<=32768), depends_on?: SafeIdStr[] (<=32) }`
+- **`RetryTaskRequest`**：`{ prompt?: NonBlankStr(<=100000) | null, verify_cmd?: string | null (<=32768) }`
+- **`StartAgentRequest`**：`{ preset_id?: CliPresetId = "shell", custom_cmd?: string | null, use_worktree?: boolean = true, verify_cmd?: string | null }`（`preset_id == "custom"` 时必传非空 `custom_cmd`）
+- **`ResolveApprovalRequest`**：`{ approved: boolean, allow_task_similar?: boolean = false }`
+- **`PolicyCheckRequest`**：`{ agent_id: AgentIdStr, task_id?: OptionalSafeId = null, command: NonBlankStr(<=32768), cwd: NonBlankStr(<=4096) }`
 - **`WorkspaceFileEntry`**：`{ name, rel_path, is_dir, size, is_sensitive, is_ignored }`
 - **`WorkspaceFilesResponse`**：`{ root_label, worktree_id, current_rel_path, entries }`
 - **`WorkspaceFilePreviewResponse`**：`{ rel_path, worktree_id, size, line_count, is_binary, redacted, truncated, language_hint, content }`

@@ -10,6 +10,22 @@ interface WorkspacePickerModalProps {
   readonly onClose: () => void;
 }
 
+async function confirmWorkspaceSelection(opts: {
+  readonly data: DirectoryBrowseResponse | null;
+  readonly typed: string;
+  readonly loadPath: (target?: string) => Promise<DirectoryBrowseResponse | null>;
+  readonly onSelect: (repoRoot: string) => Promise<void>;
+}): Promise<void> {
+  const currentPath = opts.data?.current_path ?? "";
+  if (opts.typed && opts.typed !== currentPath) {
+    const resolved = await opts.loadPath(opts.typed);
+    if (!resolved) return;
+    await opts.onSelect(resolved.current_path);
+    return;
+  }
+  if (opts.data) await opts.onSelect(opts.data.current_path);
+}
+
 export function WorkspacePickerModal({
   open,
   initialPath,
@@ -21,20 +37,26 @@ export function WorkspacePickerModal({
   const [data, setData] = useState<DirectoryBrowseResponse | null>(null);
   const [pathInput, setPathInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
+  const submitLockRef = useRef(false);
   const wasOpenRef = useRef(false);
 
   const loadPath = useCallback(
-    async (target?: string): Promise<void> => {
+    async (target?: string): Promise<DirectoryBrowseResponse | null> => {
       const seq = ++reqSeqRef.current;
       setLoading(true);
+      setLocalError(null);
       const res = await onBrowse(target);
-      if (seq !== reqSeqRef.current) return;
+      if (seq !== reqSeqRef.current) return null;
       setLoading(false);
       if (res) {
         setData(res);
         setPathInput(res.current_path);
+        return res;
       }
+      setLocalError(target ? `无法访问目录：${target}` : "无法读取目录");
+      return null;
     },
     [onBrowse],
   );
@@ -42,10 +64,13 @@ export function WorkspacePickerModal({
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true;
+      submitLockRef.current = false;
+      setLocalError(null);
       void loadPath(initialPath);
     } else if (!open && wasOpenRef.current) {
       wasOpenRef.current = false;
       reqSeqRef.current += 1;
+      submitLockRef.current = false;
       setLoading(false);
     }
   }, [initialPath, loadPath, open]);
@@ -53,11 +78,26 @@ export function WorkspacePickerModal({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === "Escape" && !switching) onClose();
+      if (e.key === "Escape" && !switching && !e.isComposing && e.keyCode !== 229) onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose, open, switching]);
+
+  const handleConfirmSelect = useCallback(async (): Promise<void> => {
+    if (switching || loading || submitLockRef.current) return;
+    submitLockRef.current = true;
+    try {
+      await confirmWorkspaceSelection({
+        data,
+        typed: pathInput.trim(),
+        loadPath,
+        onSelect,
+      });
+    } finally {
+      submitLockRef.current = false;
+    }
+  }, [data, loadPath, loading, onSelect, pathInput, switching]);
 
   if (!open) return null;
 
@@ -119,7 +159,10 @@ export function WorkspacePickerModal({
               aria-label="目录路径"
               value={pathInput}
               disabled={switching}
-              onChange={(e) => setPathInput(e.target.value)}
+              onChange={(e) => {
+                setPathInput(e.target.value);
+                if (localError) setLocalError(null);
+              }}
               className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] disabled:opacity-50"
             />
             <button
@@ -130,6 +173,7 @@ export function WorkspacePickerModal({
               跳转
             </button>
           </form>
+          {localError && <p className="text-2xs text-[var(--state-danger)]">{localError}</p>}
         </div>
 
         <div className="min-h-60 flex-1 overflow-y-auto px-3 py-2">
@@ -168,10 +212,8 @@ export function WorkspacePickerModal({
           </span>
           <button
             type="button"
-            disabled={!data || loading || switching}
-            onClick={() => {
-              if (data) void onSelect(data.current_path);
-            }}
+            disabled={(!data && pathInput.trim().length === 0) || loading || switching}
+            onClick={() => void handleConfirmSelect()}
             className="ml-3 shrink-0 rounded-lg bg-[var(--cta-primary-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--cta-primary-fg)] hover:opacity-90 disabled:opacity-40"
           >
             {switching ? "切换中..." : "选择当前目录"}

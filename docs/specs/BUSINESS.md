@@ -108,4 +108,4 @@ stateDiagram-v2
   1. `文件预览`：支持主仓库 ↔ 各 `agent-N` Worktree 切换、目录树懒加载、行号代码视图、纯前端安全 Markdown 预览（禁用 `dangerouslySetInnerHTML`）、`.env*`/私钥文件名脱敏拦截、二进制/超大文件（>256KB 或 >2000 行）拦截，以及「复制路径」「插入路径到聚焦终端」。
   2. `变更 Diff`：展示 `A/M/D/R` 文件状态角标、增删统计、选中高亮与明确目标分支的合并/清理隔离区入口。
   3. `运行日志`：展示清洗 ANSI 后的任务日志并带告警红点提示。
-- **全局快捷键与关窗保护**：支持 `Ctrl/Cmd+B`（左栏）、`Ctrl/Cmd+J`（右栏）、`Ctrl/Cmd+Shift+L`（切换主题）、`F2`（侧栏选中行重命名）、`Esc`（逐级关闭右键菜单/取消重命名/关闭非安全弹窗/收起右栏，自动跳过输入框与 `.xterm`）；关窗时通过 `useCloseGuard` 检测活跃任务并弹出二次确认 `CloseConfirmModal`。
+- **全局快捷键、目录选择与关窗保护**：支持 `Ctrl/Cmd+B`（左栏）、`Ctrl/Cmd+J`（右栏）、`Ctrl/Cmd+Shift+L`（切换主题）、`F2`（侧栏选中行重命名）、`Esc`（带 `isComposing || keyCode === 229` IME 守卫且跳过输入框与 `.xterm`，逐级关闭右键菜单/取消重命名/关闭非安全弹窗/收起右栏）；`WorkspacePickerModal` 在用户输入新路径后即使未点击跳转直接确认，也会自动浏览校验该路径并切换；关窗时通过 `useCloseGuard` 检测活跃任务并弹出二次确认 `CloseConfirmModal`。

@@ -14,7 +14,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:
@@ -94,6 +94,7 @@ jobs:
               "README.md",
               "docs/README.md",
               "docs/specs/SPEC.md",
+              "docs/specs/CLEAN_CODE.md",
               "docs/specs/BUSINESS.md",
               "docs/specs/ARCHITECTURE.md",
               "docs/specs/API.md",

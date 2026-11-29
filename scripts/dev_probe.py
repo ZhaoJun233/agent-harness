@@ -8,6 +8,8 @@ import os
 import shutil
 import signal
 import sys
+import urllib.error
+import urllib.request
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from http import HTTPStatus
@@ -94,28 +96,37 @@ async def is_port_open(host: str, port: int) -> bool:
     return True
 
 
-async def is_backend_healthy(host: str, port: int) -> bool:
-    import httpx
+def _http_get_sync(url: str) -> tuple[int, bytes]:
+    req = urllib.request.Request(url, method="GET")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=HTTP_PROBE_TIMEOUT_SEC) as resp:
+        return int(resp.status), resp.read(HTTP_READ_LIMIT + 1)
 
+
+async def is_backend_healthy(host: str, port: int) -> bool:
+    probe_host = "127.0.0.1" if host.lower() == "localhost" else host
     try:
-        async with (
-            asyncio.timeout(HTTP_PROBE_TIMEOUT_SEC),
-            httpx.AsyncClient(trust_env=False) as client,
-            client.stream("GET", f"http://{host}:{port}/api/health") as response,
-        ):
-            if response.status_code != HTTPStatus.OK:
-                return False
-            body = bytearray()
-            async for chunk in response.aiter_bytes():
-                if len(body) + len(chunk) > HTTP_READ_LIMIT:
-                    return False
-                body.extend(chunk)
-            payload: object = json.loads(body)
-            return (
-                isinstance(payload, dict)
-                and cast(dict[str, object], payload).get("app") == "agent-harness"
-            )
-    except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
+        status_code, body = await asyncio.to_thread(
+            _http_get_sync, f"http://{probe_host}:{port}/api/health"
+        )
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+    if status_code != HTTPStatus.OK or len(body) > HTTP_READ_LIMIT:
+        return False
+    try:
+        payload: object = json.loads(body)
+    except (ValueError, RecursionError):
+        return False
+    return (
+        isinstance(payload, dict) and cast(dict[str, object], payload).get("app") == "agent-harness"
+    )
+
+
+async def is_frontend_ready(host: str, port: int) -> bool:
+    try:
+        status_code, _ = await asyncio.to_thread(_http_get_sync, f"http://{host}:{port}/")
+        return status_code == HTTPStatus.OK
+    except (urllib.error.URLError, TimeoutError, OSError):
         return False
 
 
@@ -126,12 +137,48 @@ async def wait_for_ports(procs: Sequence[_WaitableProc], host: str, backend_port
         for proc in procs:
             if proc.returncode is not None:
                 raise RuntimeError(f"Service process exited early with code {proc.returncode}")
-        if await is_backend_healthy(host, backend_port) and await is_port_open(
+        if await is_backend_healthy(host, backend_port) and await is_frontend_ready(
             DEFAULT_HOST, FRONTEND_PORT
         ):
             return
         await asyncio.sleep(POLL_INTERVAL_SEC)
     raise RuntimeError(f"Timed out waiting for {host}:{backend_port} and :{FRONTEND_PORT}")
+
+
+def touch_placeholder_sync(target: Path) -> bool:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        return False
+    target.write_bytes(b"")
+    if os.name != "nt":
+        target.chmod(0o755)
+    return True
+
+
+async def ensure_tauri_sidecar_placeholder(repo_root: Path, env: Mapping[str, str]) -> Path | None:
+    rustc = shutil.which("rustc", path=env.get("PATH"))
+    if rustc is None:
+        return None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            rustc,
+            "-vV",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=dict(env),
+        )
+    except OSError:
+        return None
+    stdout_bytes, _ = await proc.communicate()
+    if proc.returncode != 0:
+        return None
+    for line in stdout_bytes.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("host:") and (triple := line.split(":", 1)[1].strip()):
+            suffix = ".exe" if "windows" in triple.lower() else ""
+            name = f"agent-harness-backend-{triple}{suffix}"
+            target = repo_root / "src-tauri" / "binaries" / name
+            return target if await asyncio.to_thread(touch_placeholder_sync, target) else None
+    return None
 
 
 async def terminate_tree(proc: _TerminableProc, job: _ClosableJob | None = None) -> None:

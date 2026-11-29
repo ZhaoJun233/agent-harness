@@ -36,10 +36,12 @@ class _PendingEntry:
         request: ApprovalRequest,
         future: asyncio.Future[ApprovalRequest],
         created_seq: int,
+        scope_gen: int = 0,
     ) -> None:
         self.request = request
         self.future = future
         self.created_seq = created_seq
+        self.scope_gen = scope_gen
 
 
 def _utc_now() -> str:
@@ -62,6 +64,7 @@ class PolicyProxy:
         self._entries: dict[str, _PendingEntry] = {}
         self._task_allow_cache: set[tuple[str, str, str]] = set()
         self._seq = 0
+        self._scope_gen = 0
 
     async def evaluate(
         self, subject: PolicySubject, command: str, cwd: Path
@@ -102,7 +105,9 @@ class PolicyProxy:
         )
         loop = asyncio.get_running_loop()
         self._seq += 1
-        self._entries[req.request_id] = _PendingEntry(req, loop.create_future(), self._seq)
+        self._entries[req.request_id] = _PendingEntry(
+            req, loop.create_future(), self._seq, self._scope_gen
+        )
         try:
             await self._events.publish(ApprovalRequiredEvent(payload=req))
         except asyncio.CancelledError:
@@ -125,9 +130,13 @@ class PolicyProxy:
         if entry.future.done():
             self._entries.pop(request_id, None)
             return entry.future.result()
-        agent_id, task_id = entry.request.agent_id, entry.request.task_id
+        agent_id, task_id, entry_gen = (
+            entry.request.agent_id,
+            entry.request.task_id,
+            entry.scope_gen,
+        )
         try:
-            if self._on_wait_change is not None:
+            if self._on_wait_change is not None and entry_gen == self._scope_gen:
                 await self._on_wait_change(agent_id, task_id, True)
             async with asyncio.timeout(timeout_sec):
                 return await asyncio.shield(entry.future)
@@ -143,7 +152,11 @@ class PolicyProxy:
                 not item.future.done() and item.request.agent_id == agent_id
                 for item in self._entries.values()
             )
-            if self._on_wait_change is not None and not still_waiting:
+            if (
+                self._on_wait_change is not None
+                and entry_gen == self._scope_gen
+                and not still_waiting
+            ):
                 await asyncio.shield(self._on_wait_change(agent_id, task_id, False))
 
     async def resolve_approval(
@@ -178,6 +191,7 @@ class PolicyProxy:
     async def clear_scope(self, task_id: str | None = None, agent_id: str | None = None) -> None:
         clear_all = task_id is None and agent_id is None
         if clear_all:
+            self._scope_gen += 1
             self._task_allow_cache.clear()
         else:
             self._task_allow_cache = {

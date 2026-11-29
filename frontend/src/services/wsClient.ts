@@ -38,11 +38,39 @@ function closeSocketSafely(socket: WebSocket | null): void {
   }
 }
 
+type SocketStatusCallbacks = {
+  readonly onStatusChange?: (status: WsConnectionState) => void;
+  readonly onOwnershipConflict?: (reason: string) => void;
+};
+
+function handlePolicyClose(event: CloseEvent, options: SocketStatusCallbacks): boolean {
+  if (event.code !== WS_POLICY_VIOLATION_CODE) return false;
+  options.onStatusChange?.("closed");
+  const reason = typeof event.reason === "string" ? event.reason : "";
+  if (reason.includes("parent_pid")) options.onOwnershipConflict?.(reason);
+  return true;
+}
+
+function safeNewWebSocket(
+  wsUrl: string,
+  onStatusChange: ((status: WsConnectionState) => void) | undefined,
+  scheduleReconnect: () => void,
+): WebSocket | null {
+  try {
+    return new WebSocket(wsUrl);
+  } catch {
+    onStatusChange?.("reconnecting");
+    scheduleReconnect();
+    return null;
+  }
+}
+
 export interface EventsSocketOptions {
   readonly baseUrl?: string;
   readonly onEvent: (event: WsEvent) => void;
   readonly onStatusChange?: (status: WsConnectionState) => void;
   readonly onReconnect?: () => void;
+  readonly onOwnershipConflict?: (reason: string) => void;
 }
 
 export function createEventsSocket(options: EventsSocketOptions): { readonly dispose: () => void } {
@@ -65,7 +93,8 @@ export function createEventsSocket(options: EventsSocketOptions): { readonly dis
   const connect = (): void => {
     if (disposed) return;
     options.onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting");
-    const ws = new WebSocket(wsUrl);
+    const ws = safeNewWebSocket(wsUrl, options.onStatusChange, scheduleReconnect);
+    if (ws === null) return;
     socket = ws;
 
     ws.onopen = () => {
@@ -97,18 +126,13 @@ export function createEventsSocket(options: EventsSocketOptions): { readonly dis
 
     ws.onclose = (event) => {
       if (disposed || socket !== ws) return;
-      if (event.code === WS_POLICY_VIOLATION_CODE) {
-        options.onStatusChange?.("closed");
-        return;
-      }
+      if (handlePolicyClose(event, options)) return;
       options.onStatusChange?.("reconnecting");
       scheduleReconnect();
     };
 
     ws.onerror = () => {
-      if (!disposed && socket === ws && ws.readyState === WebSocket.OPEN) {
-        ws.close();
-      }
+      if (!disposed && socket === ws && ws.readyState === WebSocket.OPEN) ws.close();
     };
   };
 
@@ -117,10 +141,8 @@ export function createEventsSocket(options: EventsSocketOptions): { readonly dis
   return {
     dispose: () => {
       disposed = true;
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
       closeSocketSafely(socket);
       socket = null;
       options.onStatusChange?.("closed");
@@ -134,6 +156,7 @@ export interface TerminalSocketOptions {
   readonly onData: (chunk: string) => void;
   readonly onStatusChange?: (status: WsConnectionState) => void;
   readonly onOpen?: (isReconnect: boolean) => void;
+  readonly onOwnershipConflict?: (reason: string) => void;
 }
 
 export interface TerminalSocketHandle {
@@ -168,7 +191,8 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
   const connect = (): void => {
     if (disposed) return;
     options.onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting");
-    const ws = new WebSocket(wsUrl);
+    const ws = safeNewWebSocket(wsUrl, options.onStatusChange, scheduleReconnect);
+    if (ws === null) return;
     socket = ws;
 
     ws.onopen = () => {
@@ -184,34 +208,25 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
     };
 
     ws.onmessage = (msg) => {
-      if (!disposed && socket === ws && typeof msg.data === "string") {
-        options.onData(msg.data);
-      }
+      if (!disposed && socket === ws && typeof msg.data === "string") options.onData(msg.data);
     };
 
     ws.onclose = (event) => {
       if (disposed || socket !== ws) return;
-      if (event.code === WS_POLICY_VIOLATION_CODE) {
-        options.onStatusChange?.("closed");
-        return;
-      }
+      if (handlePolicyClose(event, options)) return;
       options.onStatusChange?.("reconnecting");
       scheduleReconnect();
     };
 
     ws.onerror = () => {
-      if (!disposed && socket === ws && ws.readyState === WebSocket.OPEN) {
-        ws.close();
-      }
+      if (!disposed && socket === ws && ws.readyState === WebSocket.OPEN) ws.close();
     };
   };
 
   connect();
 
   return {
-    sendInput: (data) => {
-      sendFrame({ type: "input", data });
-    },
+    sendInput: (data) => sendFrame({ type: "input", data }),
     sendResize: (cols, rows) => {
       if (!Number.isFinite(cols) || !Number.isFinite(rows)) return;
       const safeCols = Math.min(MAX_TERMINAL_DIM, Math.max(1, Math.floor(cols)));
@@ -220,10 +235,8 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
     },
     dispose: () => {
       disposed = true;
-      if (timer !== null) {
-        window.clearTimeout(timer);
-        timer = null;
-      }
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
       closeSocketSafely(socket);
       socket = null;
       options.onStatusChange?.("closed");

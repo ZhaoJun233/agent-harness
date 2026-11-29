@@ -9,12 +9,22 @@ from collections.abc import Sequence
 from pathlib import Path
 from types import MappingProxyType
 
+from pydantic import BaseModel, ConfigDict
+
+from core.policy_shell import (
+    extract_shell_wrapper_payload,
+    normalize_shell_obfuscation,
+    strip_outer_parens_linear,
+)
+from core.policy_shell import (
+    strip_token_quotes as strip_token_quotes,
+)
+
 BACKTICK_RE = re.compile(r"`([^`]+)`")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 CMD_WRAPPERS = frozenset({"env", "command", "nohup", "exec", "time", "nice", "timeout"})
 POSIX_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash"})
 SHELL_WRAPPERS = POSIX_SHELLS | frozenset({"pwsh", "powershell", "cmd"})
-POSIX_SHELL_C_RE = re.compile(r"^-[a-zA-Z]*c$")
 WRAPPER_VALUE_FLAGS = MappingProxyType(
     {
         "env": frozenset({"-u", "--unset", "-C", "--chdir"}),
@@ -25,8 +35,11 @@ WRAPPER_VALUE_FLAGS = MappingProxyType(
 MAX_WRAPPER_DEPTH = 4
 
 
-def strip_token_quotes(token: str) -> str:
-    return token.strip("\"'")
+class SegmentAnalysis(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    segments: tuple[str, ...]
+    fail_closed_reason: str | None = None
 
 
 def _scan_dollar_subshell(command: str, start: int) -> tuple[str, int] | None:
@@ -48,55 +61,40 @@ def _scan_dollar_subshell(command: str, start: int) -> tuple[str, int] | None:
     return None
 
 
-def _extract_subshells(command: str, depth: int = 0) -> list[str]:
+def _update_quote_state(command: str, idx: int, quote: str) -> str:
+    ch = command[idx]
+    if quote:
+        escaped = quote != "'" and idx > 0 and command[idx - 1] == "\\"
+        return "" if ch == quote and not escaped else quote
+    return ch if ch in {'"', "'"} else ""
+
+
+def _extract_subshells(command: str, depth: int = 0) -> tuple[list[str], str | None]:
     if depth >= MAX_WRAPPER_DEPTH:
-        return []
+        return [], "Exceeded maximum nested subshell depth"
     found: list[str] = []
-    in_single, idx = False, 0
+    quote, idx = "", 0
     while idx < len(command):
-        ch = command[idx]
-        if ch == "'" and (idx == 0 or command[idx - 1] != "\\"):
-            in_single = not in_single
-        elif not in_single and command[idx : idx + 2] == "$(":
+        quote = _update_quote_state(command, idx, quote)
+        if quote != "'" and command[idx : idx + 2] == "$(":
             scanned = _scan_dollar_subshell(command, idx)
-            if scanned is not None:
-                inner, next_idx = scanned
-                found.append(inner)
-                found.extend(_extract_subshells(inner, depth + 1))
-                idx = next_idx
-                continue
-        elif not in_single and ch == "`":
+            if scanned is None:
+                return found, "Unclosed subshell expression"
+            inner, idx = scanned
+            found.append(inner)
+            sub_items, reason = _extract_subshells(inner, depth + 1)
+            found.extend(sub_items)
+            if reason is not None:
+                return found, reason
+            continue
+        if quote != "'" and command[idx] == "`":
             match = BACKTICK_RE.match(command, idx)
             if match and match.group(1):
                 found.append(match.group(1))
                 idx = match.end()
                 continue
         idx += 1
-    return found
-
-
-def _has_matching_outer_parens(text: str) -> bool:
-    depth, quote = 0, ""
-    for idx, ch in enumerate(text):
-        if quote:
-            if ch == quote and text[idx - 1] != "\\":
-                quote = ""
-        elif ch in {'"', "'"}:
-            quote = ch
-        elif ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0 and idx < len(text) - 1:
-                return False
-    return depth == 0
-
-
-def _strip_outer_parens(segment: str) -> str:
-    text = segment.strip()
-    while text.startswith("(") and text.endswith(")") and _has_matching_outer_parens(text):
-        text = text[1:-1].strip()
-    return text
+    return found, None
 
 
 def _skip_wrapper_args(head: str, tokens: Sequence[str], idx: int) -> int:
@@ -132,47 +130,32 @@ def strip_leading_env_assignments(tokens: Sequence[str]) -> list[str]:
     return list(tokens[idx:])
 
 
-def _extract_shell_wrapper_arg(segment: str) -> str | None:
+def _extract_shell_wrapper_arg(segment: str) -> tuple[str | None, bool]:
     try:
         tokens = shlex.split(segment, posix=os.name != "nt")
+        unclosed = False
     except ValueError:
         tokens = segment.split()
+        unclosed = True
     cmd_tokens = strip_leading_env_assignments(tokens)
-    if not cmd_tokens:
-        return None
-    head = Path(strip_token_quotes(cmd_tokens[0])).name.lower().removesuffix(".exe")
-    if head == "eval" and len(cmd_tokens) > 1:
-        return " ".join(strip_token_quotes(t) for t in cmd_tokens[1:])
-    if head not in SHELL_WRAPPERS:
-        return None
-    for idx, raw in enumerate(cmd_tokens[1:], start=1):
-        flag = strip_token_quotes(raw)
-        low = flag.lower()
-        matched = (
-            bool(POSIX_SHELL_C_RE.match(flag))
-            if head in POSIX_SHELLS
-            else low in ({"/c", "/k", "-c"} if head == "cmd" else {"-c", "-command", "/c"})
-        )
-        if matched and idx + 1 < len(cmd_tokens):
-            return strip_token_quotes(cmd_tokens[idx + 1])
-    return None
+    return extract_shell_wrapper_payload(cmd_tokens, SHELL_WRAPPERS, POSIX_SHELLS), unclosed
 
 
-def _split_top_level(part: str) -> list[str]:
+def _split_top_level(part: str) -> tuple[list[str], bool]:
     segments: list[str] = []
     buf: list[str] = []
     quote, idx = "", 0
     while idx < len(part):
         ch = part[idx]
         if quote:
-            if ch == quote:
+            if ch == quote and (quote == "'" or idx == 0 or part[idx - 1] != "\\"):
                 quote = ""
             buf.append(ch)
         elif ch in {'"', "'"}:
             quote = ch
             buf.append(ch)
         elif ch in {";", "|", "&", "\r", "\n"}:
-            piece = _strip_outer_parens("".join(buf))
+            piece = strip_outer_parens_linear("".join(buf))
             if piece:
                 segments.append(piece)
             buf.clear()
@@ -181,20 +164,47 @@ def _split_top_level(part: str) -> list[str]:
         else:
             buf.append(ch)
         idx += 1
-    tail = _strip_outer_parens("".join(buf))
+    tail = strip_outer_parens_linear("".join(buf))
     if tail:
         segments.append(tail)
-    return segments
+    return segments, bool(quote)
+
+
+def _collect_segments_recursive(command: str, depth: int, out: list[str]) -> str | None:
+    subshells, sub_reason = _extract_subshells(command, depth)
+    fail_reason = sub_reason
+    for part in (command, *subshells):
+        segs, quote_open = _split_top_level(part)
+        if quote_open and fail_reason is None:
+            fail_reason = "Unclosed quotes in command"
+        for seg in segs:
+            out.append(seg)
+            inner, inner_unclosed = _extract_shell_wrapper_arg(seg)
+            if inner_unclosed and fail_reason is None:
+                fail_reason = "Unparseable shell quoting"
+            if inner:
+                if depth >= MAX_WRAPPER_DEPTH:
+                    fail_reason = fail_reason or "Exceeded maximum nested shell wrapper depth"
+                else:
+                    sub_fail = _collect_segments_recursive(inner, depth + 1, out)
+                    fail_reason = fail_reason or sub_fail
+    return fail_reason
+
+
+def analyze_command_segments(command: str) -> SegmentAnalysis:
+    deobf = normalize_shell_obfuscation(command)
+    candidates = [command, deobf] if deobf != command else [command]
+    segments: list[str] = []
+    fail_reason: str | None = None
+    for item in candidates:
+        reason = _collect_segments_recursive(item, 0, segments)
+        fail_reason = fail_reason or reason
+    return SegmentAnalysis(segments=tuple(dict.fromkeys(segments)), fail_closed_reason=fail_reason)
 
 
 def split_command_segments(command: str, depth: int = 0) -> tuple[str, ...]:
-    raw_parts = [command, *_extract_subshells(command)]
-    segments: list[str] = []
-    for part in raw_parts:
-        for seg in _split_top_level(part):
-            segments.append(seg)
-            if depth < MAX_WRAPPER_DEPTH:
-                inner = _extract_shell_wrapper_arg(seg)
-                if inner:
-                    segments.extend(split_command_segments(inner, depth + 1))
-    return tuple(segments)
+    if depth > 0:
+        segments: list[str] = []
+        _collect_segments_recursive(command, depth, segments)
+        return tuple(segments)
+    return analyze_command_segments(command).segments

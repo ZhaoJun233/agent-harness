@@ -137,6 +137,22 @@ async def test_workspace_files_listing_preview_redaction_and_truncation(tmp_path
             assert sym_res.status_code == 403
 
 
+async def test_workspace_files_blocks_git_and_harness_dirs(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    outside = tmp_path / "outside.txt"
+    await _init_repo(repo, outside)
+    app = create_app(repo)
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
+    ):
+        for blocked in (".git/config", ".GIT/HEAD", ".harness/prompts/x.md"):
+            res = await client.get(
+                "/api/workspace/file", params={"path": blocked}, headers=DESKTOP_HEADERS
+            )
+            assert res.status_code == 403
+
+
 async def test_workspace_files_worktree_resolution(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     outside = tmp_path / "outside.txt"

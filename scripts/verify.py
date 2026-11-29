@@ -10,6 +10,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from dev_probe import ensure_tauri_sidecar_placeholder
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MAX_FILE_LINES = 250
 MAX_PUBLIC_METHODS = 5
@@ -89,8 +91,10 @@ def _scan_budgets() -> tuple[int, list[str]]:
         for p in _iter_files(REPO_ROOT / "frontend" / "src", (".ts", ".tsx"))
         if not p.name.endswith(".d.ts")
     ]
+    mjs_budget = REPO_ROOT / "scripts" / "check_ts_budgets.mjs"
+    all_targets = [*py_files, *ts_files, *([mjs_budget] if mjs_budget.is_file() else [])]
     violations: list[str] = []
-    for path in [*py_files, *ts_files]:
+    for path in all_targets:
         rel = path.relative_to(REPO_ROOT).as_posix()
         source = path.read_text(encoding="utf-8")
         line_count = len(source.splitlines())
@@ -98,7 +102,7 @@ def _scan_budgets() -> tuple[int, list[str]]:
             violations.append(f"{rel}: {line_count} lines exceeds {MAX_FILE_LINES}")
         if path.suffix == ".py":
             violations.extend(_check_python_ast(rel, source))
-    return len(py_files) + len(ts_files), violations
+    return len(all_targets), violations
 
 
 def _build_env() -> dict[str, str]:
@@ -155,78 +159,58 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
         ("pytest", _resolve_cmd("pytest", ["-v"], env), REPO_ROOT / "backend"),
     ]
     fe_dir = REPO_ROOT / "frontend"
-    if (fe_dir / "package.json").is_file() and (fe_dir / "src").is_dir():
-        tsc_args = (
-            ["exec", "tsc", "-p", "tsconfig.app.json", "--noEmit"]
-            if (fe_dir / "tsconfig.app.json").is_file()
-            else ["exec", "tsc", "--noEmit"]
-        )
-        steps.append(("tsc", _resolve_cmd("pnpm", tsc_args, env), fe_dir))
-        if (fe_dir / "tsconfig.test.json").is_file():
-            test_tsc = ["exec", "tsc", "-p", "tsconfig.test.json", "--noEmit"]
-            steps.append(("tsc-tests", _resolve_cmd("pnpm", test_tsc, env), fe_dir))
-        has_tests = (fe_dir / "tests").is_dir()
-        biome_targets = ["src", "tests"] if has_tests else ["src"]
+    if not (fe_dir / "package.json").is_file() or not (fe_dir / "src").is_dir():
+        raise RuntimeError("Required frontend/package.json or frontend/src is missing")
+    tsc_args = (
+        ["exec", "tsc", "-p", "tsconfig.app.json", "--noEmit"]
+        if (fe_dir / "tsconfig.app.json").is_file()
+        else ["exec", "tsc", "--noEmit"]
+    )
+    steps.append(("tsc", _resolve_cmd("pnpm", tsc_args, env), fe_dir))
+    if (fe_dir / "tsconfig.test.json").is_file():
         steps.append(
-            ("biome", _resolve_cmd("pnpm", ["exec", "biome", "check", *biome_targets], env), fe_dir)
+            (
+                "tsc-tests",
+                _resolve_cmd("pnpm", ["exec", "tsc", "-p", "tsconfig.test.json", "--noEmit"], env),
+                fe_dir,
+            )
         )
-        if has_tests:
-            steps.append(("vitest", _resolve_cmd("pnpm", ["test"], env), fe_dir))
-        steps.append(
-            ("ts-budgets", _resolve_cmd("node", ["scripts/check_ts_budgets.mjs"], env), REPO_ROOT)
-        )
-        steps.append(("vite-build", _resolve_cmd("pnpm", ["exec", "vite", "build"], env), fe_dir))
+    has_tests = (fe_dir / "tests").is_dir()
+    biome_targets = ["src", "tests"] if has_tests else ["src"]
+    steps.append(
+        ("biome", _resolve_cmd("pnpm", ["exec", "biome", "check", *biome_targets], env), fe_dir)
+    )
+    if has_tests:
+        steps.append(("vitest", _resolve_cmd("pnpm", ["test"], env), fe_dir))
+    steps.extend(
+        [
+            ("ts-budgets", _resolve_cmd("node", ["scripts/check_ts_budgets.mjs"], env), REPO_ROOT),
+            ("vite-build", _resolve_cmd("pnpm", ["exec", "vite", "build"], env), fe_dir),
+        ]
+    )
     tauri_dir = REPO_ROOT / "src-tauri"
-    if (tauri_dir / "Cargo.toml").is_file():
-        steps.append(("cargo-check", _resolve_cmd("cargo", ["check"], env), tauri_dir))
+    if not (tauri_dir / "Cargo.toml").is_file():
+        raise RuntimeError("Required src-tauri/Cargo.toml is missing")
+    steps.append(("cargo-check", _resolve_cmd("cargo", ["check"], env), tauri_dir))
     return steps
 
 
-def _touch_placeholder_sync(target: Path) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if not target.exists():
-        target.write_bytes(b"")
-        if os.name != "nt":
-            target.chmod(0o755)
-
-
-async def _ensure_tauri_sidecar_placeholder(env: dict[str, str]) -> None:
-    rustc = shutil.which("rustc", path=env.get("PATH"))
-    if rustc is None:
-        return
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            rustc,
-            "-vV",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=env,
-        )
-    except OSError:
-        return
-    stdout_bytes, _ = await proc.communicate()
-    if proc.returncode != 0:
-        return
-    for line in stdout_bytes.decode("utf-8", errors="replace").splitlines():
-        if line.startswith("host:"):
-            triple = line.split(":", 1)[1].strip()
-            if triple:
-                suffix = ".exe" if "windows" in triple.lower() else ""
-                name = f"agent-harness-backend-{triple}{suffix}"
-                target = REPO_ROOT / "src-tauri" / "binaries" / name
-                await asyncio.to_thread(_touch_placeholder_sync, target)
-            return
-
-
 async def _run_steps(steps: Sequence[tuple[str, list[str], Path]], env: dict[str, str]) -> int:
-    if any(label == "cargo-check" for label, _, _ in steps):
-        await _ensure_tauri_sidecar_placeholder(env)
-    for label, cmd, cwd in steps:
-        code = await _exec_step(label, cmd, cwd, env)
-        if code != 0:
-            print(f"[FAIL] Step '{label}' failed with exit code {code}.", file=sys.stderr)
-            return code
-    return 0
+    stub = (
+        await ensure_tauri_sidecar_placeholder(REPO_ROOT, env)
+        if any(label == "cargo-check" for label, _, _ in steps)
+        else None
+    )
+    try:
+        for label, cmd, cwd in steps:
+            code = await _exec_step(label, cmd, cwd, env)
+            if code != 0:
+                print(f"[FAIL] Step '{label}' failed with exit code {code}.", file=sys.stderr)
+                return code
+        return 0
+    finally:
+        if stub is not None:
+            await asyncio.to_thread(stub.unlink, True)
 
 
 def main() -> int:

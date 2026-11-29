@@ -97,6 +97,7 @@ class WorktreeService:
         self._refresh_workspace = deps.refresh_workspace
         self._publish_workspace = deps.publish_workspace
         self._publish_lock = asyncio.Lock()
+        self._remove_lock = asyncio.Lock()
 
     async def get_diff(self, worktree_id: str) -> WorktreeDiffResponse:
         return await self._worktrees.get_diff(worktree_id)
@@ -147,7 +148,7 @@ class WorktreeService:
             raise HarnessError(ErrorCode.CONFLICT, detail, HTTP_CONFLICT)
 
     async def remove_worktree(self, worktree_id: str) -> RemoveWorktreeResponse:
-        async with self._lifecycle.worktree_scope(worktree_id):
+        async with self._remove_lock, self._lifecycle.worktree_scope(worktree_id):
             try:
                 await self._worktrees.remove_worktree(worktree_id)
             except asyncio.CancelledError:

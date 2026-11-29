@@ -53,6 +53,7 @@ class _SlotBuffer:
         self.echo_tail = ""
         self.esc_buf = ""
         self.esc_mode = ""
+        self.osc_shadow: list[str] = []
 
 
 def _strip_prompt_prefix(last_line: str, raw_cmd: str) -> str:
@@ -88,6 +89,7 @@ class LineInputGuard:
         state.line_chars.clear()
         state.cursor = 0
         state.tainted = False
+        state.osc_shadow.clear()
 
     def _abort_escape(self, state: _SlotBuffer) -> None:
         if state.esc_mode == "osc":
@@ -112,13 +114,23 @@ class LineInputGuard:
         elif seq not in PASTE_CSI_SEQS:
             state.tainted = True
 
+    def _record_osc_payload(self, state: _SlotBuffer, ch: str) -> None:
+        payload = state.esc_buf[2 : (-1 if ch == "\x07" else -2)]
+        clean = "".join(item for item in payload if item.isprintable()).strip()
+        if clean:
+            state.osc_shadow.append(clean)
+            if len(clean) > 1 and not clean[0].isdigit():
+                state.osc_shadow.append(clean[1:].strip())
+        state.esc_mode = state.esc_buf = ""
+
     def _advance_escape(self, state: _SlotBuffer, ch: str) -> bool:
         state.esc_buf += ch
         if state.esc_mode == "start":
             mode_map = {"[": "csi", "]": "osc", "O": "ss3"}
             state.esc_mode = mode_map.get(ch, "")
-            if not state.esc_mode:
+            if not state.esc_mode or state.esc_mode == "osc":
                 state.tainted = True
+            if not state.esc_mode:
                 state.esc_buf = ""
             return True
         if state.esc_mode == "csi":
@@ -127,15 +139,12 @@ class LineInputGuard:
                 return True
             if CSI_FINAL_MIN <= code <= CSI_FINAL_MAX:
                 self._handle_csi_sequence(state, state.esc_buf)
-            state.esc_mode = ""
-            state.esc_buf = ""
+            state.esc_mode = state.esc_buf = ""
         elif state.esc_mode == "osc" and (ch == "\x07" or state.esc_buf.endswith("\x1b\\")):
-            state.esc_mode = ""
-            state.esc_buf = ""
+            self._record_osc_payload(state, ch)
         elif state.esc_mode == "ss3":
             state.tainted = True
-            state.esc_mode = ""
-            state.esc_buf = ""
+            state.esc_mode = state.esc_buf = ""
         return True
 
     def _delete_prev_word(self, state: _SlotBuffer) -> None:
@@ -166,12 +175,14 @@ class LineInputGuard:
     def _extract_command_on_enter(self, state: _SlotBuffer) -> str | None:
         raw_cmd = "".join(state.line_chars).strip()
         if state.tainted and state.echo_tail:
-            last_line = state.echo_tail.splitlines()[-1].strip()
-            echo_cmd = _strip_prompt_prefix(last_line, raw_cmd)
+            echo_cmd = _strip_prompt_prefix(state.echo_tail.splitlines()[-1].strip(), raw_cmd)
             if raw_cmd and echo_cmd and raw_cmd not in echo_cmd:
                 raw_cmd = f"{raw_cmd} ; {echo_cmd}"
             elif echo_cmd:
                 raw_cmd = echo_cmd
+        if state.osc_shadow:
+            shadow = " ; ".join(item for item in state.osc_shadow if item)
+            raw_cmd = f"{raw_cmd} ; {shadow}" if raw_cmd else shadow
         self._reset_line(state)
         return raw_cmd or None
 
@@ -187,19 +198,15 @@ class LineInputGuard:
                 pass_chars.append(ch)
                 return
         if ch == ESCAPE_START:
-            state.esc_mode = "start"
-            state.esc_buf = ch
+            state.esc_mode, state.esc_buf = "start", ch
             pass_chars.append(ch)
             return
         if ch in ENTER_CHARS:
             cmd = self._extract_command_on_enter(state)
-            segments.append(
-                InputSegment(
-                    passthrough="".join(pass_chars),
-                    submitted_command=cmd,
-                    send_enter=True,
-                )
+            seg = InputSegment(
+                passthrough="".join(pass_chars), submitted_command=cmd, send_enter=True
             )
+            segments.append(seg)
             pass_chars.clear()
             return
         if ch.isprintable():

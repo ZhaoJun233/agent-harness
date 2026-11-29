@@ -14,21 +14,34 @@ if TYPE_CHECKING:
     from core.worktree_registration import GitRunner
 
 
+def _rmdir_clear_readonly_sync(path: str | Path) -> None:
+    try:
+        os.rmdir(path)
+    except PermissionError:
+        if os.name != "nt":
+            raise
+        os.chmod(path, stat.S_IWRITE)
+        os.rmdir(path)
+
+
 def unlink_pointer_sync(path: str | Path) -> bool:
     if os.path.islink(path):
         if os.name == "nt":
             if os.path.isdir(path):
-                os.rmdir(path)
+                _rmdir_clear_readonly_sync(path)
             else:
                 try:
                     os.unlink(path)
+                except PermissionError:
+                    os.chmod(path, stat.S_IWRITE)
+                    os.unlink(path)
                 except OSError:
-                    os.rmdir(path)
+                    _rmdir_clear_readonly_sync(path)
         else:
             os.unlink(path)
         return True
     if os.path.isjunction(path):
-        os.rmdir(path)
+        _rmdir_clear_readonly_sync(path)
         return True
     return False
 

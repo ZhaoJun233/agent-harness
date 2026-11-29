@@ -9,7 +9,6 @@ import functools
 import os
 import socket
 import sys
-import tempfile
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -24,9 +23,11 @@ from api.routes_agents import router as agents_router
 from api.routes_tasks import router as tasks_router
 from api.routes_workspace import public_router as workspace_public_router
 from api.routes_workspace import router as workspace_router
-from api.security import ALLOWED_ORIGINS
-from api.watchdog import parse_args as _parse_args
-from api.watchdog import register_exception_handlers
+from api.security import allowed_origins_for
+from api.watchdog import default_user_data_dir as _default_user_data_dir
+from api.watchdog import default_user_workspace as _default_user_workspace
+from api.watchdog import is_dir_writable_sync as _is_dir_writable_sync
+from api.watchdog import parse_args, register_exception_handlers
 from api.ws import router as ws_router
 from core.local_endpoint import DEFAULT_PORT
 from core.runtime import WorkspaceRuntime
@@ -39,31 +40,6 @@ WIN_SYNCHRONIZE = 0x00100000
 WIN_WAIT_TIMEOUT = 0x00000102
 WIN_ERROR_ACCESS_DENIED = 5
 WIN_SOCKET_ACCESS_DENIED = 10013
-
-
-def _is_dir_writable_sync(path: Path) -> bool:
-    target = path / ".harness" if (path / ".harness").is_dir() else path
-    try:
-        with tempfile.NamedTemporaryFile(dir=target, prefix=".harness_write_probe_"):
-            return True
-    except OSError:
-        return False
-
-
-def _default_user_data_dir() -> Path:
-    if sys.platform == "win32":
-        local_app = os.environ.get("LOCALAPPDATA", "").strip()
-        base = Path(local_app) / "AgentHarness" if local_app else Path.home() / ".agent-harness"
-    else:
-        base = Path.home() / ".agent-harness"
-    base.mkdir(parents=True, exist_ok=True)
-    return base
-
-
-def _default_user_workspace() -> Path:
-    workspace = _default_user_data_dir() / "workspace"
-    workspace.mkdir(parents=True, exist_ok=True)
-    return workspace
 
 
 def resolve_initial_workspace(explicit: str | None, cwd: Path | None = None) -> Path:
@@ -91,23 +67,55 @@ def _get_win32_kernel32() -> ctypes.CDLL | None:
     return dll
 
 
-def is_parent_alive_sync(parent_pid: int) -> bool:
+def _is_posix_zombie_sync(pid: int) -> bool:
+    stat_path = Path(f"/proc/{pid}/stat")
+    if not stat_path.is_file():
+        return False
+    try:
+        raw = stat_path.read_text(encoding="utf-8", errors="replace")
+        rparen = raw.rfind(")")
+        return rparen != -1 and raw[rparen + 2 : rparen + 3] == "Z"
+    except OSError:
+        return False
+
+
+def _open_win_parent_handle(parent_pid: int) -> int | None:
+    if sys.platform != "win32" or parent_pid <= 0:
+        return None
+    kernel32 = _get_win32_kernel32()
+    if kernel32 is None:
+        return None
+    handle = int(kernel32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid))
+    return handle or None
+
+
+def _is_win32_parent_alive_sync(parent_pid: int, pinned_handle: int | None) -> bool | None:
+    if sys.platform != "win32":
+        return None
+    kernel32 = _get_win32_kernel32()
+    if kernel32 is None:
+        return None
+    if pinned_handle is not None:
+        return int(kernel32.WaitForSingleObject(pinned_handle, 0)) == WIN_WAIT_TIMEOUT
+    handle = kernel32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid)
+    if not handle:
+        return ctypes.get_last_error() == WIN_ERROR_ACCESS_DENIED
+    try:
+        return int(kernel32.WaitForSingleObject(handle, 0)) == WIN_WAIT_TIMEOUT
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def is_parent_alive_sync(parent_pid: int, pinned_handle: int | None = None) -> bool:
     if parent_pid <= 0:
         return False
     if sys.platform == "win32":
-        kernel32 = _get_win32_kernel32()
-        if kernel32 is not None:
-            handle = kernel32.OpenProcess(WIN_SYNCHRONIZE, False, parent_pid)
-            if not handle:
-                return ctypes.get_last_error() == WIN_ERROR_ACCESS_DENIED
-            try:
-                wait_res = kernel32.WaitForSingleObject(handle, 0)
-                return int(wait_res) == WIN_WAIT_TIMEOUT
-            finally:
-                kernel32.CloseHandle(handle)
+        win_alive = _is_win32_parent_alive_sync(parent_pid, pinned_handle)
+        if win_alive is not None:
+            return win_alive
     try:
         os.kill(parent_pid, 0)
-        return True
+        return not _is_posix_zombie_sync(parent_pid)
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -119,6 +127,7 @@ def create_app(
     api_port: int = DEFAULT_PORT,
     parent_pid: int | None = None,
     recent_store_path: Path | None = None,
+    allow_dev_origin: bool = False,
 ) -> FastAPI:
     workspace = initial_workspace or Path.cwd()
 
@@ -132,10 +141,18 @@ def create_app(
         finally:
             await runtime.shutdown()
 
-    app = FastAPI(title="Agent Harness Backend", version="0.1.0", lifespan=_lifespan)
+    app = FastAPI(
+        title="Agent Harness Backend",
+        version="0.1.0",
+        lifespan=_lifespan,
+        docs_url="/docs" if allow_dev_origin else None,
+        redoc_url="/redoc" if allow_dev_origin else None,
+        openapi_url="/openapi.json" if allow_dev_origin else None,
+    )
+    app.state.allow_dev_origin = allow_dev_origin
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=sorted(ALLOWED_ORIGINS),
+        allow_origins=sorted(allowed_origins_for(allow_dev_origin)),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["Content-Type", "X-Harness-Client", "X-Harness-Parent-Pid"],
@@ -175,15 +192,21 @@ async def _serve_with_watchdog(
     async def _watchdog() -> None:
         if parent_pid is None:
             return
-        while not server.should_exit:
-            if not await asyncio.to_thread(is_parent_alive_sync, parent_pid):
-                runtime = getattr(getattr(config.app, "state", None), "runtime", None)
-                if runtime is not None:
-                    with suppress(Exception):
-                        await asyncio.shield(runtime.policy.clear_scope())
-                server.should_exit = True
-                return
-            await asyncio.sleep(WATCHDOG_POLL_SEC)
+        pinned = await asyncio.to_thread(_open_win_parent_handle, parent_pid)
+        try:
+            while not server.should_exit:
+                alive = await asyncio.to_thread(is_parent_alive_sync, parent_pid, pinned)
+                if not alive:
+                    runtime = getattr(getattr(config.app, "state", None), "runtime", None)
+                    if runtime is not None:
+                        with suppress(Exception):
+                            await asyncio.shield(runtime.policy.clear_scope())
+                    server.should_exit = True
+                    return
+                await asyncio.sleep(WATCHDOG_POLL_SEC)
+        finally:
+            if pinned is not None and (k32 := _get_win32_kernel32()) is not None:
+                k32.CloseHandle(pinned)
 
     watchdog_task = asyncio.create_task(_watchdog())
     try:
@@ -195,16 +218,20 @@ async def _serve_with_watchdog(
 
 
 async def _run_backend() -> None:
-    args = _parse_args()
+    args = parse_args()
     listener = await _reserve_listener(args.host, args.port, args.parent_pid)
     if listener is None:
         return
     with listener:
         workspace = await asyncio.to_thread(resolve_initial_workspace, args.workspace)
-        recent_path = await asyncio.to_thread(
-            lambda: _default_user_data_dir() / "recent_workspaces.json"
+        recent_path = (await asyncio.to_thread(_default_user_data_dir)) / "recent_workspaces.json"
+        app = create_app(
+            workspace,
+            listener.getsockname()[1],
+            args.parent_pid,
+            recent_path,
+            allow_dev_origin=bool(getattr(args, "allow_dev_origin", False)),
         )
-        app = create_app(workspace, listener.getsockname()[1], args.parent_pid, recent_path)
         config = uvicorn.Config(
             app, host=args.host, port=args.port, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SEC
         )

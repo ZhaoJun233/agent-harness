@@ -26,7 +26,7 @@ export interface AgentContextMenuProps {
 
 function clampPosition(x: number, y: number): { readonly left: number; readonly top: number } {
   const maxW = typeof window !== "undefined" ? window.innerWidth - 196 : x;
-  const maxH = typeof window !== "undefined" ? window.innerHeight - 230 : y;
+  const maxH = typeof window !== "undefined" ? window.innerHeight - 268 : y;
   return {
     left: Math.max(8, Math.min(x, maxW)),
     top: Math.max(8, Math.min(y, maxH)),
@@ -47,9 +47,13 @@ export function AgentContextMenu(props: AgentContextMenuProps) {
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onClose);
+    window.addEventListener("scroll", onClose, true);
     return () => {
       window.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onClose);
+      window.removeEventListener("scroll", onClose, true);
     };
   }, [menu, onClose]);
 

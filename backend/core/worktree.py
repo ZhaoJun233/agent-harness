@@ -63,6 +63,10 @@ class WorktreeManager:
     def repo_root(self) -> Path:
         return self._repo_root
 
+    @property
+    def repo_lock(self) -> asyncio.Lock:
+        return self._git_lock
+
     def _worktree_dir(self, worktree_id: str) -> Path:
         if not SAFE_WORKTREE_ID_RE.fullmatch(worktree_id):
             raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Invalid worktree_id: '{worktree_id}'")
@@ -179,7 +183,7 @@ class WorktreeManager:
         return wt_path, saved_base, grafted_set
 
     async def _regraft_if_active(self, worktree_id: str, wt_path: Path, saved_base: str) -> None:
-        with suppress(HarnessError):
+        with suppress(HarnessError, OSError):
             await verify_active_worktree_dir(self._repo_root, worktree_id, wt_path, run_git)
             await graft_worktree_env(self._repo_root, worktree_id, wt_path, saved_base)
 

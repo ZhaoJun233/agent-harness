@@ -6,12 +6,15 @@ import asyncio
 import os
 import signal
 import sys
+import threading
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import Protocol
 
-from models.errors import ErrorCode, HarnessError
+from core.presets import sanitize_win_batch_argv
+from core.pty_stream import await_uninterruptible, filter_winpty_chunk, flush_tail_state
+from models.errors import HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
 
 if sys.platform == "win32":
     import winpty  # type: ignore[import-not-found]
@@ -44,7 +47,7 @@ class _RawPtyProtocol(Protocol):
     def close(self, force: bool = True) -> None: ...
 
 
-def _killpg_posix(pid: int) -> None:
+def _signal_pg_posix(pid: int, sig: int) -> None:
     getpgid = getattr(os, "getpgid", None)
     killpg = getattr(os, "killpg", None)
     if not callable(getpgid) or not callable(killpg):
@@ -54,21 +57,7 @@ def _killpg_posix(pid: int) -> None:
     except OSError:
         pgid = pid
     with suppress(ProcessLookupError, PermissionError):
-        killpg(pgid, signal.SIGTERM)
-
-
-def _force_killpg_posix(pid: int) -> None:
-    getpgid = getattr(os, "getpgid", None)
-    killpg = getattr(os, "killpg", None)
-    sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
-    if not callable(getpgid) or not callable(killpg):
-        return
-    try:
-        pgid = getpgid(pid)
-    except OSError:
-        pgid = pid
-    with suppress(ProcessLookupError, PermissionError):
-        killpg(pgid, sigkill)
+        killpg(pgid, sig)
 
 
 async def terminate_process_tree(pid: int | None) -> None:
@@ -87,9 +76,9 @@ async def terminate_process_tree(pid: int | None) -> None:
         )
         await asyncio.shield(proc.wait())
         return
-    _killpg_posix(pid)
+    _signal_pg_posix(pid, signal.SIGTERM)
     await asyncio.sleep(SIGTERM_GRACE_SEC)
-    _force_killpg_posix(pid)
+    _signal_pg_posix(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
 
 
 def _spawn_raw_sync(
@@ -98,39 +87,41 @@ def _spawn_raw_sync(
     rows, cols = dims
     cmd_list = [str(part) for part in argv]
     if sys.platform == "win32":
+        safe_argv = sanitize_win_batch_argv(cmd_list)
         raw = winpty.PtyProcess.spawn(  # type: ignore[attr-defined]
-            cmd_list, cwd=str(cwd), env=dict(env), dimensions=(rows, cols)
+            safe_argv, cwd=str(cwd), env=dict(env), dimensions=(rows, cols)
         )
         return raw  # type: ignore[return-value]
     raw = ptyprocess.PtyProcessUnicode.spawn(  # type: ignore[attr-defined]
-        cmd_list, cwd=str(cwd), env=dict(env), dimensions=(rows, cols)
+        cmd_list, cwd=str(cwd), env=dict(env), dimensions=(rows, cols), codec_errors="replace"
     )
     return raw  # type: ignore[return-value]
 
 
-def read_pty_chunk_sync(raw: _RawPtyProtocol, size: int) -> str:
+def read_pty_chunk_sync(
+    raw: _RawPtyProtocol, size: int, tail_state: list[str] | None = None
+) -> str:
     io_errors = _pty_io_errors()
     while True:
         try:
             chunk = raw.read(size)
         except io_errors:
-            return ""
-        text = (
+            return flush_tail_state(tail_state)
+        raw_text = (
             chunk.decode("utf-8", errors="replace") if isinstance(chunk, bytes) else (chunk or "")
         )
-        # winpty 30 秒空闲心跳帧 0011Ignore 可能与真实输出粘包，需剥离且避免误判 EOF
-        if sys.platform == "win32" and WINPTY_KEEPALIVE_TOKEN in text:
-            text = text.replace(WINPTY_KEEPALIVE_TOKEN, "")
+        # winpty 30 秒空闲心跳帧 0011Ignore 可能跨 chunk 粘包，需滑窗剥离且避免误判 EOF
+        text = filter_winpty_chunk(
+            raw_text, tail_state, WINPTY_KEEPALIVE_TOKEN, sys.platform == "win32"
+        )
         if text:
             return text
         alive_fn = getattr(raw, "isalive", None)
-        if not callable(alive_fn):
-            return ""
         try:
-            if not alive_fn():
-                return ""
+            if not callable(alive_fn) or not alive_fn():
+                return flush_tail_state(tail_state)
         except io_errors:
-            return ""
+            return flush_tail_state(tail_state)
 
 
 def _close_wait_sync(raw: _RawPtyProtocol) -> int:
@@ -164,10 +155,13 @@ async def _cleanup_aborted_spawn(spawn_fut: asyncio.Future[_RawPtyProtocol]) -> 
 class PtyAdapter:
     def __init__(self) -> None:
         self._raw: _RawPtyProtocol | None = None
+        self._raw_lock = threading.Lock()
+        self._tail_state: list[str] = [""]
 
     @property
     def pid(self) -> int | None:
-        return self._raw.pid if self._raw is not None else None
+        with self._raw_lock:
+            return self._raw.pid if self._raw is not None else None
 
     async def spawn(
         self,
@@ -177,51 +171,79 @@ class PtyAdapter:
         dims: tuple[int, int] = (24, 120),
     ) -> None:
         if self._raw is not None:
-            raise HarnessError(ErrorCode.PROCESS_ERROR, "PtyAdapter already has an active process")
+            raise HarnessError(
+                ErrorCode.PROCESS_ERROR,
+                "PtyAdapter already has an active process",
+                HTTP_INTERNAL_ERROR,
+            )
         loop = asyncio.get_running_loop()
         spawn_fut = loop.run_in_executor(None, _spawn_raw_sync, argv, cwd, dict(env), dims)
         try:
-            self._raw = await asyncio.shield(spawn_fut)
+            raw = await asyncio.shield(spawn_fut)
+            with self._raw_lock:
+                self._raw = raw
+                self._tail_state = [""]
         except asyncio.CancelledError:
             await asyncio.shield(_cleanup_aborted_spawn(spawn_fut))
             raise
         except _pty_io_errors() as exc:
-            raise HarnessError(ErrorCode.PROCESS_ERROR, f"Failed to spawn PTY: {exc}") from exc
+            raise HarnessError(
+                ErrorCode.PROCESS_ERROR, f"Failed to spawn PTY: {exc}", HTTP_INTERNAL_ERROR
+            ) from exc
 
     async def read(self, size: int = 4096) -> str:
-        if self._raw is None:
+        with self._raw_lock:
+            raw = self._raw
+        if raw is None:
             return ""
-        return await asyncio.to_thread(read_pty_chunk_sync, self._raw, size)
+        return await asyncio.to_thread(read_pty_chunk_sync, raw, size, self._tail_state)
 
     async def write(self, data: str) -> None:
-        if self._raw is None or not data:
+        with self._raw_lock:
+            raw = self._raw
+        if raw is None or not data:
             return
-        raw = self._raw
         io_errors = _pty_io_errors()
 
         def _write_sync() -> None:
-            with suppress(*io_errors):
-                raw.write(data)
+            with self._raw_lock:
+                if self._raw is not raw:
+                    return
+                with suppress(*io_errors):
+                    raw.write(data)
 
         await asyncio.to_thread(_write_sync)
 
     async def resize(self, cols: int, rows: int) -> None:
-        if self._raw is None or cols <= 0 or rows <= 0:
+        with self._raw_lock:
+            raw = self._raw
+        if raw is None or cols <= 0 or rows <= 0:
             return
-        raw = self._raw
         io_errors = _pty_io_errors()
 
         def _resize_sync() -> None:
-            with suppress(*io_errors):
-                raw.setwinsize(rows, cols)
+            with self._raw_lock:
+                if self._raw is not raw:
+                    return
+                with suppress(*io_errors):
+                    raw.setwinsize(rows, cols)
 
         await asyncio.to_thread(_resize_sync)
 
     async def close_and_wait(self, force_kill: bool = False) -> int:
-        if self._raw is None:
+        with self._raw_lock:
+            raw = self._raw
+        if raw is None:
             return 0
-        raw = self._raw
-        self._raw = None
-        if force_kill:
-            await terminate_process_tree(raw.pid)
-        return await asyncio.to_thread(_close_wait_sync, raw)
+
+        async def _finish() -> int:
+            try:
+                if force_kill:
+                    await terminate_process_tree(raw.pid)
+                return await asyncio.to_thread(_close_wait_sync, raw)
+            finally:
+                with self._raw_lock:
+                    if self._raw is raw:
+                        self._raw = None
+
+        return await await_uninterruptible(_finish())

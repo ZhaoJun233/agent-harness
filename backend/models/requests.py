@@ -18,6 +18,12 @@ from models.schemas import (
     WorkspaceInfo,
 )
 
+MAX_PATH_STR_LEN = 4096
+MAX_TITLE_LEN = 200
+MAX_PROMPT_LEN = 100_000
+MAX_CMD_LEN = 32_768
+MAX_DEPENDS_LEN = 32
+
 
 def _empty_to_none(value: object) -> object:
     if isinstance(value, str) and not value.strip():
@@ -66,23 +72,23 @@ class DirectoryBrowseResponse(BaseModel):
 class SwitchWorkspaceRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    repo_root: NonBlankStr
+    repo_root: Annotated[NonBlankStr, Field(max_length=MAX_PATH_STR_LEN)]
 
 
 class CreateTaskRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    title: NonBlankStr
-    prompt: NonBlankStr
-    verify_cmd: str | None = None
-    depends_on: tuple[SafeIdStr, ...] = ()
+    title: Annotated[NonBlankStr, Field(max_length=MAX_TITLE_LEN)]
+    prompt: Annotated[NonBlankStr, Field(max_length=MAX_PROMPT_LEN)]
+    verify_cmd: str | None = Field(default=None, max_length=MAX_CMD_LEN)
+    depends_on: tuple[SafeIdStr, ...] = Field(default=(), max_length=MAX_DEPENDS_LEN)
 
 
 class RetryTaskRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
-    prompt: NonBlankStr | None = None
-    verify_cmd: str | None = None
+    prompt: Annotated[NonBlankStr, Field(max_length=MAX_PROMPT_LEN)] | None = None
+    verify_cmd: str | None = Field(default=None, max_length=MAX_CMD_LEN)
 
 
 class DeleteTaskResponse(BaseModel):
@@ -171,8 +177,8 @@ class PolicyCheckRequest(BaseModel):
 
     agent_id: AgentIdStr
     task_id: OptionalSafeId = None
-    command: NonBlankStr
-    cwd: NonBlankStr
+    command: Annotated[NonBlankStr, Field(max_length=MAX_CMD_LEN)]
+    cwd: Annotated[NonBlankStr, Field(max_length=MAX_PATH_STR_LEN)]
 
 
 class PolicyCheckResponse(BaseModel):

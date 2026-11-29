@@ -191,7 +191,7 @@ async def test_s15_ownership_headers_ws_and_narrow_dep(tmp_path: Path) -> None:
         )
         assert ok_list.status_code == 200 and ok_list.json() == []
 
-    sync_app = backend_main.create_app(repo, parent_pid=7777)
+    sync_app = backend_main.create_app(repo, parent_pid=7777, allow_dev_origin=True)
     with (
         TestClient(sync_app) as tc,
         pytest.raises(WebSocketDisconnect),

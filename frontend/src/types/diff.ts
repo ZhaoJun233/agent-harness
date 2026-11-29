@@ -128,14 +128,28 @@ function parseBlockHunks(
   return { hunks, additions, deletions };
 }
 
+const BRACE_RENAME_RE = /^(.*)\{([^{}]*)\s+=>\s+([^{}]*)\}(.*)$/;
+
+function resolveRenameStatPath(raw: string): string {
+  const brace = BRACE_RENAME_RE.exec(raw);
+  if (brace) {
+    const merged = `${brace[1] ?? ""}${brace[3] ?? ""}${brace[4] ?? ""}`;
+    return unquoteGitPath(merged.replace(/\/+/g, "/").replace(/^\//, ""));
+  }
+  const arrowIdx = raw.lastIndexOf(" => ");
+  if (arrowIdx !== -1) {
+    return unquoteGitPath(raw.slice(arrowIdx + 4));
+  }
+  return unquoteGitPath(raw);
+}
+
 function normalizeStatPath(raw: string): string {
-  const decoded = unquoteGitPath(raw);
-  const bQuoteIdx = decoded.lastIndexOf(' "b/');
-  if (decoded.startsWith('"') && bQuoteIdx !== -1) {
-    const right = unquoteGitPath(decoded.slice(bQuoteIdx + 1));
+  const bQuoteIdx = raw.lastIndexOf(' "b/');
+  if (raw.startsWith('"') && bQuoteIdx !== -1) {
+    const right = unquoteGitPath(raw.slice(bQuoteIdx + 1));
     return right.startsWith("b/") ? right.slice(2) : right;
   }
-  return decoded;
+  return resolveRenameStatPath(raw);
 }
 
 export function parseUnifiedDiff(
@@ -157,7 +171,9 @@ export function parseUnifiedDiff(
     const path = extractBlockPath(header, headLines);
     const stat = statMap.get(path);
     const fileId = `file-${parsed.length}`;
-    const isBinary = headLines.some((ln) => ln.startsWith("Binary files "));
+    const isBinary = headLines.some(
+      (ln) => ln.startsWith("Binary files ") || ln === "GIT binary patch",
+    );
     const { hunks, additions, deletions } = parseBlockHunks(fileId, lines);
     seen.add(path);
     parsed.push({

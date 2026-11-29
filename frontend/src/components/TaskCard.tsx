@@ -80,7 +80,7 @@ export function TaskCard({
       }`}
     >
       <div className="flex items-start justify-between gap-2">
-        <h3 className="line-clamp-2 text-xs font-semibold text-[var(--text-primary)]">
+        <h3 className="min-w-0 flex-1 line-clamp-2 break-words text-xs font-semibold text-[var(--text-primary)]">
           {task.title}
         </h3>
         <span

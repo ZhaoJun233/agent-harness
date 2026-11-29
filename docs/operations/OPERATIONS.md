@@ -20,7 +20,7 @@
 | 组件 | 最低要求 | 校验依据与说明 |
 | :--- | :--- | :--- |
 | **Python + `uv`** | `3.12+` | [backend/pyproject.toml](../../backend/pyproject.toml)；用于后端运行时与打包环境管理 |
-| **Node.js + `pnpm`** | `20+` | [frontend/package.json](../../frontend/package.json)；用于前端构建、Biome、TypeScript 与 Vitest |
+| **Node.js + `pnpm`** | `Node.js 22+` / `pnpm 12.6.0`（`>=12`） | [frontend/package.json](../../frontend/package.json)；用于前端构建、Biome、TypeScript 与 Vitest |
 | **Git** | `2.38+` | 需完整支持 `git worktree` 与 `--git-common-dir` |
 | **Rust 工具链** | `rustc` / `cargo`（可选） | 仅 Tauri 桌面开发模式与桌面端构建必需；纯浏览器模式（`--web-only`）无需安装 |
 | **本地 CLI 工具** | 按需安装 | `claude`、`codex`、`gemini` 或系统 Shell（Windows 探测 `pwsh`/`powershell`/`cmd.exe`；POSIX 探测 `$SHELL`/`bash`/`zsh`/`sh`） |
@@ -62,8 +62,8 @@
   - `--web-only` 支持自定义 `--port`（`1..65535`），自动注入 `VITE_HARNESS_API_URL` 到前端。
 - **方式 B（分终端调试）**：
   ```bash
-  # 终端 1（目录 backend/）
-  uv run uvicorn main:create_app --factory --host 127.0.0.1 --port 18420 --reload
+  # 终端 1（仓库根目录）
+  uv run --project backend python backend/main.py --allow-dev-origin --port 18420
   # 终端 2（目录 frontend/）
   pnpm dev
   ```
@@ -77,6 +77,7 @@
 - `--port`：`1..65535`（默认 `18420`）
 - `--workspace`：初始挂载仓库路径（未传入且当前工作目录不可写时回退至用户数据目录 `workspace/`）
 - `--parent-pid`：父进程 PID；看门狗每 `0.25s` 轮询父进程存活，父进程退出后先清空审批作用域再触发优雅停机（`timeout_graceful_shutdown=2s`）
+- `--allow-dev-origin`：开发模式开关；显式开启本地 `5173` 开发白名单与 `/docs`、`/redoc`、`/openapi.json`（生产 Sidecar 默认关闭）
 
 ---
 
@@ -94,17 +95,18 @@ $env:RUFF_NO_CACHE="true"; uv run --project backend python scripts/verify.py
 RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
 ```
 
-- **核验序列（共 11 环节，全部返回 `0` 才算通过）**：
-  1. AST 物理体量扫描（[verify.py](../../scripts/verify.py) `_scan_budgets`：`<= 250` 行、`<= 5` 形参、`<= 5` 公开方法）
-  2. `ruff check` 与 `ruff format --check`（含导入分层禁令与 `ASYNC` 异步规则）
-  3. `pyright` 严格静态类型检查（`backend` 与 `scripts`）
-  4. `pytest -v` 全量后端单元、集成与架构测试（Windows 下跳过仅 POSIX 进程组用例）
-  5. 前端 `tsc -p tsconfig.app.json --noEmit` 与 `tsc -p tsconfig.test.json --noEmit`
-  6. `pnpm exec biome check src tests`（含认知复杂度 `<= 12` 与禁止 `any`）
-  7. `pnpm test`（Vitest 前端测试套件）
-  8. `node scripts/check_ts_budgets.mjs`（TypeScript AST 行数/形参/公开方法扫描）
-  9. `pnpm exec vite build`（构建 `frontend/dist/` 静态产物）
-  10. `cargo check`（检查 `src-tauri/` 桌面壳编译；若无真实 Sidecar 会自动生成占位文件）
+- **核验序列（前序 AST 行数扫描 + 共 11 项命令步骤，全部返回 `0` 才算通过）**：
+  1. AST 物理体量扫描（[verify.py](../../scripts/verify.py) `_scan_budgets`：统一扫描 Python/TS/TSX/Rust 全库 `<= 250` 行、Python `<= 5` 形参、`<= 5` 公开方法）
+  2. `ruff check`（含导入分层禁令与 `ASYNC` 异步规则）
+  3. `ruff format --check`（格式一致性核验）
+  4. `pyright` 严格静态类型检查（`backend` 与 `scripts`）
+  5. `pytest -v` 全量后端单元、集成与架构测试（Windows 下跳过仅 POSIX 进程组用例）
+  6. `tsc -p tsconfig.app.json --noEmit` 与 `tsc -p tsconfig.test.json --noEmit`
+  7. `pnpm exec biome check src tests`（含认知复杂度 `<= 12` 与禁止 `any`）
+  8. `pnpm test`（Vitest 前端测试套件）
+  9. `node scripts/check_ts_budgets.mjs`（仅检 TypeScript AST 参数 `<= 5` 与公开方法 `<= 5` 预算；全库行数由 `verify.py` 统一扫描）
+  10. `pnpm exec vite build`（构建 `frontend/dist/` 静态产物）
+  11. `cargo check`（检查 `src-tauri/` 桌面壳编译；若无真实 Sidecar 会自动生成占位文件）
 
 ---
 

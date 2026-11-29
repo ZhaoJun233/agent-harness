@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TaskSpec } from "../types/protocol";
 import type { TaskFormMode } from "../types/requests";
 
@@ -33,6 +33,11 @@ export function TaskFormModal({
   const [prompt, setPrompt] = useState("");
   const [verifyCmd, setVerifyCmd] = useState("");
   const [dependsOn, setDependsOn] = useState<string[]>([]);
+  const submitLockRef = useRef(false);
+
+  useEffect(() => {
+    if (!submitting) submitLockRef.current = false;
+  }, [submitting]);
 
   useEffect(() => {
     if (!mode) return;
@@ -51,8 +56,9 @@ export function TaskFormModal({
 
   useEffect(() => {
     if (!mode) return;
+    submitLockRef.current = false;
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === "Escape" && !submitting) onClose();
+      if (e.key === "Escape" && !submitting && !e.isComposing && e.keyCode !== 229) onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -73,7 +79,8 @@ export function TaskFormModal({
 
   const handleSubmit = (e: React.FormEvent): void => {
     e.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || submitLockRef.current) return;
+    submitLockRef.current = true;
     const trimmedVerify = verifyCmd.trim();
     if (mode.kind === "retry") {
       void onSubmitRetry(mode.task.task_id, {
@@ -98,13 +105,13 @@ export function TaskFormModal({
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 shadow-2xl"
+        className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 shadow-2xl"
       >
-        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+        <h2 className="shrink-0 text-sm font-semibold text-[var(--text-primary)]">
           {isRetry ? `修改并重试任务：${mode.task.title}` : "新建任务"}
         </h2>
 
-        <div className="mt-4 space-y-3">
+        <div className="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
           {!isRetry && (
             <div>
               <label htmlFor="task-title" className="block text-xs text-[var(--text-secondary)]">
@@ -177,7 +184,7 @@ export function TaskFormModal({
           )}
         </div>
 
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-5 flex shrink-0 justify-end gap-2">
           <button
             type="button"
             disabled={submitting}

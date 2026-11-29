@@ -33,9 +33,38 @@ export const DEFAULT_LAYOUT_PREFS: LayoutPreferences = {
   terminalFontSize: 13,
 };
 
-export function clampNumber(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
+export function clampNumber(
+  value: number,
+  min: number,
+  max: number,
+  fallback: number = min,
+): number {
+  if (!Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function sanitizeExpandedIds(rawIds: readonly string[]): readonly string[] {
+  return Array.from(new Set(rawIds)).slice(0, 16);
+}
+
+function sanitizeLayoutPrefs(next: LayoutPreferences): LayoutPreferences {
+  return {
+    ...next,
+    sidebarWidth: clampNumber(next.sidebarWidth, 240, 420, DEFAULT_LAYOUT_PREFS.sidebarWidth),
+    rightPanelWidth: clampNumber(
+      next.rightPanelWidth,
+      320,
+      680,
+      DEFAULT_LAYOUT_PREFS.rightPanelWidth,
+    ),
+    terminalFontSize: clampNumber(
+      next.terminalFontSize,
+      11,
+      16,
+      DEFAULT_LAYOUT_PREFS.terminalFontSize,
+    ),
+    expandedAgentIds: sanitizeExpandedIds(next.expandedAgentIds),
+  };
 }
 
 function readBool(val: unknown, fallback: boolean): boolean {
@@ -53,18 +82,20 @@ function readLayoutPrefs(): LayoutPreferences {
     const p = JSON.parse(raw) as Record<string, unknown>;
     return {
       sidebarOpen: readBool(p.sidebarOpen, DEFAULT_LAYOUT_PREFS.sidebarOpen),
-      sidebarWidth: clampNumber(Number(p.sidebarWidth ?? 280), 240, 420),
+      sidebarWidth: clampNumber(Number(p.sidebarWidth ?? 280), 240, 420, 280),
       rightPanelOpen: readBool(p.rightPanelOpen, DEFAULT_LAYOUT_PREFS.rightPanelOpen),
-      rightPanelWidth: clampNumber(Number(p.rightPanelWidth ?? 440), 320, 680),
+      rightPanelWidth: clampNumber(Number(p.rightPanelWidth ?? 440), 320, 680, 440),
       activeInspectorTab: readTab(p.activeInspectorTab),
       expandedWorkspaceTree: readBool(p.expandedWorkspaceTree, true),
       expandedRecentWorkspaces: readBool(p.expandedRecentWorkspaces, false),
       expandedTaskBoard: readBool(p.expandedTaskBoard, true),
       expandedAgentIds: Array.isArray(p.expandedAgentIds)
-        ? p.expandedAgentIds.filter((item): item is string => typeof item === "string")
+        ? sanitizeExpandedIds(
+            p.expandedAgentIds.filter((item): item is string => typeof item === "string"),
+          )
         : [],
       viewMode: p.viewMode === "tabs" ? "tabs" : "grid",
-      terminalFontSize: clampNumber(Number(p.terminalFontSize ?? 13), 11, 16),
+      terminalFontSize: clampNumber(Number(p.terminalFontSize ?? 13), 11, 16, 13),
     };
   } catch {
     return DEFAULT_LAYOUT_PREFS;
@@ -77,7 +108,7 @@ export function useLayoutPreferences() {
   const patchPrefs = useCallback(
     (updater: (prev: LayoutPreferences) => LayoutPreferences): void => {
       setPrefs((prev) => {
-        const next = updater(prev);
+        const next = sanitizeLayoutPrefs(updater(prev));
         try {
           window.localStorage.setItem(LAYOUT_PREFS_KEY, JSON.stringify(next));
         } catch {

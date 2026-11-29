@@ -156,7 +156,7 @@ async def test_policy_check_approval_and_disconnect_revoke(tmp_path: Path) -> No
 def test_websocket_origin_guard_and_terminal_stream(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     asyncio.run(_init_git_repo(repo))
-    app = create_app(repo)
+    app = create_app(repo, allow_dev_origin=True)
     headers = dict(DESKTOP_HEADERS)
     ws_test_client = TestClient(app)
 

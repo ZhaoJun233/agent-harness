@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -12,6 +13,7 @@ from core.exec_gate import gate_verify_command, prepare_manual_start
 from core.policy import PolicyProxy, PolicySubject
 from core.presets import PromptOptions, build_launch_spec
 from core.pty_runner import DEFAULT_COLS, DEFAULT_ROWS, PtyRunner, PtyRunResult, PtyRunSpec
+from core.pty_stream import await_uninterruptible
 from core.terminal_hub import SessionBinding, TerminalHub
 from core.worktree import WorktreeManager
 from models.requests import StartAgentRequest
@@ -37,18 +39,19 @@ def _manual_succeeded(res: PtyRunResult, has_verify: bool) -> bool:
 
 async def _prepare_manual_cwd(
     ctx: ManualSlotContext, agent_id: str, req: StartAgentRequest
-) -> tuple[Path, str | None, str | None]:
+) -> tuple[Path, str | None, str | None, bool]:
     if not req.use_worktree:
-        return ctx.worktrees.repo_root, None, None
+        return ctx.worktrees.repo_root, None, None, False
     existing_wt = ctx.worktrees.repo_root / ".harness" / "worktrees" / agent_id
     if await asyncio.to_thread(existing_wt.is_dir):
-        cwd, wt_id, wt_path = existing_wt, agent_id, str(existing_wt)
+        cwd, wt_id, wt_path, created_new = existing_wt, agent_id, str(existing_wt), False
     else:
         wt_info = await ctx.worktrees.create_worktree(agent_id)
-        cwd, wt_id, wt_path = (
+        cwd, wt_id, wt_path, created_new = (
             Path(wt_info.worktree_path),
             wt_info.worktree_id,
             wt_info.worktree_path,
+            True,
         )
     await ctx.emit_slot(
         AgentSlotState(
@@ -59,7 +62,15 @@ async def _prepare_manual_cwd(
             worktree_path=wt_path,
         )
     )
-    return cwd, wt_id, wt_path
+    return cwd, wt_id, wt_path, created_new
+
+
+async def _rollback_unspawned_wt(
+    ctx: ManualSlotContext, created_wt_id: str | None, spawned: bool
+) -> None:
+    if created_wt_id and not spawned:
+        with suppress(Exception):
+            await await_uninterruptible(ctx.worktrees.remove_worktree(created_wt_id))
 
 
 async def run_manual_slot(
@@ -69,6 +80,8 @@ async def run_manual_slot(
     approval_id: str | None = None,
 ) -> None:
     runner = PtyRunner()
+    created_wt_id: str | None = None
+    spawned = False
     try:
         if approval_id is not None:
             decision = await ctx.policy.wait_for_approval(approval_id)
@@ -82,7 +95,9 @@ async def run_manual_slot(
                     )
                 )
                 return
-        cwd, wt_id, wt_path = await _prepare_manual_cwd(ctx, agent_id, req)
+        cwd, wt_id, wt_path, created_new = await _prepare_manual_cwd(ctx, agent_id, req)
+        if created_new:
+            created_wt_id = wt_id
         launch = await asyncio.to_thread(
             build_launch_spec,
             req.preset_id,
@@ -127,6 +142,8 @@ async def run_manual_slot(
             return True
 
         async def _on_spawn(pid: int | None) -> None:
+            nonlocal spawned
+            spawned = True
             await ctx.emit_slot(
                 AgentSlotState(
                     agent_id=agent_id,
@@ -162,10 +179,12 @@ async def run_manual_slot(
             )
         )
     except asyncio.CancelledError:
+        await _rollback_unspawned_wt(ctx, created_wt_id, spawned)
         await ctx.emit_slot(
             AgentSlotState(agent_id=agent_id, status=AgentStatus.STOPPED, preset_id=req.preset_id)
         )
     except Exception as exc:
+        await _rollback_unspawned_wt(ctx, created_wt_id, spawned)
         await ctx.emit_slot(
             AgentSlotState(
                 agent_id=agent_id,

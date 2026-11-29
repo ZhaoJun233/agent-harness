@@ -25,7 +25,7 @@
 ## 2. 环境要求
 
 - **Python**：`3.12+` 与包管理器 [`uv`](https://docs.astral.sh/uv/)
-- **Node.js**：`20+` 与 `pnpm`
+- **Node.js**：`22+` 与 `pnpm 12.6.0`（`>=12`）
 - **Git**：`2.38+`（需支持 `git worktree`）
 - **Rust 工具链**（可选）：`rustup` / `cargo`（仅启动 Tauri 桌面壳或打包安装包时需要；纯浏览器模式无需安装 Rust）
 - **本地 CLI 工具**（按需安装）：`claude`、`codex`、`gemini` 或系统默认 `Shell`（启动后顶栏自动绿灯体检）
@@ -55,8 +55,8 @@ uv run --project backend python scripts/dev.py --web-only
 uv run --project backend python scripts/dev.py --web-only --port 18421
 
 # 方式 B：分终端启动
-# 终端 1：启动 Python 编排后端
-cd backend && uv run uvicorn main:create_app --factory --host 127.0.0.1 --port 18420 --reload
+# 终端 1（仓库根目录）：启动 Python 编排后端（显式开启 5173 开发来源与 API 文档）
+uv run --project backend python backend/main.py --allow-dev-origin --port 18420
 
 # 终端 2：启动 React 前端界面（访问 http://127.0.0.1:5173）
 cd frontend && pnpm dev

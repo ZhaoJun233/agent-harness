@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from models.schemas import AgentSlotState, ApprovalRequest, TaskSpec, WorkspaceInfo
 
 MAX_TERMINAL_DIM = 1000
+MAX_TERMINAL_INPUT_CHARS = 65_536
 
 
 class AgentStatusEvent(BaseModel):
@@ -72,7 +73,7 @@ class TerminalInputFrame(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["input"] = "input"
-    data: str
+    data: str = Field(max_length=MAX_TERMINAL_INPUT_CHARS)
 
 
 class TerminalResizeFrame(BaseModel):

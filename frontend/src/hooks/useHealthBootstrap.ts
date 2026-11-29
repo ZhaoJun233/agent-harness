@@ -89,15 +89,19 @@ export function useHealthBootstrap(
         const u1 = await listen<string>("harness://sidecar-failed", (event) => {
           if (!disposed) failOwnership(event.payload);
         });
+        if (disposed) {
+          u1();
+          return;
+        }
+        unlisteners.push(u1);
         const u2 = await listen<string>("harness://sidecar-error", (event) => {
           if (!disposed) reportSidecarError(event.payload);
         });
         if (disposed) {
-          u1();
           u2();
-        } else {
-          unlisteners.push(u1, u2);
+          return;
         }
+        unlisteners.push(u2);
       })
       .catch(() => {});
     return () => {

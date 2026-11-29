@@ -65,7 +65,7 @@ function TreeNodeRow(opts: {
       <button
         type="button"
         title={entry.rel_path}
-        style={{ paddingLeft: `${6 + depth * 12}px` }}
+        style={{ paddingLeft: `${6 + Math.min(depth, 8) * 12}px` }}
         onClick={() =>
           entry.is_dir ? props.onToggleDir(entry.rel_path) : props.onSelectFile(entry.rel_path)
         }
@@ -137,7 +137,7 @@ export function WorkspaceFileTree(props: WorkspaceFileTreeProps) {
         />
       </div>
 
-      <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5">
+      <div className="min-h-0 flex-1 space-y-0.5 overflow-x-auto overflow-y-auto p-1.5">
         {props.loading && rootEntries.length === 0 ? (
           <p className="p-3 text-center text-2xs text-[var(--text-muted)]">加载目录中...</p>
         ) : rootEntries.length === 0 ? (

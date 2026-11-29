@@ -137,8 +137,14 @@ class BlackboardDB:
             "WHERE p.task_id IS NULL OR p.status != 'COMPLETED') "
             "ORDER BY t.created_at ASC, t.rowid ASC LIMIT 1;"
         )
+        params = list(skip_task_ids)
+        async with self._lock:
+            conn = self._require_conn()
+            async with conn.execute(query, params) as cursor:
+                if await cursor.fetchone() is None:
+                    return None
         async with self._immediate_tx() as conn:
-            async with conn.execute(query, list(skip_task_ids)) as cursor:
+            async with conn.execute(query, params) as cursor:
                 row = await cursor.fetchone()
             if row is None:
                 return None

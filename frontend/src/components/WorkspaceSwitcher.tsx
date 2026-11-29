@@ -37,7 +37,7 @@ export function WorkspaceSwitcher({
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) setOpen(false);
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -54,14 +54,14 @@ export function WorkspaceSwitcher({
         disabled={disabled}
         title={workspace?.repo_root ?? "选择工作区"}
         onClick={() => setOpen((prev) => !prev)}
-        className="flex max-w-[168px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs transition hover:border-[var(--state-running)] disabled:cursor-not-allowed disabled:opacity-50 xl:max-w-64 xl:gap-2 xl:px-2.5"
+        className="flex max-w-[168px] items-center gap-1.5 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs transition hover:border-[var(--state-running)] disabled:cursor-not-allowed disabled:opacity-50 xl:max-w-64 xl:gap-2 xl:px-2.5"
       >
-        <FolderIcon className="h-3.5 w-3.5 text-[var(--state-running)]" />
-        <span className="truncate font-semibold text-[var(--text-primary)]">
+        <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--state-running)]" />
+        <span className="min-w-0 truncate font-semibold text-[var(--text-primary)]">
           {workspace ? repoDisplayName(workspace.repo_root) : "未选择工作区"}
         </span>
         {workspace?.is_git_repo ? (
-          <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-3xs font-medium text-[var(--state-completed)]">
+          <span className="max-w-24 shrink-0 truncate rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-3xs font-medium text-[var(--state-completed)]">
             {workspace.branch ?? "HEAD"} · {workspace.head_commit?.slice(0, 7) ?? "init"}
           </span>
         ) : workspace ? (
@@ -70,7 +70,7 @@ export function WorkspaceSwitcher({
           </span>
         ) : null}
         <ChevronIcon
-          className={`h-3 w-3 text-[var(--text-muted)] transition-transform ${
+          className={`h-3 w-3 shrink-0 text-[var(--text-muted)] transition-transform ${
             open ? "rotate-90" : ""
           }`}
         />

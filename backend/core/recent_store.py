@@ -123,12 +123,15 @@ async def record_recent_workspace(
     if store_path is None:
         return merge_recent_workspaces(active_root, (), memory_recent, limit)
     for _ in range(LOCK_MAX_ATTEMPTS):
-        with suppress(OSError):
+        try:
             merged = await asyncio.to_thread(
                 _try_record_sync, store_path, active_root, memory_recent, limit
             )
             if merged is not None:
                 return merged
+        except OSError:
+            if await asyncio.to_thread(store_path.is_dir):
+                break
         await asyncio.sleep(LOCK_RETRY_SEC)
     disk_items = await load_recent_workspaces(store_path, limit)
     return merge_recent_workspaces(active_root, disk_items, memory_recent, limit)

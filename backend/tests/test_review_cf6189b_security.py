@@ -87,7 +87,19 @@ async def test_s03_preexisting_non_harness_branch_not_overwritten(tmp_path: Path
 
 
 def test_s09_origin_allowlist_rejects_arbitrary_loopback_ports(tmp_path: Path) -> None:
-    app = backend_main.create_app(tmp_path)
+    prod_app = backend_main.create_app(tmp_path)
+    with TestClient(prod_app) as prod_client:
+        prod_5173 = Client.options(
+            prod_client,
+            "/api/tasks",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "X-Harness-Client",
+            },
+        )
+        assert prod_5173.headers.get("access-control-allow-origin") is None
+    app = backend_main.create_app(tmp_path, allow_dev_origin=True)
     with TestClient(app) as client:
         for allowed in ("http://127.0.0.1:5173", "http://localhost:5173", "tauri://localhost"):
             res = Client.options(

@@ -17,16 +17,22 @@ export interface UseWorkbenchShortcutsOptions {
   readonly onCloseRightPanel: () => void;
 }
 
-export function shouldTriggerF2Rename(target: EventTarget | null): boolean {
+function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const tag = target.tagName.toUpperCase();
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return false;
-  if (target instanceof HTMLElement && target.isContentEditable) return false;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  return target instanceof HTMLElement && target.isContentEditable;
+}
+
+export function shouldTriggerF2Rename(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (isEditableElement(target)) return false;
   if (target.closest(".xterm") !== null) return false;
   return target.closest("[data-workspace-sidebar='true']") !== null;
 }
 
 function dispatchEscapeKey(e: KeyboardEvent, cur: UseWorkbenchShortcutsOptions): void {
+  if (e.isComposing || e.keyCode === 229) return;
   if (cur.hasSecurityModal) return;
   if (cur.hasOpenContextMenu) {
     cur.onCloseContextMenu();
@@ -40,11 +46,14 @@ function dispatchEscapeKey(e: KeyboardEvent, cur: UseWorkbenchShortcutsOptions):
     if (!cur.modalBusy) cur.onCloseModals();
     return;
   }
+  if (isEditableElement(e.target)) return;
   if (e.target instanceof Element && e.target.closest(".xterm") !== null) return;
   if (cur.isRightPanelOpen) cur.onCloseRightPanel();
 }
 
 function dispatchModifiedKey(e: KeyboardEvent, cur: UseWorkbenchShortcutsOptions): boolean {
+  if (cur.hasSecurityModal || cur.hasNonSecurityModal) return false;
+  if (isEditableElement(e.target)) return false;
   const key = e.key.toLowerCase();
   if (!e.shiftKey && key === "b") {
     e.preventDefault();

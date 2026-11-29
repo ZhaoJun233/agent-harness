@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from collections.abc import Coroutine
 from pathlib import Path
 from typing import Literal
@@ -15,6 +16,7 @@ from core.git_ops import run_git
 from core.worktree_env import remove_env_manifest
 from core.worktree_registration import GitRunner, lexical_norm_path, require_released_registration
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
+from models.schemas import normalize_id_key
 
 
 class RefQueryResult(BaseModel):
@@ -42,6 +44,16 @@ async def query_ref_state(
         return RefQueryResult(state="error", detail=err.strip() or f"Failed to query {ref_name}")
     if out.strip():
         return RefQueryResult(state="present", oid=out.strip())
+    if sys.platform in {"win32", "darwin"}:
+        _, all_out, _ = await run_git_fn(
+            repo_base, ("for-each-ref", "--format=%(refname)", "refs/heads/harness"), False
+        )
+        want = normalize_id_key(ref_name)
+        hit = next(
+            (r.strip() for r in all_out.splitlines() if normalize_id_key(r.strip()) == want), ""
+        )
+        if hit:
+            return RefQueryResult(state="error", detail=f"Case-colliding branch exists: {hit}")
     common_dir = await common_git_dir(repo_base, run_git_fn)
     if common_dir is None:
         return RefQueryResult(state="error", detail="Unable to resolve git common dir")

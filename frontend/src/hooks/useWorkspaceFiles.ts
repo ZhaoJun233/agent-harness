@@ -12,7 +12,9 @@ export function useWorkspaceFiles(options: {
 }) {
   const { repoRoot, active } = options;
   const api = useMemo(() => createApiClient(), []);
-  const dirSeqRef = useRef(0);
+  const dirSeqMapRef = useRef<Map<string, number>>(new Map());
+  const pendingDirsRef = useRef<Set<string>>(new Set());
+  const epochRef = useRef(0);
   const fileSeqRef = useRef(0);
   const prevRootRef = useRef<string | null>(repoRoot);
   const prevWtRef = useRef<string | null>(null);
@@ -30,18 +32,26 @@ export function useWorkspaceFiles(options: {
 
   const loadDirectory = useCallback(
     async (relPath: string, wtId: string | null): Promise<void> => {
-      const seq = ++dirSeqRef.current;
+      const epoch = epochRef.current;
+      const nextSeq = (dirSeqMapRef.current.get(relPath) ?? 0) + 1;
+      dirSeqMapRef.current.set(relPath, nextSeq);
+      pendingDirsRef.current.add(relPath);
       setTreeLoading(true);
       setError(null);
+      const isCurrent = () =>
+        epoch === epochRef.current && dirSeqMapRef.current.get(relPath) === nextSeq;
       try {
         const res = await api.listWorkspaceFiles(relPath, wtId);
-        if (seq !== dirSeqRef.current) return;
+        if (!isCurrent()) return;
         setRootLabel(res.root_label);
         setEntriesByDir((prev) => ({ ...prev, [relPath]: res.entries }));
       } catch (err) {
-        if (seq === dirSeqRef.current) setError(formatFileError(err, "加载目录失败"));
+        if (isCurrent()) setError(formatFileError(err, "加载目录失败"));
       } finally {
-        if (seq === dirSeqRef.current) setTreeLoading(false);
+        if (isCurrent()) {
+          pendingDirsRef.current.delete(relPath);
+          setTreeLoading(pendingDirsRef.current.size > 0);
+        }
       }
     },
     [api],
@@ -52,13 +62,18 @@ export function useWorkspaceFiles(options: {
     const wtChanged = prevWtRef.current !== sourceWorktreeId;
     if (!rootChanged && !wtChanged) return;
     prevRootRef.current = repoRoot;
+    if (rootChanged) {
+      setRootLabel("");
+    }
     if (rootChanged && sourceWorktreeId !== null) {
       prevWtRef.current = null;
       setSourceWorktreeId(null);
     } else {
       prevWtRef.current = sourceWorktreeId;
     }
-    dirSeqRef.current += 1;
+    epochRef.current += 1;
+    dirSeqMapRef.current.clear();
+    pendingDirsRef.current.clear();
     fileSeqRef.current += 1;
     setTreeLoading(false);
     setPreviewLoading(false);
@@ -94,13 +109,17 @@ export function useWorkspaceFiles(options: {
     async (relPath: string): Promise<void> => {
       const seq = ++fileSeqRef.current;
       setSelectedRelPath(relPath);
+      setPreview(null);
       setPreviewLoading(true);
       setError(null);
       try {
         const res = await api.readWorkspaceFile(relPath, sourceWorktreeId);
         if (seq === fileSeqRef.current) setPreview(res);
       } catch (err) {
-        if (seq === fileSeqRef.current) setError(formatFileError(err, "读取文件失败"));
+        if (seq === fileSeqRef.current) {
+          setPreview(null);
+          setError(formatFileError(err, "读取文件失败"));
+        }
       } finally {
         if (seq === fileSeqRef.current) setPreviewLoading(false);
       }
@@ -109,12 +128,13 @@ export function useWorkspaceFiles(options: {
   );
 
   const refreshRoot = useCallback((): void => {
-    dirSeqRef.current += 1;
+    epochRef.current += 1;
+    dirSeqMapRef.current.clear();
+    pendingDirsRef.current.clear();
     setEntriesByDir({});
     setExpandedDirs(new Set());
-    void loadDirectory("", sourceWorktreeId);
     if (selectedRelPath) void selectFile(selectedRelPath);
-  }, [loadDirectory, selectFile, selectedRelPath, sourceWorktreeId]);
+  }, [selectFile, selectedRelPath]);
 
   return {
     sourceWorktreeId,

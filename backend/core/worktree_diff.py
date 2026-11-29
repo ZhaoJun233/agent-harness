@@ -9,11 +9,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
+from core.env_manifest import is_private_env_path, is_safe_rel_entry, is_valid_commit_sha
 from core.git_ops import run_git
 from core.worktree_env import is_private_env_name
+from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 from models.schemas import DiffFileStat
 
 MAX_UNTRACKED_DIFF_BYTES = 524_288
+MAX_TOTAL_DIFF_BYTES = 2 * 1024 * 1024
 MIN_AB_HEADER_LEN = 5
 MIN_QUOTED_LEN = 2
 DIFF_BLOCK_RE = re.compile(r"^diff --git ", re.MULTILINE)
@@ -55,8 +58,23 @@ def _render_untracked_file(file_path: Path, rel: str) -> str:
     return f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n{hunk}"
 
 
-def _format_untracked_diff_sync(worktree_path: Path, rel_paths: Sequence[str]) -> str:
-    return "".join(_render_untracked_file(worktree_path / rel, rel) for rel in rel_paths)
+def _format_untracked_diff_sync(
+    worktree_path: Path, rel_paths: Sequence[str], max_bytes: int = MAX_TOTAL_DIFF_BYTES
+) -> str:
+    if max_bytes <= 0:
+        return ""
+    parts: list[str] = []
+    used = 0
+    for rel in rel_paths:
+        rendered = _render_untracked_file(worktree_path / rel, rel)
+        if not rendered:
+            continue
+        encoded_len = len(rendered.encode("utf-8", errors="replace"))
+        if used + encoded_len > max_bytes:
+            break
+        parts.append(rendered)
+        used += encoded_len
+    return "".join(parts)
 
 
 def _scan_private_root_names_sync(worktree_path: Path) -> set[str]:
@@ -169,31 +187,43 @@ def _parse_diff_stats(diff_text: str) -> tuple[DiffFileStat, ...]:
     return tuple(stats)
 
 
+def _truncate_diff_bytes(diff_text: str, max_bytes: int = MAX_TOTAL_DIFF_BYTES) -> str:
+    raw = diff_text.encode("utf-8", errors="replace")
+    if len(raw) <= max_bytes:
+        return diff_text
+    cut = raw[:max_bytes].decode("utf-8", errors="ignore")
+    last_nl = cut.rfind("\n")
+    return (cut[: last_nl + 1] if last_nl > 0 else cut) + "\n... [diff truncated]\n"
+
+
 async def collect_worktree_diff(
     worktree_path: Path, base_commit: str, ignored_names: frozenset[str]
 ) -> tuple[str, tuple[DiffFileStat, ...]]:
+    if not is_valid_commit_sha(base_commit):
+        raise HarnessError(
+            ErrorCode.CONFLICT, f"Invalid base_commit SHA: '{base_commit}'", HTTP_CONFLICT
+        )
     disk_envs = await asyncio.to_thread(_scan_private_root_names_sync, worktree_path)
     _, tracked_list, _ = await run_git(worktree_path, ("ls-files", "-z"), check=False)
-    staged_envs = {
-        rel.split("/")[0] for rel in tracked_list.split("\0") if rel and is_private_env_name(rel)
-    }
-    excluded_all = ignored_names | disk_envs | staged_envs | {".harness"}
-    excludes = [f":(exclude){name}" for name in sorted(excluded_all)]
+    private_tracked = {rel for rel in tracked_list.split("\0") if rel and is_private_env_path(rel)}
+    safe_ignored = {name for name in ignored_names if is_safe_rel_entry(name)}
+    excluded_top = safe_ignored | disk_envs | {".harness"}
+    exclude_specs = [f":(literal,exclude){p}" for p in sorted(excluded_top | private_tracked)]
     _, tracked_diff, _ = await run_git(
-        worktree_path, ("diff", "--no-ext-diff", base_commit, "--", ".", *excludes)
+        worktree_path, ("diff", "--no-ext-diff", base_commit, "--", ".", *exclude_specs)
     )
+    tracked_capped = _truncate_diff_bytes(tracked_diff)
     _, untracked_out, _ = await run_git(
         worktree_path, ("ls-files", "--others", "--exclude-standard", "-z")
     )
     untracked_rels = [
         rel
         for rel in untracked_out.split("\0")
-        if rel
-        and rel.split("/")[0] not in excluded_all
-        and not is_private_env_name(rel.split("/")[0])
+        if rel and rel.split("/")[0] not in excluded_top and not is_private_env_path(rel)
     ]
+    rem = max(0, MAX_TOTAL_DIFF_BYTES - len(tracked_capped.encode("utf-8", errors="replace")))
     untracked_diff = await asyncio.to_thread(
-        _format_untracked_diff_sync, worktree_path, untracked_rels
+        _format_untracked_diff_sync, worktree_path, untracked_rels, rem
     )
-    combined = tracked_diff + untracked_diff
+    combined = tracked_capped + untracked_diff
     return combined, _parse_diff_stats(combined)

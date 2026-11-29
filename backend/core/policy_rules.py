@@ -22,7 +22,7 @@ from core.policy_helpers import (
     match_git_danger,
 )
 from core.policy_parsers import (
-    split_command_segments,
+    analyze_command_segments,
     strip_leading_env_assignments,
     strip_token_quotes,
 )
@@ -34,14 +34,21 @@ BLOCKED_CMD_RE = re.compile(
     re.IGNORECASE,
 )
 FORMAT_DRIVE_RE = re.compile(r"^format(?:\.com)?\s+[a-zA-Z]:", re.IGNORECASE)
-DD_DEVICE_RE = re.compile(r"\bdd\b.*\bof=/dev/", re.IGNORECASE)
-RM_RECURSIVE_RE = re.compile(r"(?:^|\s)(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)(?:\s|$)")
+DD_DEVICE_RE = re.compile(r"\bdd\b.*\bof=[\"']?/dev/", re.IGNORECASE)
+RM_RECURSIVE_RE = re.compile(
+    r"(?:^|\s)(?:-[a-zA-Z]*[rR][a-zA-Z]*|-recurse|--recursive|/s)(?:\s|$)",
+    re.IGNORECASE,
+)
 ROOT_DANGER_TARGETS = frozenset(
     {"/", "/*", "~", "~/", "$HOME", "${HOME}", "%SYSTEMROOT%", "%WINDIR%"}
 )
 SLASH_ROOT_RE = re.compile(r"^/+\*?$")
 WIN_ROOT_RE = re.compile(r"^[a-zA-Z]:[/\\]?\*?$")
-PWSH_ENCODED_RE = re.compile(r"^-(?:e|ec|enc|encodedcommand)$", re.IGNORECASE)
+PWSH_ENCODED_RE = re.compile(
+    r"^-(?:ec|e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?)$",
+    re.IGNORECASE,
+)
+PWSH_EXEC_CMDS_RE = re.compile(r"^(?:iex|invoke-expression|start-process|saps)$", re.IGNORECASE)
 PRIVILEGE_RE = re.compile(r"^(?:sudo|su|runas|doas)(?:\.exe)?$", re.IGNORECASE)
 REMOTE_SHELL_RE = re.compile(r"^(?:scp|sftp|ssh|rsync)(?:\.exe)?$", re.IGNORECASE)
 HTTP_UPLOAD_RE = re.compile(
@@ -69,9 +76,10 @@ def _is_rm_root_danger(tokens: Sequence[str], segment: str) -> bool:
     if not tokens:
         return False
     cmd_name = Path(strip_token_quotes(tokens[0])).name.lower()
-    if cmd_name not in {"rm", "rm.exe", "rmdir", "rd"}:
+    rm_cmds = {"rm", "rm.exe", "rmdir", "rd", "remove-item", "ri", "del", "erase"}
+    if cmd_name not in rm_cmds:
         return False
-    if cmd_name in {"rm", "rm.exe"} and not RM_RECURSIVE_RE.search(segment):
+    if cmd_name not in {"rmdir", "rd"} and not RM_RECURSIVE_RE.search(segment):
         return False
     for raw_tok in tokens[1:]:
         tok = strip_token_quotes(raw_tok)
@@ -159,6 +167,8 @@ def _match_approval_rule(
     head = Path(strip_token_quotes(cmd_tokens[0])).name if cmd_tokens else ""
     if PRIVILEGE_RE.match(head):
         return "privilege_escalation", "Privilege escalation command requires approval"
+    if PWSH_EXEC_CMDS_RE.match(head):
+        return "shell_execution", "Dynamic PowerShell or process execution requires approval"
     if head.lower().removesuffix(".exe") in {"pwsh", "powershell"} and any(
         PWSH_ENCODED_RE.match(strip_token_quotes(t)) for t in cmd_tokens[1:]
     ):
@@ -182,7 +192,8 @@ def evaluate_command(
     worktree_root: Path | None = None,
     api_port: int = DEFAULT_PORT,
 ) -> PolicyDecision:
-    segments = split_command_segments(command) or (command,)
+    analysis = analyze_command_segments(command)
+    segments = analysis.segments or (command,)
     parsed = [(seg, _safe_split(seg)) for seg in segments]
     for seg, tokens in parsed:
         if _is_catastrophic(seg, tokens):
@@ -199,6 +210,12 @@ def evaluate_command(
                 action_type=approval[0],
                 reason=approval[1],
             )
+    if analysis.fail_closed_reason is not None:
+        return PolicyDecision(
+            risk_level=RiskLevel.REQUIRES_APPROVAL,
+            action_type="unparseable_command",
+            reason=f"Command requires approval ({analysis.fail_closed_reason})",
+        )
     sandbox_root = worktree_root or workspace_root
     prompts_dir = workspace_root / ".harness" / "prompts"
     for _, tokens in parsed:

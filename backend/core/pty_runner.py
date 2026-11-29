@@ -6,40 +6,28 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from pathlib import Path
-
-from pydantic import BaseModel, ConfigDict
 
 from core.pty_adapter import PtyAdapter, terminate_process_tree
+from core.pty_stream import (
+    DEFAULT_COLS as DEFAULT_COLS,
+)
+from core.pty_stream import (
+    DEFAULT_ROWS as DEFAULT_ROWS,
+)
+from core.pty_stream import (
+    BoundedTextCapture,
+    await_uninterruptible,
+    make_utf8_incremental_decoder,
+)
+from core.pty_stream import (
+    PtyRunResult as PtyRunResult,
+)
+from core.pty_stream import (
+    PtyRunSpec as PtyRunSpec,
+)
 
 VERIFY_STREAM_READ_BYTES = 4096
 WIN_NEW_PROCESS_GROUP = 0x00000200
-DEFAULT_ROWS = 24
-DEFAULT_COLS = 120
-
-
-class PtyRunSpec(BaseModel):
-    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
-
-    argv: tuple[str, ...]
-    cwd: Path
-    env: dict[str, str]
-    task_timeout_sec: float = 900.0
-    verify_cmd: str | None = None
-    verify_timeout_sec: float = 300.0
-    dims: tuple[int, int] = (DEFAULT_ROWS, DEFAULT_COLS)
-
-
-class PtyRunResult(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    main_exit_code: int
-    verify_exit_code: int | None = None
-    verify_denied: bool = False
-    timed_out: bool = False
-    killed: bool = False
-    main_output: str = ""
-    verify_output: str = ""
 
 
 class PtyRunner:
@@ -60,13 +48,13 @@ class PtyRunner:
         return self._running
 
     async def _pump_pty_output(
-        self, chunks: list[str], on_output: Callable[[str], Awaitable[None]]
+        self, capture: BoundedTextCapture, on_output: Callable[[str], Awaitable[None]]
     ) -> None:
         while True:
             chunk = await self._adapter.read()
             if not chunk:
                 break
-            chunks.append(chunk)
+            capture.append(chunk)
             await on_output(chunk)
 
     async def _run_main_pty(
@@ -77,7 +65,7 @@ class PtyRunner:
     ) -> tuple[int, bool, str]:
         if self._killed:
             return 1, False, ""
-        chunks: list[str] = []
+        capture = BoundedTextCapture()
         timed_out = False
         await self._adapter.spawn(spec.argv, spec.cwd, spec.env, spec.dims)
         try:
@@ -91,36 +79,44 @@ class PtyRunner:
                 return exit_code, False, ""
             try:
                 async with asyncio.timeout(spec.task_timeout_sec):
-                    await self._pump_pty_output(chunks, on_output)
+                    await self._pump_pty_output(capture, on_output)
             except TimeoutError:
                 timed_out = True
                 banner = (
                     f"\r\n[Harness] Task timeout reached "
                     f"({spec.task_timeout_sec}s), terminating.\r\n"
                 )
-                chunks.append(banner)
+                capture.append(banner)
                 await on_output(banner)
         except BaseException:
             await asyncio.shield(self._adapter.close_and_wait(force_kill=True))
             raise
-        exit_code = await self._adapter.close_and_wait(force_kill=timed_out or self._killed)
-        return exit_code, timed_out, "".join(chunks)
+        exit_code = await await_uninterruptible(
+            self._adapter.close_and_wait(force_kill=timed_out or self._killed)
+        )
+        return exit_code, timed_out, capture.render()
 
     async def _drain_verify_stream(
         self,
         stream: asyncio.StreamReader | None,
-        chunks: list[str],
+        capture: BoundedTextCapture,
         on_output: Callable[[str], Awaitable[None]],
     ) -> None:
         if stream is None:
             return
+        decoder = make_utf8_incremental_decoder()
         while True:
             raw = await stream.read(VERIFY_STREAM_READ_BYTES)
             if not raw:
                 break
-            text = raw.decode("utf-8", errors="replace")
-            chunks.append(text)
-            await on_output(text)
+            text = decoder.decode(raw, final=False)
+            if text:
+                capture.append(text)
+                await on_output(text)
+        tail = decoder.decode(b"", final=True)
+        if tail:
+            capture.append(tail)
+            await on_output(tail)
 
     async def _spawn_verify_proc(self, spec: PtyRunSpec) -> asyncio.subprocess.Process:
         assert spec.verify_cmd is not None
@@ -143,46 +139,51 @@ class PtyRunner:
             start_new_session=True,
         )
 
+    async def _reap_proc(self, proc: asyncio.subprocess.Process) -> None:
+        await asyncio.shield(terminate_process_tree(proc.pid))
+        with suppress(OSError):
+            await asyncio.shield(proc.wait())
+
     async def _run_verify_cmd(
         self, spec: PtyRunSpec, on_output: Callable[[str], Awaitable[None]]
     ) -> tuple[int, bool, str]:
         if self._killed:
             return 1, False, ""
-        chunks: list[str] = []
+        capture = BoundedTextCapture()
         timed_out = False
         header = f"\r\n[Harness] Running verify_cmd: {spec.verify_cmd}\r\n"
-        chunks.append(header)
+        capture.append(header)
         await on_output(header)
         if self._killed:
-            return 1, False, "".join(chunks)
-        proc = await self._spawn_verify_proc(spec)
+            return 1, False, capture.render()
+        spawn_task = asyncio.create_task(self._spawn_verify_proc(spec))
+        try:
+            proc = await asyncio.shield(spawn_task)
+        except asyncio.CancelledError:
+            if spawn_task.done() and not spawn_task.cancelled() and spawn_task.exception() is None:
+                await self._reap_proc(spawn_task.result())
+            raise
         self._verify_proc = proc
         try:
             if self._killed:
-                await asyncio.shield(terminate_process_tree(proc.pid))
-                with suppress(OSError):
-                    await asyncio.shield(proc.wait())
-                return 1, False, "".join(chunks)
+                await self._reap_proc(proc)
+                return 1, False, capture.render()
             async with asyncio.timeout(spec.verify_timeout_sec):
-                await self._drain_verify_stream(proc.stdout, chunks, on_output)
+                await self._drain_verify_stream(proc.stdout, capture, on_output)
                 code = await proc.wait()
         except TimeoutError:
             timed_out = True
-            await asyncio.shield(terminate_process_tree(proc.pid))
-            with suppress(OSError):
-                await asyncio.shield(proc.wait())
+            await self._reap_proc(proc)
             banner = f"\r\n[Harness] verify_cmd timeout ({spec.verify_timeout_sec}s), killed.\r\n"
-            chunks.append(banner)
+            capture.append(banner)
             await on_output(banner)
             code = 124
         except BaseException:
-            await asyncio.shield(terminate_process_tree(proc.pid))
-            with suppress(OSError):
-                await asyncio.shield(proc.wait())
+            await self._reap_proc(proc)
             raise
         finally:
             self._verify_proc = None
-        return code, timed_out, "".join(chunks)
+        return code, timed_out, capture.render()
 
     async def run(
         self,

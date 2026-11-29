@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from enum import StrEnum
 from typing import Annotated, Literal
 
@@ -7,6 +8,16 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 SAFE_ID_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"
 MAX_TIMEOUT_SEC = 86_400.0
+WIN_RESERVED_DEVICE_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
 
 
 def _require_non_blank(value: str) -> str:
@@ -15,7 +26,17 @@ def _require_non_blank(value: str) -> str:
     return value
 
 
-SafeIdStr = Annotated[str, Field(pattern=SAFE_ID_PATTERN)]
+def _validate_safe_id(value: str) -> str:
+    if value.upper() in WIN_RESERVED_DEVICE_NAMES:
+        raise ValueError(f"Reserved device name is not allowed as ID: '{value}'")
+    return value
+
+
+def normalize_id_key(value: str) -> str:
+    return value.casefold() if sys.platform in {"win32", "darwin"} else value
+
+
+SafeIdStr = Annotated[str, Field(pattern=SAFE_ID_PATTERN), AfterValidator(_validate_safe_id)]
 AgentIdStr = SafeIdStr
 NonBlankStr = Annotated[str, Field(min_length=1), AfterValidator(_require_non_blank)]
 

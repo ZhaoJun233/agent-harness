@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
 PUBLIC_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist")
+COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+UNSAFE_REL_CHARS = frozenset({"*", "?", "[", "]", ":", "\r", "\n", "\x00"})
 
 
 class EnvManifest(BaseModel):
@@ -24,8 +27,17 @@ class EnvManifest(BaseModel):
 
 
 def is_private_env_name(name: str) -> bool:
-    is_env = name == ".env" or name.startswith(".env.")
-    return is_env and not name.lower().endswith(PUBLIC_ENV_SUFFIXES)
+    lower = name.lower()
+    is_env = lower == ".env" or lower.startswith(".env.")
+    return is_env and not lower.endswith(PUBLIC_ENV_SUFFIXES)
+
+
+def is_private_env_path(rel_path: str) -> bool:
+    return any(is_private_env_name(part) for part in rel_path.replace("\\", "/").split("/") if part)
+
+
+def is_valid_commit_sha(value: str) -> bool:
+    return bool(COMMIT_SHA_RE.fullmatch(value))
 
 
 def manifest_path(repo_root: Path, worktree_id: str) -> Path:
@@ -38,6 +50,7 @@ def is_safe_rel_entry(rel: str) -> bool:
         and rel not in {".", ".."}
         and "/" not in rel
         and "\\" not in rel
+        and not any(ch in rel for ch in UNSAFE_REL_CHARS)
         and Path(rel).name == rel
     )
 

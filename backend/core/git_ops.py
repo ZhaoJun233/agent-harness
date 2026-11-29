@@ -10,8 +10,9 @@ from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
 
-from core.worktree_env import is_private_env_name, unlink_pointer_sync
-from models.errors import HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
+from core.env_manifest import is_private_env_path
+from core.worktree_env import unlink_pointer_sync
+from models.errors import HTTP_CONFLICT, HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
 
 PIPE = asyncio.subprocess.PIPE
 REMOVE_MAX_RETRIES = 5
@@ -25,22 +26,25 @@ def _git_env() -> dict[str, str]:
     return env
 
 
+async def _spawn_git_proc(cwd: Path, cmd: tuple[str, ...]) -> asyncio.subprocess.Process:
+    if os.name == "nt":
+        return await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd=str(cwd),
+            stdout=PIPE,
+            stderr=PIPE,
+            env=_git_env(),
+            creationflags=WIN_CREATE_NO_WINDOW,
+        )
+    return await asyncio.create_subprocess_exec(
+        *cmd, cwd=str(cwd), stdout=PIPE, stderr=PIPE, env=_git_env()
+    )
+
+
 async def run_git(cwd: Path, args: Sequence[str], check: bool = True) -> tuple[int, str, str]:
     cmd = ("git", "-c", "core.quotepath=false", *args)
     try:
-        if os.name == "nt":
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                cwd=str(cwd),
-                stdout=PIPE,
-                stderr=PIPE,
-                env=_git_env(),
-                creationflags=WIN_CREATE_NO_WINDOW,
-            )
-        else:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, cwd=str(cwd), stdout=PIPE, stderr=PIPE, env=_git_env()
-            )
+        proc = await _spawn_git_proc(cwd, cmd)
     except OSError as exc:
         if check:
             raise HarnessError(ErrorCode.GIT_ERROR, str(exc), HTTP_INTERNAL_ERROR) from exc
@@ -62,24 +66,17 @@ async def run_git(cwd: Path, args: Sequence[str], check: bool = True) -> tuple[i
 
 
 def _resolve_main_root_sync(cwd: Path, top_raw: str, common_raw: str) -> Path:
-    top_path = Path(top_raw).resolve()
+    top_path, common_dir = Path(top_raw).resolve(), Path(common_raw)
     if top_path.parent.name == "worktrees" and top_path.parent.parent.name == ".harness":
         return top_path.parent.parent.parent
-    common_dir = Path(common_raw)
-    common_resolved = (
-        common_dir.resolve() if common_dir.is_absolute() else (cwd / common_dir).resolve()
-    )
-    if common_resolved.name == ".git" and top_path.is_relative_to(
-        common_resolved.parent / ".harness"
-    ):
-        return common_resolved.parent
+    c_res = common_dir.resolve() if common_dir.is_absolute() else (cwd / common_dir).resolve()
+    if c_res.name == ".git" and top_path.is_relative_to(c_res.parent / ".harness"):
+        return c_res.parent
     return top_path
 
 
 async def resolve_git_toplevel(path: Path) -> Path | None:
-    code, out, _ = await run_git(
-        path, ("rev-parse", "--show-toplevel", "--git-common-dir"), check=False
-    )
+    code, out, _ = await run_git(path, ("rev-parse", "--show-toplevel", "--git-common-dir"), False)
     lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
     if code != 0 or len(lines) < REV_PARSE_LINES:
         return None
@@ -87,9 +84,9 @@ async def resolve_git_toplevel(path: Path) -> Path | None:
 
 
 async def git_commit_args(cwd: Path) -> tuple[str, ...]:
-    code_name, name_out, _ = await run_git(cwd, ("config", "user.name"), check=False)
-    code_mail, mail_out, _ = await run_git(cwd, ("config", "user.email"), check=False)
-    if code_name == 0 and name_out.strip() and code_mail == 0 and mail_out.strip():
+    c1, n_out, _ = await run_git(cwd, ("config", "user.name"), check=False)
+    c2, m_out, _ = await run_git(cwd, ("config", "user.email"), check=False)
+    if c1 == 0 and n_out.strip() and c2 == 0 and m_out.strip():
         return ()
     return ("-c", "user.name=Agent Harness", "-c", "user.email=harness@localhost")
 
@@ -97,13 +94,11 @@ async def git_commit_args(cwd: Path) -> tuple[str, ...]:
 def _append_exclude_lines_sync(exclude_file: Path, patterns: Sequence[str]) -> None:
     exclude_file.parent.mkdir(parents=True, exist_ok=True)
     raw = exclude_file.read_bytes() if exclude_file.is_file() else b""
-    existing_lines = {line.strip() for line in raw.decode("utf-8", errors="replace").splitlines()}
-    missing = [pat for pat in patterns if pat not in existing_lines]
-    if not missing:
-        return
-    prefix = b"" if not raw or raw.endswith(b"\n") else b"\n"
-    suffix = ("\n".join(missing) + "\n").encode("utf-8")
-    exclude_file.write_bytes(raw + prefix + suffix)
+    existing = {line.strip() for line in raw.decode("utf-8", errors="replace").splitlines()}
+    missing = [pat for pat in patterns if pat not in existing]
+    if missing:
+        prefix = b"" if not raw or raw.endswith(b"\n") else b"\n"
+        exclude_file.write_bytes(raw + prefix + ("\n".join(missing) + "\n").encode("utf-8"))
 
 
 async def ensure_harness_excluded(repo_root: Path, extra_patterns: Sequence[str] = ()) -> None:
@@ -117,41 +112,86 @@ async def ensure_harness_excluded(repo_root: Path, extra_patterns: Sequence[str]
     await asyncio.to_thread(_append_exclude_lines_sync, common_dir / "info" / "exclude", patterns)
 
 
-def _scan_private_root_envs_sync(worktree_path: Path) -> list[str]:
-    if not worktree_path.is_dir():
-        return []
-    with os.scandir(worktree_path) as it:
-        return sorted(entry.name for entry in it if is_private_env_name(entry.name))
-
-
-def _inferred_worktree_branch_sync(worktree_path: Path) -> str | None:
+def _inferred_worktree_info_sync(worktree_path: Path) -> tuple[Path, str] | None:
     resolved = worktree_path.resolve()
     if resolved.parent.name == "worktrees" and resolved.parent.parent.name == ".harness":
-        return f"harness/{resolved.name}"
+        return resolved.parent.parent.parent, f"harness/{resolved.name}"
     return None
+
+
+def _should_unstage_path(rel_path: str, extra_lower: frozenset[str]) -> bool:
+    cleaned = rel_path.replace("\\", "/").strip("/")
+    if not cleaned:
+        return False
+    first = cleaned.split("/", 1)[0].lower()
+    if (
+        first in {".harness", "node_modules"}
+        or first in extra_lower
+        or cleaned.lower() in extra_lower
+    ):
+        return True
+    return is_private_env_path(cleaned)
+
+
+async def _verify_snapshot_branch(worktree_path: Path, main_root: Path, branch: str) -> str | None:
+    sym_c, sym_out, _ = await run_git(worktree_path, ("symbolic-ref", "-q", "HEAD"), check=False)
+    old_c, old_out, _ = await run_git(
+        worktree_path, ("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"), check=False
+    )
+    old_oid = old_out.strip() if old_c == 0 and old_out.strip() else None
+    cur_ref, exp_ref = sym_out.strip(), f"refs/heads/{branch}"
+    if sym_c != 0 or cur_ref == exp_ref:
+        return old_oid
+    main_c, main_out, _ = await run_git(main_root, ("symbolic-ref", "-q", "HEAD"), check=False)
+    if main_c == 0 and main_out.strip() == cur_ref:
+        raise HarnessError(ErrorCode.CONFLICT, f"Refusing snapshot on '{cur_ref}'", HTTP_CONFLICT)
+    if old_oid is not None and not await is_commit_ancestor(worktree_path, exp_ref, cur_ref):
+        raise HarnessError(
+            ErrorCode.CONFLICT, f"Refusing snapshot on unmanaged branch '{cur_ref}'", HTTP_CONFLICT
+        )
+    return old_oid
+
+
+async def _unstage_excluded(worktree_path: Path, excluded_paths: Sequence[str]) -> None:
+    extra_lower = frozenset(p.replace("\\", "/").strip("/").lower() for p in excluded_paths if p)
+    _, staged_raw, _ = await run_git(worktree_path, ("ls-files", "-z"), check=False)
+    unstage = sorted(
+        rel for rel in staged_raw.split("\0") if rel and _should_unstage_path(rel, extra_lower)
+    )
+    if not unstage:
+        return
+    hc, _, _ = await run_git(worktree_path, ("rev-parse", "--verify", "--quiet", "HEAD"), False)
+    cmd = (
+        ("reset", "-q", "HEAD", "--", *unstage)
+        if hc == 0
+        else ("rm", "--cached", "-f", "--ignore-unmatch", "--", *unstage)
+    )
+    await run_git(worktree_path, cmd)
 
 
 async def create_snapshot_commit(
     worktree_path: Path, message: str, excluded_paths: Sequence[str] = ()
 ) -> str:
-    private_envs = await asyncio.to_thread(_scan_private_root_envs_sync, worktree_path)
-    all_excluded = tuple(dict.fromkeys([*excluded_paths, *private_envs]))
+    wt_info = await asyncio.to_thread(_inferred_worktree_info_sync, worktree_path)
+    old_oid = await _verify_snapshot_branch(worktree_path, *wt_info) if wt_info else None
     await run_git(worktree_path, ("add", "-A"))
-    if all_excluded:
-        await run_git(worktree_path, ("reset", "-q", "HEAD", "--", *all_excluded), check=False)
+    await _unstage_excluded(worktree_path, excluded_paths)
     diff_code, _, _ = await run_git(worktree_path, ("diff", "--cached", "--quiet"), check=False)
     if diff_code != 0:
         identity = await git_commit_args(worktree_path)
         await run_git(worktree_path, (*identity, "commit", "-m", message))
     _, head_out, _ = await run_git(worktree_path, ("rev-parse", "HEAD"))
     head_sha = head_out.strip()
-    branch = await asyncio.to_thread(_inferred_worktree_branch_sync, worktree_path)
-    if branch:
-        sym_code, sym_out, _ = await run_git(
-            worktree_path, ("symbolic-ref", "-q", "HEAD"), check=False
-        )
-        if sym_code != 0 or sym_out.strip() != f"refs/heads/{branch}":
-            await run_git(worktree_path, ("update-ref", f"refs/heads/{branch}", head_sha))
+    if wt_info is not None:
+        branch = wt_info[1]
+        sym_c, sym_out, _ = await run_git(worktree_path, ("symbolic-ref", "-q", "HEAD"), False)
+        if sym_c != 0 or sym_out.strip() != f"refs/heads/{branch}":
+            u_args = (
+                ("update-ref", f"refs/heads/{branch}", head_sha, old_oid)
+                if old_oid
+                else ("update-ref", f"refs/heads/{branch}", head_sha)
+            )
+            await run_git(worktree_path, u_args)
     return head_sha
 
 

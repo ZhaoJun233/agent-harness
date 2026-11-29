@@ -5,11 +5,13 @@ const OCTAL_RE = /^[0-7]{3}/;
 const ESCAPE_BYTE_MAP: Record<string, number> = {
   "\\": 0x5c,
   '"': 0x22,
+  a: 0x07,
   n: 0x0a,
   r: 0x0d,
   t: 0x09,
   b: 0x08,
   f: 0x0c,
+  v: 0x0b,
 };
 
 function decodeEscapedToken(
@@ -66,10 +68,14 @@ function stripDiffPrefix(rawPath: string, prefix: "a/" | "b/"): string {
 }
 
 function splitHeaderPath(header: string): string {
+  const secondQuote = header.lastIndexOf(' "b/');
+  if (secondQuote !== -1) {
+    return stripDiffPrefix(header.slice(secondQuote + 1), "b/");
+  }
   if (header.startsWith('"')) {
-    const secondQuote = header.lastIndexOf(' "b/');
-    if (secondQuote !== -1) {
-      return stripDiffPrefix(header.slice(secondQuote + 1), "b/");
+    const unquotedB = header.lastIndexOf('" b/');
+    if (unquotedB !== -1) {
+      return stripDiffPrefix(header.slice(unquotedB + 2), "b/");
     }
   }
   if (header.startsWith("a/") && (header.length - MIN_AB_HEADER_LEN) % 2 === 0) {

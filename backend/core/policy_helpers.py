@@ -10,8 +10,9 @@ from urllib.parse import urlsplit
 from core.policy_parsers import strip_token_quotes
 
 UPLOAD_FLAG_RE = re.compile(
-    r"(?:^|\s)(?:-[a-zA-Z]*[dFT]|-X(?:POST|PUT|PATCH|DELETE)?\b|"
-    r"--(?:data|data-\w+|form|upload-file|request|json|post-file|post-data)(?:=|\s|$)|"
+    r"(?:^|\s)(?:-[a-zA-Z]*[dFTK]|-X(?:POST|PUT|PATCH|DELETE)?\b|"
+    r"--(?:data|data-\w+|form|form-string|upload-file|request|json|"
+    r"post-file|post-data|config)(?:=|\s|$)|"
     r"-(?:Method|Body|InFile)\b)",
     re.IGNORECASE,
 )
@@ -62,26 +63,54 @@ UPLOAD_LONG_VALUE_FLAGS = frozenset(
 )
 DISALLOWED_SHORT_FLAGS = frozenset({"-x", "-K", "-:"})
 DISALLOWED_LONG_FLAGS = frozenset(
-    {"--proxy", "--config", "--next", "--proxy-anyauth", "--proxy-basic", "--proxy-ntlm"}
+    {
+        "--proxy",
+        "--config",
+        "--next",
+        "--connect-to",
+        "--resolve",
+        "--socks5",
+        "--socks5-hostname",
+        "--interface",
+        "--noproxy",
+        "--proxy-anyauth",
+        "--proxy-basic",
+        "--proxy-ntlm",
+    }
 )
+DISALLOWED_EQ_PREFIXES = (
+    "--proxy",
+    "--config",
+    "--connect-to=",
+    "--resolve=",
+    "--socks5=",
+    "--socks5-hostname=",
+    "--interface=",
+    "--noproxy=",
+)
+SHORT_ATTACHED_PATH_RE = re.compile(r"^-[a-zA-Z](.+)$")
+FILE_URI_WIN_DRIVE_RE = re.compile(r"^/[a-zA-Z]:[/\\]")
 URL_VALUE_FLAGS = frozenset({"--url", "-uri"})
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 MIN_ATTACHED_FLAG_LEN = 2
 CLEAN_FORCE_RE = re.compile(r"^-[a-zA-Z]*f")
 
 
-def _locate_git_subcommand(tokens: Sequence[str]) -> tuple[str, list[str]] | None:
+def _locate_git_subcommand(tokens: Sequence[str]) -> tuple[str, list[str], bool] | None:
     if not tokens:
         return None
     head = Path(strip_token_quotes(tokens[0])).name.lower()
     if head not in {"git", "git.exe"}:
         return None
     idx = 1
+    has_config = False
     while idx < len(tokens):
         tok = strip_token_quotes(tokens[idx])
         if tok == "--":
             idx += 1
             break
+        if tok in {"-c", "--config-env"} or tok.startswith(("-c", "--config-env=")):
+            has_config = True
         if tok in GIT_VALUE_FLAGS:
             idx += 2
             continue
@@ -91,7 +120,7 @@ def _locate_git_subcommand(tokens: Sequence[str]) -> tuple[str, list[str]] | Non
         if tok.startswith("-"):
             idx += 1
             continue
-        return tok.lower(), [strip_token_quotes(t) for t in tokens[idx + 1 :]]
+        return tok.lower(), [strip_token_quotes(t) for t in tokens[idx + 1 :]], has_config
     return None
 
 
@@ -99,7 +128,9 @@ def match_git_danger(tokens: Sequence[str]) -> tuple[str, str] | None:
     located = _locate_git_subcommand(tokens)
     if located is None:
         return None
-    subcmd, rest = located
+    subcmd, rest, has_config = located
+    if has_config:
+        return "git_config_override", "Git config override (-c) requires approval"
     if subcmd == "push":
         return "git_push", "Pushing changes to remote requires approval"
     if subcmd == "reset" and "--hard" in rest:
@@ -118,7 +149,7 @@ def _collect_upload_targets(tokens: Sequence[str]) -> list[str] | None:
         if (
             tok in DISALLOWED_SHORT_FLAGS
             or low in DISALLOWED_LONG_FLAGS
-            or low.startswith(("--proxy=", "--config="))
+            or low.startswith(DISALLOWED_EQ_PREFIXES)
             or (len(tok) > MIN_ATTACHED_FLAG_LEN and tok.startswith(("-x", "-K")))
         ):
             return None
@@ -169,6 +200,9 @@ def extract_candidate_path(raw_token: str) -> str | None:
     cleaned = strip_token_quotes(cleaned)
     if not cleaned or cleaned in {";", "&&", "||", "|", "&"}:
         return None
+    if cleaned.lower().startswith("file://"):
+        body = cleaned[7:]
+        return body[1:] if FILE_URI_WIN_DRIVE_RE.match(body) else (body or "/")
     if cleaned.startswith(("http://", "https://", "git@", "ssh://")):
         return None
     if WIN_SWITCH_RE.match(cleaned) or cleaned == "/dev/null":
@@ -180,6 +214,12 @@ def extract_candidate_path(raw_token: str) -> str | None:
     ):
         _, rhs = cleaned.split("=", 1)
         cleaned = strip_token_quotes(rhs).lstrip("@")
+    short_m = SHORT_ATTACHED_PATH_RE.match(cleaned)
+    if short_m and (
+        short_m.group(1).startswith(("/", "\\", "~", "."))
+        or bool(WIN_DRIVE_REL_RE.match(short_m.group(1)))
+    ):
+        cleaned = strip_token_quotes(short_m.group(1))
     has_hint = (
         ".." in Path(cleaned).parts
         or cleaned.startswith(("~", "/", "\\"))

@@ -6,8 +6,11 @@ import asyncio
 import os
 import shutil
 import stat
+import sys
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
+from typing import cast
 
 from core.env_manifest import (
     EnvManifest,
@@ -24,7 +27,7 @@ from core.env_manifest import (
 )
 from core.teardown_pointers import is_repo_node_modules_pointer_sync
 from core.teardown_pointers import unlink_pointer_sync as unlink_pointer_sync
-from models.errors import ErrorCode, HarnessError
+from models.errors import HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
 
 UNGRAFT_MAX_RETRIES = 4
 WIN_CREATE_NO_WINDOW = 0x08000000
@@ -34,17 +37,29 @@ def _is_link_or_junction(path: Path) -> bool:
     return os.path.islink(path) or os.path.isjunction(path)
 
 
-def _copy_local_env_files_sync(repo_root: Path, worktree_path: Path) -> list[str]:
+def _copy_local_env_files_sync(
+    repo_root: Path, worktree_path: Path, prev_copied: frozenset[str] = frozenset()
+) -> list[str]:
     copied: list[str] = []
+    seen: set[str] = set()
     with os.scandir(repo_root) as it:
         for entry in it:
             if not is_private_env_name(entry.name) or not entry.is_file(follow_symlinks=False):
                 continue
             dst = worktree_path / entry.name
             if dst.exists() or _is_link_or_junction(dst):
+                if entry.name in prev_copied and not _is_link_or_junction(dst) and dst.is_file():
+                    copied.append(entry.name)
+                    seen.add(entry.name)
                 continue
             shutil.copyfile(entry.path, dst)
             copied.append(entry.name)
+            seen.add(entry.name)
+    for rel in prev_copied:
+        if rel not in seen and is_safe_rel_entry(rel) and is_private_env_name(rel):
+            dst = worktree_path / rel
+            if not _is_link_or_junction(dst) and dst.is_file():
+                copied.append(rel)
     return sorted(copied)
 
 
@@ -70,47 +85,54 @@ def _can_link_node_modules_sync(src: Path, dst: Path) -> bool:
     return src.is_dir() and not dst.exists() and not _is_link_or_junction(dst)
 
 
+def _create_win_junction_sync(src: Path, dst: Path) -> None:
+    if sys.platform != "win32":
+        return
+    import _winapi
+
+    create_junction = getattr(_winapi, "CreateJunction", None)
+    if not callable(create_junction):
+        raise HarnessError(
+            ErrorCode.PROCESS_ERROR, "CreateJunction API is unavailable", HTTP_INTERNAL_ERROR
+        )
+    try:
+        fn = cast(Callable[[str, str], None], create_junction)
+        fn(str(src), str(dst))
+    except OSError as exc:
+        raise HarnessError(
+            ErrorCode.PROCESS_ERROR, f"Failed to create Junction: {exc}", HTTP_INTERNAL_ERROR
+        ) from exc
+
+
 async def _link_node_modules(repo_root: Path, worktree_path: Path) -> bool:
     src = repo_root / "node_modules"
     dst = worktree_path / "node_modules"
     if not await asyncio.to_thread(_can_link_node_modules_sync, src, dst):
         return False
     resolved_src = await asyncio.to_thread(src.resolve)
-    if os.name != "nt":
+    if sys.platform != "win32":
         await asyncio.to_thread(os.symlink, str(resolved_src), str(dst), True)
         return True
-    comspec = os.environ.get("COMSPEC", "cmd.exe")
-    proc = await asyncio.create_subprocess_exec(
-        comspec,
-        "/c",
-        "mklink",
-        "/J",
-        str(dst),
-        str(resolved_src),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        creationflags=WIN_CREATE_NO_WINDOW,
-    )
-    try:
-        _, stderr = await proc.communicate()
-    except BaseException:
-        with suppress(ProcessLookupError):
-            proc.kill()
-        await asyncio.shield(proc.wait())
-        raise
-    if proc.returncode != 0:
-        detail = stderr.decode("utf-8", errors="replace").strip()
-        raise HarnessError(ErrorCode.PROCESS_ERROR, f"Failed to create Junction: {detail}")
+    await asyncio.to_thread(_create_win_junction_sync, resolved_src, dst)
     return True
 
 
 async def graft_worktree_env(
     repo_root: Path, worktree_id: str, worktree_path: Path, base_commit: str
 ) -> tuple[str, ...]:
-    links: list[str] = []
-    if await _link_node_modules(repo_root, worktree_path):
-        links.append("node_modules")
-    copied_files = await asyncio.to_thread(_copy_local_env_files_sync, repo_root, worktree_path)
+    existing, valid = await asyncio.to_thread(
+        read_manifest_sync, manifest_path(repo_root, worktree_id)
+    )
+    prev_copied: frozenset[str] = frozenset(existing.copied_files) if valid else frozenset()
+    linked = await _link_node_modules(repo_root, worktree_path)
+    if not linked:
+        linked = await asyncio.to_thread(
+            is_repo_node_modules_pointer_sync, repo_root, worktree_path
+        )
+    links: list[str] = ["node_modules"] if linked else []
+    copied_files = await asyncio.to_thread(
+        _copy_local_env_files_sync, repo_root, worktree_path, prev_copied
+    )
     await asyncio.to_thread(
         write_manifest_sync,
         manifest_path(repo_root, worktree_id),

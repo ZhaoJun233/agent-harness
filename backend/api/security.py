@@ -10,19 +10,23 @@ from models.errors import HTTP_CONFLICT, HTTP_FORBIDDEN, ErrorCode, HarnessError
 
 DESKTOP_CLIENT_HEADER = "desktop-ui"
 ALLOWED_HOOK_CLIENT_HEADERS = frozenset({"desktop-ui", "cli-hook"})
-ALLOWED_ORIGINS = frozenset(
+PROD_ALLOWED_ORIGINS = frozenset(
     {
-        "http://127.0.0.1:5173",
-        "http://localhost:5173",
         "tauri://localhost",
         "http://tauri.localhost",
         "https://tauri.localhost",
     }
 )
+DEV_ALLOWED_ORIGINS = frozenset({"http://127.0.0.1:5173", "http://localhost:5173"})
+ALLOWED_ORIGINS = PROD_ALLOWED_ORIGINS | DEV_ALLOWED_ORIGINS
 
 
-def is_allowed_origin(origin: str | None) -> bool:
-    return bool(origin) and origin in ALLOWED_ORIGINS
+def allowed_origins_for(allow_dev_origin: bool) -> frozenset[str]:
+    return ALLOWED_ORIGINS if allow_dev_origin else PROD_ALLOWED_ORIGINS
+
+
+def is_allowed_origin(origin: str | None, allow_dev_origin: bool = False) -> bool:
+    return bool(origin) and origin in allowed_origins_for(allow_dev_origin)
 
 
 def _runtime_parent_pid(app: object) -> int | None:
@@ -35,7 +39,10 @@ def _runtime_parent_pid(app: object) -> int | None:
 def _parse_pid_or_none(raw: str | None) -> int | None:
     if raw is None or not raw.strip():
         return None
-    return int(raw.strip())
+    val = int(raw.strip())
+    if val <= 0:
+        raise ValueError("Parent PID must be a positive integer")
+    return val
 
 
 async def verify_client_header(
@@ -78,7 +85,8 @@ async def verify_hook_client_header(
 
 async def verify_ws_origin(websocket: WebSocket) -> bool:
     origin = websocket.headers.get("origin")
-    if not is_allowed_origin(origin):
+    allow_dev = bool(getattr(getattr(websocket.app, "state", None), "allow_dev_origin", False))
+    if not is_allowed_origin(origin, allow_dev_origin=allow_dev):
         await websocket.close(
             code=status.WS_1008_POLICY_VIOLATION, reason="Untrusted WebSocket origin"
         )

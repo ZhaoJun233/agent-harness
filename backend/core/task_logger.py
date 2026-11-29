@@ -12,12 +12,19 @@ from models.errors import HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
 from models.schemas import SAFE_ID_PATTERN
 
 SAFE_TASK_ID_RE = re.compile(SAFE_ID_PATTERN)
+MAX_READ_LOG_BYTES = 512 * 1024
 
 
 def _log_file_path(repo_root: Path, task_id: str) -> Path:
     if not SAFE_TASK_ID_RE.fullmatch(task_id):
         raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Invalid task_id for log: '{task_id}'")
     return repo_root / ".harness" / "logs" / f"{task_id}.log"
+
+
+def _prompt_file_path(repo_root: Path, task_id: str) -> Path:
+    if not SAFE_TASK_ID_RE.fullmatch(task_id):
+        raise HarnessError(ErrorCode.VALIDATION_ERROR, f"Invalid task_id for prompt: '{task_id}'")
+    return repo_root / ".harness" / "prompts" / f"{task_id}.md"
 
 
 def _append_text_sync(log_path: Path, text: str) -> None:
@@ -29,21 +36,33 @@ def _append_text_sync(log_path: Path, text: str) -> None:
 def _read_clean_sync(log_path: Path) -> str:
     if not log_path.is_file():
         return ""
-    raw = log_path.read_text(encoding="utf-8", errors="replace")
-    return strip_ansi(raw)
+    size = log_path.stat().st_size
+    if size <= MAX_READ_LOG_BYTES:
+        return strip_ansi(log_path.read_text(encoding="utf-8", errors="replace"))
+    with log_path.open("rb") as fp:
+        fp.seek(size - MAX_READ_LOG_BYTES)
+        raw = fp.read(MAX_READ_LOG_BYTES)
+    text = raw.decode("utf-8", errors="replace")
+    nl = text.find("\n")
+    tail = text[nl + 1 :] if nl != -1 else text
+    return "[... earlier log truncated ...]\n" + strip_ansi(tail)
 
 
-def _delete_log_sync(log_path: Path) -> None:
+def _delete_log_sync(log_path: Path, prompt_path: Path) -> None:
     try:
         os.unlink(log_path)
     except FileNotFoundError:
-        return
+        pass
     except OSError as exc:
         raise HarnessError(
             ErrorCode.INTERNAL_ERROR,
             f"Failed to delete task log '{log_path.name}': {exc}",
             HTTP_INTERNAL_ERROR,
         ) from exc
+    try:
+        os.unlink(prompt_path)
+    except OSError:
+        return
 
 
 async def append_round_banner(
@@ -69,4 +88,5 @@ async def read_clean_task_log(repo_root: Path, task_id: str) -> str:
 
 async def delete_task_log(repo_root: Path, task_id: str) -> None:
     log_path = _log_file_path(repo_root, task_id)
-    await asyncio.to_thread(_delete_log_sync, log_path)
+    prompt_path = _prompt_file_path(repo_root, task_id)
+    await asyncio.to_thread(_delete_log_sync, log_path, prompt_path)

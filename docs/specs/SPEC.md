@@ -57,8 +57,9 @@ agent-harness/
 │   ├── main.py                  # create_app 工厂 + CORS 白名单 + --parent-pid 看门狗
 │   ├── models/                  # schemas.py, requests.py, ws.py, errors.py
 │   ├── db/                      # blackboard.py, schema.py (aiosqlite WAL + BEGIN IMMEDIATE)
-│   ├── core/                    # runtime, slot_registry, board, orchestrator, task_executor,
-│   │                            # exec_gate, terminal_hub, pty_runner, pty_adapter, worktree*,
+│   ├── core/                    # runtime, runtime_guard, slot_registry, board, orchestrator,
+│   │                            # task_executor, exec_gate, manual_runner, lifecycle_guard,
+│   │                            # terminal_hub, pty_runner, pty_adapter, pty_stream, worktree*,
 │   │                            # teardown_pointers, env_manifest, git_ops, fs_browser,
 │   │                            # workspace_files, task_logger, policy*, line_guard, presets,
 │   │                            # compressor, events, recent_store, workspace_lock, local_endpoint
@@ -68,9 +69,9 @@ agent-harness/
 └── frontend/
     ├── package.json / tsconfig*.json / biome.json
     └── src/
-        ├── types/               # protocol.ts, requests.ts, diff.ts, diffPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts
+        ├── types/               # protocol.ts, requests.ts, diff.ts, diffPath.ts, shellPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts
         ├── services/            # apiClient.ts, apiErrors.ts, wsClient.ts
-        ├── hooks/               # 17 个状态同步、终端保活、快捷键、主题、Diff 与只读文件预览 Hook
+        ├── hooks/               # 18 个状态同步、终端保活（terminalFit）、快捷键、主题、Diff 与只读文件预览 Hook
         └── components/          # WorkbenchShell, Toolbar, WorkspaceSidebar, TerminalWorkspace, RightInspectorPanel 等
 ```
 
@@ -129,8 +130,8 @@ agent-harness/
 | 隔离区合并 | `POST /api/worktrees/{id}/merge` | `— -> MergeResult` | 先剥离嫁接 `.env*`/Junction 再提交并 `--no-ff` 合并；冲突 `merge --abort` 返 `409` |
 | 隔离区合并 | `DELETE /api/worktrees/{id}` | `— -> RemoveWorktreeResponse` | 被未完成子任务依赖或运行中返 `409`；先拆指针再删目录，置空任务 `worktree_id` |
 | 安全网关 | `GET /api/approvals` | `— -> list[ApprovalRequest]` | 首屏与 WS 重连拉取待决审批列表 |
-| 安全网关 | `POST /api/approvals/{id}` | `ResolveApprovalRequest -> ApprovalRequest` | 支持任务级 `(task_id, action_type)` 免问缓存 |
-| 安全网关 | `POST /api/policy/check` | `PolicyCheckRequest -> PolicyCheckResponse` | 外部 CLI Hook 专用（`X-Harness-Client: cli-hook`），客户端断连自动撤销挂起 |
+| 安全网关 | `POST /api/approvals/{id}` | `ResolveApprovalRequest -> ApprovalRequest` | 支持任务级 `(agent_id, task_id, action_type)` 免问缓存 |
+| 安全网关 | `POST /api/policy/check` | `PolicyCheckRequest -> PolicyCheckResponse` | 放行 `X-Harness-Client` 为 `cli-hook` 或 `desktop-ui`，客户端断连自动撤销挂起 |
 
 ### 3.2 共享状态总线 (`backend/db/blackboard.py`)
 - 连接初始化执行 `PRAGMA journal_mode=WAL;`、`PRAGMA busy_timeout=5000;`、`PRAGMA synchronous=NORMAL;`，采用 `isolation_level=None` + 显式 `asyncio.Lock` 串行写事务。
@@ -148,5 +149,5 @@ agent-harness/
 ## 4. 前端工作台交互规范 (`frontend/src/`)
 - **双主题与自适应终端（Dark / Light / System 三态主题）**：首屏通过 `StartupGuard` 核验 `app: "agent-harness"` 身份指纹并支持离线超时故障分层；支持「深色（暖炭黑）/ 浅色（暖纸白）/ 跟随系统」三态无闪烁切换，`xterm.js` 配色自动联动并附带「终端始终保持深色」偏好开关；顶栏整合单一 `WorkspaceSwitcher`、CLI 绿灯体检、`自动回炉`、分屏与 `全部启动/停止`。
 - **左侧可折叠工作区树、Agent 重命名与任务队列**：保持单活跃仓库热切后端不变，左侧栏支持折叠/调宽（`240px–420px`）并分为「工作区与 Agent 树（支持工作区及各 `agent-N` 节点自由展开/折叠、快速筛选、右键菜单与双击/`F2`/CJK IME 安全防误触原地重命名）」与「可折叠任务队列（前置依赖、取消删除、一键重试、`tabular-nums` 统计）」两大区块。
-- **右侧 Orca 式统一多标签检视面板（`RightInspectorPanel`）**：支持折叠与左缘调宽（`320px–680px`），集成「文件预览」（主仓库/Agent Worktree 只读切换、行号、Markdown 安全预览、敏感/大文件拦截、复制路径与一键插入当前聚焦终端）、「变更 Diff」（`A/M/D/R` 角标与目标分支合并摘要）与「运行日志」三标签。
+- **右侧统一多标签检视面板（`RightInspectorPanel`）**：支持折叠与左缘调宽（`320px–680px`），集成「文件预览」（主仓库/Agent Worktree 只读切换、行号、Markdown 安全预览、敏感/大文件拦截、复制路径与一键插入当前聚焦终端）、「变更 Diff」（`A/M/D/R` 角标与目标分支合并摘要）与「运行日志」三标签。
 - **1~4 分屏真终端、全局快捷键与关窗守卫**：支持宽屏分屏/单窗格展开与窄屏槽位标签页（CSS `hidden + inert` PTY 保活）、字号缩放（`11–16px`）、智能 `Ctrl+C/V`、全局快捷键（`Ctrl/Cmd+B` 折叠左栏、`Ctrl/Cmd+J` 折叠右栏、`Ctrl/Cmd+Shift+L` 切换主题、`F2` 重命名、`Esc` 收起）及单例关窗二次确认守卫。

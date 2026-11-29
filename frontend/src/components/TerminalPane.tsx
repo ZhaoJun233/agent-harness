@@ -171,7 +171,7 @@ export function TerminalPane(props: TerminalPaneProps) {
       <PaneHeader props={props} wsStatus={wsStatus} onClear={handleClear} />
 
       {slot.last_error && (
-        <div className="border-b border-rose-500/30 bg-[var(--cta-danger-bg)] px-3 py-1 text-2xs text-[var(--state-danger)]">
+        <div className="max-h-24 overflow-y-auto break-words border-b border-rose-500/30 bg-[var(--cta-danger-bg)] px-3 py-1 text-2xs text-[var(--state-danger)]">
           {slot.last_error}
         </div>
       )}

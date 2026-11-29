@@ -188,6 +188,7 @@ async def _run_dev(args: argparse.Namespace) -> int:
         str(args.port),
         "--parent-pid",
         str(os.getpid()),
+        "--allow-dev-origin",
     ]
     if args.workspace:
         be_cmd.extend(["--workspace", args.workspace])

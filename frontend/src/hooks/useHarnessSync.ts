@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { HarnessApiClient } from "../services/apiClient";
 import { readExpectedParentPid } from "../services/apiErrors";
 import type { WorkspaceInfo } from "../types/protocol";
@@ -38,7 +38,18 @@ export function useHarnessSync(options: UseHarnessSyncOptions) {
 
   const inFlightRefreshRef = useRef<Promise<void> | null>(null);
   const agentSyncInFlightRef = useRef(false);
+  const agentSyncDirtyRef = useRef(false);
   const lastAgentSyncAtRef = useRef(0);
+  const agentSyncTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (agentSyncTimerRef.current !== null) {
+        window.clearTimeout(agentSyncTimerRef.current);
+        agentSyncTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const refreshAll = useCallback((): Promise<void> => {
     const epoch = coordinator.beginRefresh();
@@ -107,8 +118,12 @@ export function useHarnessSync(options: UseHarnessSyncOptions) {
   );
 
   const syncAgentSnapshot = useCallback(async (): Promise<void> => {
-    if (agentSyncInFlightRef.current) return;
+    if (agentSyncInFlightRef.current) {
+      agentSyncDirtyRef.current = true;
+      return;
+    }
     agentSyncInFlightRef.current = true;
+    agentSyncDirtyRef.current = false;
     lastAgentSyncAtRef.current = Date.now();
     const ticket = coordinator.beginAgentSync();
     try {
@@ -117,12 +132,29 @@ export function useHarnessSync(options: UseHarnessSyncOptions) {
       coordinator.finishAgentsSnapshot(ticket, null);
     } finally {
       agentSyncInFlightRef.current = false;
+      if (agentSyncDirtyRef.current) {
+        agentSyncDirtyRef.current = false;
+        void syncAgentSnapshot();
+      }
     }
   }, [api, applyAgentsPayload, coordinator]);
 
   const requestAgentSync = useCallback((): void => {
     const elapsed = Date.now() - lastAgentSyncAtRef.current;
-    if (agentSyncInFlightRef.current || elapsed < AGENT_SYNC_THROTTLE_MS) return;
+    if (agentSyncInFlightRef.current || elapsed < AGENT_SYNC_THROTTLE_MS) {
+      if (agentSyncTimerRef.current === null) {
+        const waitMs = Math.max(AGENT_SYNC_THROTTLE_MS - elapsed, AGENT_SYNC_THROTTLE_MS);
+        agentSyncTimerRef.current = window.setTimeout(() => {
+          agentSyncTimerRef.current = null;
+          requestAgentSync();
+        }, waitMs);
+      }
+      return;
+    }
+    if (agentSyncTimerRef.current !== null) {
+      window.clearTimeout(agentSyncTimerRef.current);
+      agentSyncTimerRef.current = null;
+    }
     void syncAgentSnapshot();
   }, [syncAgentSnapshot]);
 

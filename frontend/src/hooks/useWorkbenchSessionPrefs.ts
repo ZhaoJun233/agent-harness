@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CliPresetId, CliPresetStatus } from "../types/protocol";
 import type { TaskFormMode } from "../types/requests";
+import { formatSafeTerminalPathToken } from "../types/shellPath";
 import type { InspectorRef } from "./useWorkbenchLayout";
 
 export interface RenameTarget {
@@ -35,7 +36,8 @@ export function useWorkbenchSessionPrefs(
 
   const insertPathToTerminal = useCallback(
     (relPath: string): void => {
-      const token = relPath.includes(" ") ? `"${relPath}" ` : `${relPath} `;
+      const token = formatSafeTerminalPathToken(relPath);
+      if (token === null) return;
       writersRef.current.get(focusedAgentId)?.(token);
     },
     [focusedAgentId],

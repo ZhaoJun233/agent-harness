@@ -8,16 +8,88 @@ import re
 import stat
 import sys
 from pathlib import Path
+from types import MappingProxyType
 
-from models.errors import HTTP_NOT_FOUND, ErrorCode, HarnessError
+from models.errors import (
+    HTTP_BAD_REQUEST,
+    HTTP_FORBIDDEN,
+    HTTP_NOT_FOUND,
+    ErrorCode,
+    HarnessError,
+)
 from models.requests import DirectoryBrowseResponse
 from models.schemas import DirectoryEntry
 
 SKIPPED_DIR_NAMES = frozenset({"$recycle.bin", "system volume information", "recovery", "perflogs"})
 BARE_DRIVE_RE = re.compile(r"^[a-zA-Z]:$")
+MAX_BROWSE_ENTRIES = 500
 HIDDEN_SYS_ATTRS = getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 2) | getattr(
     stat, "FILE_ATTRIBUTE_SYSTEM", 4
 )
+PREVIEW_BLOCKED_DIRS = frozenset({".git", ".harness"})
+SENSITIVE_EXACT = frozenset({".env", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"})
+SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".keystore")
+LANG_MAP = MappingProxyType(
+    {
+        ".py": "python",
+        ".ts": "typescript",
+        ".tsx": "tsx",
+        ".js": "javascript",
+        ".jsx": "jsx",
+        ".json": "json",
+        ".md": "markdown",
+        ".markdown": "markdown",
+        ".css": "css",
+        ".html": "html",
+        ".rs": "rust",
+        ".toml": "toml",
+        ".yaml": "yaml",
+        ".yml": "yaml",
+        ".sh": "shell",
+        ".ps1": "powershell",
+    }
+)
+
+
+def is_sensitive_filename(name: str) -> bool:
+    lower = name.lower()
+    if lower in SENSITIVE_EXACT or lower.startswith(".env."):
+        return True
+    if lower.startswith(("id_rsa.", "id_ed25519.", "id_ecdsa.", "id_dsa.")):
+        return True
+    return lower.endswith(SENSITIVE_SUFFIXES)
+
+
+def infer_language(name: str) -> str:
+    return LANG_MAP.get(Path(name).suffix.lower(), "plaintext")
+
+
+def assert_safe_preview_segments(parts: tuple[str, ...] | list[str]) -> None:
+    if any(part.lower() in PREVIEW_BLOCKED_DIRS for part in parts if part):
+        raise HarnessError(
+            ErrorCode.FORBIDDEN, "Access to .git and .harness paths is forbidden", HTTP_FORBIDDEN
+        )
+
+
+def map_preview_fs_error(exc: OSError, normalized: str) -> HarnessError:
+    if isinstance(exc, PermissionError):
+        return HarnessError(ErrorCode.FORBIDDEN, f"Permission denied: {normalized}", HTTP_FORBIDDEN)
+    if isinstance(exc, FileNotFoundError):
+        return HarnessError(ErrorCode.NOT_FOUND, f"Path not found: {normalized}", HTTP_NOT_FOUND)
+    return HarnessError(
+        ErrorCode.VALIDATION_ERROR, f"Filesystem error for '{normalized}': {exc}", HTTP_BAD_REQUEST
+    )
+
+
+def decode_utf8_chunk(chunk: bytes, cut_bytes: bool) -> str | None:
+    max_trim = 4 if cut_bytes else 1
+    for trim in range(max_trim):
+        view = chunk[: len(chunk) - trim] if trim else chunk
+        try:
+            return view.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+    return None
 
 
 def _list_drives_sync() -> tuple[str, ...]:
@@ -70,13 +142,15 @@ def _scan_entries_sync(target: Path) -> tuple[DirectoryEntry, ...]:
             ErrorCode.VALIDATION_ERROR, f"Cannot access directory: {target}"
         ) from exc
     items.sort(key=lambda item: (not item.is_git_repo, item.name.lower()))
-    return tuple(items)
+    return tuple(items[:MAX_BROWSE_ENTRIES])
 
 
 def _normalize_target(raw_path: str | None) -> Path:
     if not raw_path or not raw_path.strip():
         return Path.home()
     cleaned = raw_path.strip()
+    if cleaned.startswith(("\\\\", "//")):
+        raise HarnessError(ErrorCode.VALIDATION_ERROR, "UNC network paths are not supported")
     if os.name == "nt" and BARE_DRIVE_RE.fullmatch(cleaned):
         cleaned = f"{cleaned}\\"
     return Path(cleaned).expanduser()

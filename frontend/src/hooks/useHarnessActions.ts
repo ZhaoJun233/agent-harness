@@ -17,6 +17,7 @@ export function useHarnessActions(options: HarnessActionOptions) {
   const { onError, onAfterRefresh, onWorkspaceSwitched } = options;
   const api = useMemo(() => createApiClient(), []);
   const busyCountsRef = useRef<Map<string, number>>(new Map());
+  const switchInFlightRef = useRef(false);
   const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   const adjustBusy = useCallback((key: string, delta: 1 | -1): void => {
@@ -62,16 +63,23 @@ export function useHarnessActions(options: HarnessActionOptions) {
   );
 
   const switchWorkspace = useCallback(
-    (repoRoot: string): Promise<WorkspaceInfo | null> =>
-      runAction(
-        "switch-workspace",
-        async () => {
-          const updated = await api.switchWorkspace(repoRoot);
-          await onWorkspaceSwitched(updated);
-          return updated;
-        },
-        false,
-      ),
+    async (repoRoot: string): Promise<WorkspaceInfo | null> => {
+      if (switchInFlightRef.current) return null;
+      switchInFlightRef.current = true;
+      try {
+        return await runAction(
+          "switch-workspace",
+          async () => {
+            const updated = await api.switchWorkspace(repoRoot);
+            await onWorkspaceSwitched(updated);
+            return updated;
+          },
+          false,
+        );
+      } finally {
+        switchInFlightRef.current = false;
+      }
+    },
     [api, onWorkspaceSwitched, runAction],
   );
 

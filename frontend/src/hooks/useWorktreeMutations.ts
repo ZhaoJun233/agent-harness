@@ -14,21 +14,47 @@ export interface UseWorktreeMutationsOptions {
 const formatErr = (reason: unknown, fb: string): string =>
   reason instanceof ApiError ? reason.message : fb;
 
+async function executeGuardedMutation(opts: {
+  readonly wtId: string;
+  readonly fn: (wtId: string) => Promise<DrawerFeedback>;
+  readonly fallbackError: string;
+  readonly isCurrent: () => boolean;
+  readonly onSuccess?: () => void;
+  readonly onMutated: () => Promise<void>;
+  readonly setFeedback: (fb: DrawerFeedback | null) => void;
+  readonly bumpMutationEpoch: () => void;
+}): Promise<void> {
+  try {
+    const result = await opts.fn(opts.wtId);
+    if (!opts.isCurrent()) return;
+    opts.onSuccess?.();
+    opts.setFeedback(result);
+    await opts.onMutated();
+  } catch (err) {
+    if (opts.isCurrent()) opts.setFeedback({ ok: false, text: formatErr(err, opts.fallbackError) });
+  } finally {
+    if (opts.isCurrent()) opts.bumpMutationEpoch();
+  }
+}
+
 export function useWorktreeMutations(options: UseWorktreeMutationsOptions) {
   const { api, activeWorktreeId, targetTaskId, onMutated, clearWorktreeView, setActiveTab } =
     options;
   const mutationSeqRef = useRef(0);
+  const busyRef = useRef(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [feedback, setFeedback] = useState<DrawerFeedback | null>(null);
 
   const resetMutations = useCallback((): void => {
     mutationSeqRef.current += 1;
+    busyRef.current = false;
     setFeedback(null);
     setActionBusy(false);
   }, []);
 
   const bumpMutationEpoch = useCallback((): void => {
     mutationSeqRef.current += 1;
+    busyRef.current = false;
     setActionBusy(false);
   }, []);
 
@@ -38,24 +64,23 @@ export function useWorktreeMutations(options: UseWorktreeMutationsOptions) {
       fallbackError: string,
       onSuccess?: () => void,
     ): Promise<void> => {
-      if (!activeWorktreeId) return;
+      if (!activeWorktreeId || busyRef.current) return;
       const mutSeq = ++mutationSeqRef.current;
-      const isCurrent = () => mutSeq === mutationSeqRef.current;
+      busyRef.current = true;
       setActionBusy(true);
       setFeedback(null);
-      try {
-        const result = await fn(activeWorktreeId);
-        if (!isCurrent()) return;
-        onSuccess?.();
-        setFeedback(result);
-        await onMutated();
-      } catch (err) {
-        if (isCurrent()) setFeedback({ ok: false, text: formatErr(err, fallbackError) });
-      } finally {
-        if (isCurrent()) setActionBusy(false);
-      }
+      await executeGuardedMutation({
+        wtId: activeWorktreeId,
+        fn,
+        fallbackError,
+        isCurrent: () => mutSeq === mutationSeqRef.current,
+        onSuccess,
+        onMutated,
+        setFeedback,
+        bumpMutationEpoch,
+      });
     },
-    [activeWorktreeId, onMutated],
+    [activeWorktreeId, bumpMutationEpoch, onMutated],
   );
 
   const mergeWorktree = useCallback(

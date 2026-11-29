@@ -5,13 +5,30 @@ export const MAX_AGENT_ALIAS_LENGTH = 32;
 
 type AliasStore = Readonly<Record<string, Readonly<Record<string, string>>>>;
 
+function sanitizeRepoAliases(rawMap: unknown): Record<string, string> {
+  const clean: Record<string, string> = {};
+  if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return clean;
+  for (const [k, v] of Object.entries(rawMap)) {
+    if (typeof v === "string") {
+      const trimmed = normalizeAliasInput(v);
+      if (trimmed.length > 0) clean[k] = trimmed;
+    }
+  }
+  return clean;
+}
+
 function readAliasStore(): AliasStore {
   try {
     const raw = window.localStorage.getItem(ALIAS_STORAGE_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as AliasStore;
+      const cleanStore: Record<string, Record<string, string>> = {};
+      for (const [repoKey, repoVal] of Object.entries(parsed)) {
+        const sanitized = sanitizeRepoAliases(repoVal);
+        if (Object.keys(sanitized).length > 0) cleanStore[repoKey] = sanitized;
+      }
+      return cleanStore;
     }
   } catch {
     // 忽略受限环境或损坏的本地存储
@@ -35,16 +52,18 @@ export function resolveAgentDisplayName(
   agentId: string,
   aliases?: Readonly<Record<string, string>>,
 ): string {
-  const custom = aliases?.[agentId]?.trim();
-  return custom && custom.length > 0 ? custom : agentId;
+  const raw = aliases && Object.hasOwn(aliases, agentId) ? aliases[agentId] : undefined;
+  const custom = typeof raw === "string" ? raw.trim() : "";
+  return custom.length > 0 ? custom : agentId;
 }
 
 export function formatAgentWithId(
   agentId: string,
   aliases?: Readonly<Record<string, string>>,
 ): string {
-  const custom = aliases?.[agentId]?.trim();
-  return custom && custom.length > 0 ? `${custom} (${agentId})` : agentId;
+  const raw = aliases && Object.hasOwn(aliases, agentId) ? aliases[agentId] : undefined;
+  const custom = typeof raw === "string" ? raw.trim() : "";
+  return custom.length > 0 ? `${custom} (${agentId})` : agentId;
 }
 
 export function useAgentAliases(repoRoot: string | null) {
@@ -54,20 +73,27 @@ export function useAgentAliases(repoRoot: string | null) {
     setStore(readAliasStore());
   }, []);
 
-  const aliases: Readonly<Record<string, string>> = (repoRoot ? store[repoRoot] : undefined) ?? {};
+  const aliases: Readonly<Record<string, string>> =
+    repoRoot && Object.hasOwn(store, repoRoot) ? (store[repoRoot] ?? {}) : {};
 
   const setAlias = useCallback(
     (agentId: string, rawName: string): void => {
       if (!repoRoot) return;
       const cleaned = normalizeAliasInput(rawName);
       setStore((prev) => {
-        const repoMap = { ...(prev[repoRoot] ?? {}) };
+        const existingRepo = Object.hasOwn(prev, repoRoot) ? prev[repoRoot] : undefined;
+        const repoMap = { ...(existingRepo ?? {}) };
         if (cleaned.length === 0) {
           delete repoMap[agentId];
         } else {
           repoMap[agentId] = cleaned;
         }
-        const next: AliasStore = { ...prev, [repoRoot]: repoMap };
+        const next: Record<string, Readonly<Record<string, string>>> = { ...prev };
+        if (Object.keys(repoMap).length === 0) {
+          delete next[repoRoot];
+        } else {
+          next[repoRoot] = repoMap;
+        }
         writeAliasStore(next);
         return next;
       });

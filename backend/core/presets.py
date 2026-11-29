@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -65,46 +66,40 @@ def _probe_shell_executable(path_var: str | None) -> tuple[str, str | None]:
 def list_cli_presets() -> list[CliPresetStatus]:
     path_var = _clean_probe_env().get("PATH")
     shell_name, shell_path = _probe_shell_executable(path_var)
-    claude_path = shutil.which("claude", path=path_var)
-    codex_path = shutil.which("codex", path=path_var)
-    gemini_path = shutil.which("gemini", path=path_var)
-    return [
+    cli_defs = (
+        (CliPresetId.CLAUDE, "Claude Code", "claude"),
+        (CliPresetId.CODEX, "OpenAI Codex", "codex"),
+        (CliPresetId.GEMINI, "Gemini CLI", "gemini"),
+    )
+    items = [
         CliPresetStatus(
-            preset_id=CliPresetId.CLAUDE,
-            label="Claude Code",
-            executable="claude",
-            available=claude_path is not None,
-            resolved_path=claude_path,
-        ),
-        CliPresetStatus(
-            preset_id=CliPresetId.CODEX,
-            label="OpenAI Codex",
-            executable="codex",
-            available=codex_path is not None,
-            resolved_path=codex_path,
-        ),
-        CliPresetStatus(
-            preset_id=CliPresetId.GEMINI,
-            label="Gemini CLI",
-            executable="gemini",
-            available=gemini_path is not None,
-            resolved_path=gemini_path,
-        ),
-        CliPresetStatus(
-            preset_id=CliPresetId.SHELL,
-            label="Interactive Shell",
-            executable=shell_name,
-            available=shell_path is not None,
-            resolved_path=shell_path,
-        ),
-        CliPresetStatus(
-            preset_id=CliPresetId.CUSTOM,
-            label="Custom Command",
-            executable="custom",
-            available=True,
-            resolved_path=None,
-        ),
+            preset_id=pid,
+            label=label,
+            executable=exe,
+            available=(resolved := shutil.which(exe, path=path_var)) is not None,
+            resolved_path=resolved,
+        )
+        for pid, label, exe in cli_defs
     ]
+    items.extend(
+        [
+            CliPresetStatus(
+                preset_id=CliPresetId.SHELL,
+                label="Interactive Shell",
+                executable=shell_name,
+                available=shell_path is not None,
+                resolved_path=shell_path,
+            ),
+            CliPresetStatus(
+                preset_id=CliPresetId.CUSTOM,
+                label="Custom Command",
+                executable="custom",
+                available=True,
+                resolved_path=None,
+            ),
+        ]
+    )
+    return items
 
 
 def _write_prompt_sync(prompt_path: Path, content: str) -> None:
@@ -129,23 +124,68 @@ async def write_task_prompt(
     return prompt_path
 
 
-MIN_QUOTED_LEN = 2
+def _split_win_custom_argv(custom_cmd: str) -> list[str]:
+    tokens: list[str] = []
+    buf: list[str] = []
+    in_double = False
+    has_token = False
+    idx = 0
+    raw = custom_cmd.strip()
+    while idx < len(raw):
+        ch = raw[idx]
+        if ch == "\\" and idx + 1 < len(raw) and raw[idx + 1] == '"':
+            buf.append('"')
+            has_token = True
+            idx += 2
+            continue
+        if ch == '"':
+            in_double = not in_double
+            has_token = True
+            idx += 1
+            continue
+        if not in_double and ch.isspace():
+            if has_token or buf:
+                tokens.append("".join(buf))
+                buf.clear()
+                has_token = False
+            idx += 1
+            continue
+        buf.append(ch)
+        has_token = True
+        idx += 1
+    if in_double:
+        raise ValueError("No closing quotation")
+    if has_token or buf:
+        tokens.append("".join(buf))
+    return tokens
 
 
-def _unquote_win_token(tok: str) -> str:
-    if len(tok) >= MIN_QUOTED_LEN and tok[0] == tok[-1] and tok[0] in {'"', "'"}:
-        return tok[1:-1]
-    return tok
+def sanitize_win_batch_argv(cmd_list: Sequence[str]) -> list[str]:
+    if not cmd_list or Path(cmd_list[0]).suffix.lower() not in {".cmd", ".bat"}:
+        return [str(part) for part in cmd_list]
+    out = [str(cmd_list[0])]
+    for raw_arg in cmd_list[1:]:
+        arg = str(raw_arg)
+        if "\r" in arg or "\n" in arg or "\x00" in arg:
+            raise ValueError("Invalid control character in batch wrapper argument")
+        if any(ch.isspace() for ch in arg):
+            out.append(arg.replace('"', "").replace("%", ""))
+        else:
+            out.append("".join(f"^{ch}" if ch in "^&|<>()!%" else ch for ch in arg))
+    return out
 
 
 def _resolve_custom_argv(custom_cmd: str) -> tuple[str, ...]:
     try:
-        raw_parts = shlex.split(custom_cmd.strip(), posix=os.name != "nt")
+        parts = (
+            _split_win_custom_argv(custom_cmd)
+            if os.name == "nt"
+            else shlex.split(custom_cmd.strip(), posix=True)
+        )
     except ValueError as exc:
         raise HarnessError(
             ErrorCode.VALIDATION_ERROR, f"Invalid custom_cmd quoting: {exc}"
         ) from exc
-    parts = [_unquote_win_token(p) for p in raw_parts] if os.name == "nt" else raw_parts
     if not parts:
         raise HarnessError(ErrorCode.VALIDATION_ERROR, "custom_cmd must not be blank")
     head = shutil.which(parts[0]) or parts[0]

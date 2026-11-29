@@ -62,13 +62,14 @@ export const DEFAULT_API_BASE_URL =
   import.meta.env.VITE_HARNESS_API_URL ?? "http://127.0.0.1:18420";
 const DESKTOP_CLIENT_HEADER = "desktop-ui";
 const HEALTH_TIMEOUT_MS = 3000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 async function requestJson<T>(
   baseUrl: string,
   path: string,
   init: RequestInit,
   schema: z.ZodType<T>,
-  timeoutMs?: number,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("X-Harness-Client", DESKTOP_CLIENT_HEADER);

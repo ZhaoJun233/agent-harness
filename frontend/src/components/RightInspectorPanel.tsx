@@ -93,16 +93,23 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
   useEffect(() => {
     const onMove = (e: MouseEvent): void => {
       if (!draggingRef.current) return;
-      props.onChangeWidth(clampNumber(window.innerWidth - e.clientX, 320, 680));
+      if (e.buttons === 0) {
+        draggingRef.current = false;
+        return;
+      }
+      const maxWidth = Math.min(680, Math.max(320, window.innerWidth - 620));
+      props.onChangeWidth(clampNumber(window.innerWidth - e.clientX, 320, maxWidth));
     };
     const onUp = (): void => {
       draggingRef.current = false;
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
     return () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
     };
   }, [props.onChangeWidth]);
 

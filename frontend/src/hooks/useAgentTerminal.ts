@@ -3,7 +3,12 @@ import { type ITheme, Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createTerminalSocket, type TerminalSocketHandle } from "../services/wsClient";
 import type { WsConnectionState } from "../types/protocol";
-import { hasPrintableTerminalOutput, WARM_DARK_XTERM_THEME } from "../types/terminalThemes";
+import { WARM_DARK_XTERM_THEME } from "../types/terminalThemes";
+import {
+  consumeTerminalPrintables,
+  createAnsiScanState,
+  createTerminalFitController,
+} from "./terminalFit";
 
 export interface UseAgentTerminalOptions {
   readonly agentId: string;
@@ -129,6 +134,9 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
     const container = containerRef.current;
     if (!container) return;
 
+    hasOutputRef.current = false;
+    setHasOutput(false);
+    const ansiState = createAnsiScanState();
     const term = new Terminal({
       cursorBlink: true,
       fontSize: initialFontSizeRef.current,
@@ -144,28 +152,10 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
     termRef.current = term;
 
     let rafId: number | null = null;
-    let lastCols = 0;
-    let lastRows = 0;
-
-    const fitAndSend = (forceSend: boolean): void => {
-      if (container.clientWidth === 0 || container.clientHeight === 0) return;
-      try {
-        fitAddon.fit();
-      } catch {
-        return;
-      }
-      if (forceSend || term.cols !== lastCols || term.rows !== lastRows) {
-        lastCols = term.cols;
-        lastRows = term.rows;
-        socket.sendResize(term.cols, term.rows);
-      }
-    };
-    fitAndSendRef.current = fitAndSend;
-
     const socket = createTerminalSocket({
       agentId,
       onData: (chunk) => {
-        if (!hasOutputRef.current && hasPrintableTerminalOutput(chunk)) {
+        if (!hasOutputRef.current && consumeTerminalPrintables(ansiState, chunk)) {
           hasOutputRef.current = true;
           setHasOutput(true);
         }
@@ -174,11 +164,17 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
       onStatusChange: setWsStatus,
       onOpen: (isReconnect) => {
         if (isReconnect) {
+          hasOutputRef.current = false;
+          setHasOutput(false);
           term.reset();
         }
         fitAndSend(true);
       },
     });
+    const fitAndSend = createTerminalFitController(container, term, fitAddon, (cols, rows) =>
+      socket.sendResize(cols, rows),
+    );
+    fitAndSendRef.current = fitAndSend;
     socketRef.current = socket;
 
     const inputDisp = term.onData((data) => {
@@ -211,6 +207,8 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
   }, [agentId]);
 
   useEffect(() => {
+    initialThemeRef.current = xtermTheme;
+    initialFontSizeRef.current = fontSize;
     const term = termRef.current;
     if (!term) return;
     term.options.theme = xtermTheme;

@@ -11,7 +11,8 @@ export type MarkdownInlineToken =
   | { readonly kind: "bold"; readonly value: string }
   | { readonly kind: "code"; readonly value: string };
 
-const HEADING_RE = /^(#{1,3})\s+(.*)$/;
+const HEADING_RE = /^(#{1,6})\s+(.*)$/;
+const FENCE_OPEN_RE = /^(`{3,})(.*)$/;
 const ORDERED_ITEM_RE = /^\d+\.\s+(.*)$/;
 const UNORDERED_ITEM_RE = /^[-*+]\s+(.*)$/;
 const HR_RE = /^(?:---+|\*\*\*+)$/;
@@ -64,13 +65,16 @@ function consumeCodeBlock(
   lines: readonly string[],
   startIndex: number,
 ): { readonly block: MarkdownBlock; readonly nextIndex: number } {
-  const first = lines[startIndex] ?? "";
-  const lang = first.slice(3).trim();
+  const first = (lines[startIndex] ?? "").trimStart();
+  const match = FENCE_OPEN_RE.exec(first);
+  const fenceLen = match?.[1]?.length ?? 3;
+  const lang = (match?.[2] ?? "").trim();
+  const closeRe = new RegExp(`^\`{${fenceLen},}\\s*$`);
   const body: string[] = [];
   let i = startIndex + 1;
   while (i < lines.length) {
     const line = lines[i] ?? "";
-    if (line.trimStart().startsWith("```")) {
+    if (closeRe.test(line.trimStart())) {
       i += 1;
       break;
     }

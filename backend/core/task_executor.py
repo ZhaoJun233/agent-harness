@@ -9,7 +9,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from core.compressor import summarize_output
 from core.events import EventBus
 from core.exec_gate import (
     defer_claimed_task,
@@ -23,6 +22,7 @@ from core.git_ops import create_snapshot_commit
 from core.policy import PolicyProxy, PolicySubject
 from core.presets import PromptOptions, build_launch_spec, write_task_prompt
 from core.pty_runner import DEFAULT_COLS, DEFAULT_ROWS, PtyRunner, PtyRunResult, PtyRunSpec
+from core.slot_registry import emit_task_slot, summarize_async
 from core.task_logger import append_round_banner, append_task_log
 from core.terminal_hub import SessionBinding, TerminalHub
 from core.worktree import WorktreeManager
@@ -63,18 +63,7 @@ async def _emit_slot(
     status: AgentStatus,
     meta: tuple[CliPresetId, str | None, str | None, int | None],
 ) -> None:
-    preset_id, task_id, wt_path, pid = meta
-    await ctx.update_slot(
-        AgentSlotState(
-            agent_id=agent_id,
-            status=status,
-            pid=pid,
-            current_task_id=task_id,
-            preset_id=preset_id,
-            worktree_id=task_id if wt_path else None,
-            worktree_path=wt_path,
-        )
-    )
+    await emit_task_slot(ctx.update_slot, agent_id, status, meta)
 
 
 async def _run_round(
@@ -169,7 +158,8 @@ async def _finalize_task(
     snap_sha: str | None = None
     if ok and wt is not None:
         msg = f"chore(harness): complete task {task.task_id}"
-        snap_sha = await create_snapshot_commit(Path(wt.worktree_path), msg, wt.grafted_paths)
+        async with ctx.worktrees.repo_lock:
+            snap_sha = await create_snapshot_commit(Path(wt.worktree_path), msg, wt.grafted_paths)
     status = TaskStatus.COMPLETED if ok else TaskStatus.FAILED
     patch = TaskPatch(
         status=status,
@@ -194,16 +184,30 @@ async def _execute_rounds(
     for round_num in range(1, (2 if config.auto_fix else 1) + 1):
         last_result = await _run_round(ctx, (agent_id, active, wt), config, (round_num, feedback))
         if round_succeeded(last_result, has_verify):
-            ok_msg = summarize_output(last_result.verify_output or last_result.main_output)
+            ok_msg = await summarize_async(last_result.verify_output or last_result.main_output)
             return await _finalize_task(ctx, active, wt, ok_msg or "Completed", True)
         if needs_autofix(last_result, round_num, config.auto_fix):
-            feedback = summarize_output(last_result.verify_output or last_result.main_output)
+            feedback = await summarize_async(last_result.verify_output or last_result.main_output)
             continue
         break
-    fail_msg = summarize_output(
-        (last_result.verify_output or last_result.main_output) if last_result else ""
-    )
+    fail_raw = (last_result.verify_output or last_result.main_output) if last_result else ""
+    fail_msg = await summarize_async(fail_raw)
     return await _finalize_task(ctx, active, None, fail_msg or "Task failed", False)
+
+
+async def _resolve_base_or_outcome(
+    ctx: TaskExecContext, task: TaskSpec
+) -> tuple[str | None, TaskExecOutcome | None]:
+    try:
+        base_ref = await resolve_task_base_ref(ctx.db, ctx.worktrees.repo_root, task.depends_on)
+        return base_ref, None
+    except HarnessError as exc:
+        outcome = (
+            await defer_claimed_task(ctx.db, ctx.events, task)
+            if exc.code == ErrorCode.CONFLICT
+            else await _finalize_task(ctx, task, None, exc.message, False)
+        )
+        return None, outcome
 
 
 async def execute_claimed_task(
@@ -213,13 +217,10 @@ async def execute_claimed_task(
     wt: WorktreeInfo | None = None
     wt_persisted = False
     try:
-        try:
-            base_ref = await resolve_task_base_ref(ctx.db, ctx.worktrees.repo_root, task.depends_on)
-        except HarnessError as exc:
+        base_ref, early = await _resolve_base_or_outcome(ctx, task)
+        if early is not None:
             settled = True
-            if exc.code == ErrorCode.CONFLICT:
-                return await defer_claimed_task(ctx.db, ctx.events, task)
-            return await _finalize_task(ctx, task, None, exc.message, False)
+            return early
         wt = await ctx.worktrees.create_worktree(task.task_id, base_ref=base_ref)
         patch = TaskPatch(
             worktree_id=wt.worktree_id, worktree_path=wt.worktree_path, base_commit=wt.base_commit
@@ -236,8 +237,8 @@ async def execute_claimed_task(
         detail = str(exc) or "Cancelled"
         try:
             if wt is not None and not wt_persisted:
-                removed = await await_uninterruptible(ctx.worktrees.remove_worktree(wt.worktree_id))
-                detail += "" if removed else "; rollback blocked by unmanaged branch"
+                ok = await await_uninterruptible(ctx.worktrees.remove_worktree(wt.worktree_id))
+                detail += "" if ok else "; rollback blocked by unmanaged branch"
         except Exception as rb_exc:
             detail = f"{detail}; rollback cleanup pending: {rb_exc}"
         finally:

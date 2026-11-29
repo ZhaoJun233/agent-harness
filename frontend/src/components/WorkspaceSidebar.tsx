@@ -49,16 +49,23 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   useEffect(() => {
     const onMove = (e: MouseEvent): void => {
       if (!draggingRef.current) return;
-      patchPrefs((prev) => ({ ...prev, sidebarWidth: clampNumber(e.clientX, 240, 420) }));
+      if (e.buttons === 0) {
+        draggingRef.current = false;
+        return;
+      }
+      const maxWidth = Math.min(420, Math.max(240, window.innerWidth - 420));
+      patchPrefs((prev) => ({ ...prev, sidebarWidth: clampNumber(e.clientX, 240, maxWidth) }));
     };
     const onUp = (): void => {
       draggingRef.current = false;
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
     return () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
     };
   }, [patchPrefs]);
 

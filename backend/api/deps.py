@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -21,7 +22,21 @@ def get_runtime(request: Request) -> WorkspaceRuntime:
     return runtime
 
 
+async def _track_runtime_request(
+    runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)],
+) -> AsyncGenerator[None, None]:
+    async with runtime.drain_gate.track():
+        yield
+
+
 def get_board(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)]) -> TaskBoardService:
+    return runtime.board
+
+
+def _tracked_board(
+    runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)],
+    _: Annotated[None, Depends(_track_runtime_request)],
+) -> TaskBoardService:
     return runtime.board
 
 
@@ -29,14 +44,31 @@ def get_orchestrator(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)])
     return runtime.orchestrator
 
 
-def get_worktrees(
+def _tracked_orchestrator(
     runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)],
+    _: Annotated[None, Depends(_track_runtime_request)],
+) -> Orchestrator:
+    return runtime.orchestrator
+
+
+def get_worktrees(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)]) -> WorktreeManager:
+    return runtime.worktree
+
+
+def _tracked_worktrees(
+    runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)],
+    _: Annotated[None, Depends(_track_runtime_request)],
 ) -> WorktreeManager:
     return runtime.worktree
 
 
-def get_worktree_ops(
+def get_worktree_ops(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)]) -> WorktreeService:
+    return runtime.worktree_ops
+
+
+def _tracked_worktree_ops(
     runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)],
+    _: Annotated[None, Depends(_track_runtime_request)],
 ) -> WorktreeService:
     return runtime.worktree_ops
 
@@ -54,10 +86,10 @@ def get_events(runtime: Annotated[WorkspaceRuntime, Depends(get_runtime)]) -> Ev
 
 
 RuntimeDep = Annotated[WorkspaceRuntime, Depends(get_runtime)]
-BoardDep = Annotated[TaskBoardService, Depends(get_board)]
-OrchestratorDep = Annotated[Orchestrator, Depends(get_orchestrator)]
-WorktreeDep = Annotated[WorktreeManager, Depends(get_worktrees)]
-WorktreeOpsDep = Annotated[WorktreeService, Depends(get_worktree_ops)]
+BoardDep = Annotated[TaskBoardService, Depends(_tracked_board)]
+OrchestratorDep = Annotated[Orchestrator, Depends(_tracked_orchestrator)]
+WorktreeDep = Annotated[WorktreeManager, Depends(_tracked_worktrees)]
+WorktreeOpsDep = Annotated[WorktreeService, Depends(_tracked_worktree_ops)]
 PolicyDep = Annotated[PolicyProxy, Depends(get_policy)]
 TerminalHubDep = Annotated[TerminalHub, Depends(get_terminal_hub)]
 EventBusDep = Annotated[EventBus, Depends(get_events)]

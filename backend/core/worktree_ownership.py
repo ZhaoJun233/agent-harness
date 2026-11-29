@@ -7,8 +7,6 @@ import os
 import re
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
-
 from core.env_manifest import read_teardown_oid
 from core.git_ops import remove_dir_once_sync, run_git
 from core.teardown_pointers import dir_identity_sync, prepare_teardown_pointers
@@ -23,22 +21,20 @@ from core.worktree_create import (
 from core.worktree_create import (
     query_ref_state as query_ref_state,
 )
-from core.worktree_registration import GitRunner, inspect_worktree_registration, lexical_norm_path
+from core.worktree_registration import (
+    GitRunner,
+    inspect_worktree_registration,
+    lexical_norm_path,
+    plain_workspace_without_artifacts_sync,
+)
+from core.worktree_registration import (
+    TeardownPlan as TeardownPlan,
+)
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 from models.schemas import SAFE_ID_PATTERN
 
 SAFE_WORKTREE_ID_RE = re.compile(SAFE_ID_PATTERN)
 WT_REMOVE_RETRIES = 5
-
-
-class TeardownPlan(BaseModel):
-    model_config = ConfigDict(frozen=True)
-    clean_dir: bool
-    foreign_branch: bool = False
-    remove_manifest: bool
-    delete_branch: bool
-    expected_branch_oid: str | None = None
-    expected_reg_ref: str | None = None
 
 
 def _conflict(msg: str) -> HarnessError:
@@ -132,6 +128,10 @@ async def _attempt_registered_remove(
     before_id = await asyncio.to_thread(dir_identity_sync, path)
     await prepare_teardown_pointers(repo, path, git=git, allow_committed=True)
     code, _, detail = await git(repo, ("worktree", "remove", "--force", str(path)), False)
+    if code != 0 and await asyncio.to_thread(os.path.lexists, path):
+        code, _, detail = await git(
+            repo, ("worktree", "remove", "--force", "--force", str(path)), False
+        )
     if code == 0 or not await asyncio.to_thread(os.path.lexists, path):
         return True, "", None
     dot_git_exists = await asyncio.to_thread(os.path.lexists, path / ".git")
@@ -182,6 +182,21 @@ async def remove_git_worktree_with_backoff(
     raise _conflict(detail.strip() or f"Failed to remove git worktree '{path}'")
 
 
+async def _plan_absent_prunable(
+    repo_base: Path,
+    worktree_id: str,
+    reg_registered: bool,
+    reg_prunable: bool,
+    oid_and_git: tuple[str | None, GitRunner],
+) -> TeardownPlan:
+    ref_oid, run_git_fn = oid_and_git
+    if reg_registered and reg_prunable:
+        await run_git_fn(repo_base, ("worktree", "prune"), False)
+    elif reg_registered:
+        raise _conflict(f"Worktree '{worktree_id}' is offline but still registered")
+    return await _plan_absent_dir(repo_base, worktree_id, ref_oid)
+
+
 async def verify_teardown_ownership(
     repo_root: Path, worktree_id: str, wt_path: Path, run_git_fn: GitRunner = run_git
 ) -> TeardownPlan:
@@ -201,9 +216,9 @@ async def verify_teardown_ownership(
     if ref_res.state == "error":
         raise _conflict(ref_res.detail or f"Failed to verify branch 'harness/{worktree_id}'")
     if not await asyncio.to_thread(os.path.lexists, expected_wt):
-        if reg.is_registered:
-            raise _conflict(f"Worktree '{worktree_id}' is offline but still registered")
-        return await _plan_absent_dir(repo_base, worktree_id, ref_res.oid)
+        return await _plan_absent_prunable(
+            repo_base, worktree_id, reg.is_registered, reg.is_prunable, (ref_res.oid, run_git_fn)
+        )
     if not (reg.is_registered and not reg.is_prunable):
         raise _conflict(f"Worktree directory '{expected_wt}' is not registered")
     if not await _has_valid_gitfile(repo_base, expected_wt, run_git_fn):
@@ -231,16 +246,5 @@ async def has_owned_worktree_artifact(repo_root: Path, worktree_id: str) -> bool
 
 
 def _plain_workspace_without_artifacts(root: Path, worktree: Path) -> bool:
-    paths = [p / ".git" for p in (root, *root.parents)]
-    paths.extend((worktree, root / ".harness" / "env-links" / f"{worktree.name}.json"))
-    if has_redirected_worktree_segment_sync(root, worktree.name):
-        return False
-    for path in paths:
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            continue
-        except OSError:
-            return False
-        return False
-    return True
+    redirected = has_redirected_worktree_segment_sync(root, worktree.name)
+    return plain_workspace_without_artifacts_sync(root, worktree, redirected)

@@ -167,9 +167,15 @@ export function useHarnessState(): HarnessStateResult {
       onEvent: applyEvent,
       onStatusChange: setWsStatus,
       onReconnect: () => void refreshAll(),
+      onOwnershipConflict: () => {
+        clearWorkspaceData();
+        failOwnership(
+          "检测到本地 18420 端口已由另一个 Agent Harness 实例占用，当前窗口已断开连接。",
+        );
+      },
     });
     return () => handle.dispose();
-  }, [api.baseUrl, applyEvent, bootstrap.bootPhase, refreshAll]);
+  }, [api.baseUrl, applyEvent, bootstrap.bootPhase, clearWorkspaceData, failOwnership, refreshAll]);
 
   const hasActiveWork = computeEffectiveActiveWork(
     bootstrap.bootPhase,

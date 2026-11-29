@@ -51,6 +51,7 @@ export function InlineRenameInput({
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
     if (e.key === "Escape") {
+      if (isImeComposingKeyEvent(e, composingRef.current)) return;
       e.preventDefault();
       e.stopPropagation();
       finishCancel();

@@ -39,18 +39,27 @@ def _enqueue_drop_oldest(queue: asyncio.Queue[str], payload: str) -> None:
     queue.put_nowait(payload)
 
 
+async def _recv_text_loop(
+    websocket: WebSocket, on_message: Callable[[str], Awaitable[None]] | None
+) -> None:
+    while True:
+        packet = await websocket.receive()
+        if packet.get("type") == "websocket.disconnect":
+            return
+        text = packet.get("text")
+        if text is None:
+            await websocket.close(code=status.WS_1003_UNSUPPORTED_DATA, reason="Text frames only")
+            return
+        if on_message is not None:
+            await on_message(text)
+
+
 async def _run_bidirectional_ws(
     websocket: WebSocket,
     sender_task: asyncio.Task[None],
     on_message: Callable[[str], Awaitable[None]] | None = None,
 ) -> None:
-    async def _recv_loop() -> None:
-        while True:
-            raw_msg = await websocket.receive_text()
-            if on_message is not None:
-                await on_message(raw_msg)
-
-    recv_task = asyncio.create_task(_recv_loop())
+    recv_task = asyncio.create_task(_recv_text_loop(websocket, on_message))
     try:
         _, pending = await asyncio.wait(
             {recv_task, sender_task}, return_when=asyncio.FIRST_COMPLETED

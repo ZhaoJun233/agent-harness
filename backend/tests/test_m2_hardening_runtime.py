@@ -172,7 +172,7 @@ async def test_merged_parent_cleanup_env_traversal_and_concurrent_retry(tmp_path
 async def test_waiting_approval_status_sync_and_ws_unsubscribe(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     await _init_repo(repo)
-    app = create_app(repo)
+    app = create_app(repo, allow_dev_origin=True)
     ui_headers = {"X-Harness-Client": "desktop-ui"}
     hook_headers = {"X-Harness-Client": "cli-hook"}
 

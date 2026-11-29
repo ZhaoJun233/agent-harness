@@ -9,8 +9,35 @@ from pydantic import BaseModel, ConfigDict
 
 from core.git_ops import run_git
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
+from models.schemas import normalize_id_key
 
 GitRunner = Callable[[Path, Sequence[str], bool], Awaitable[tuple[int, str, str]]]
+
+
+class TeardownPlan(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    clean_dir: bool
+    foreign_branch: bool = False
+    remove_manifest: bool
+    delete_branch: bool
+    expected_branch_oid: str | None = None
+    expected_reg_ref: str | None = None
+
+
+def plain_workspace_without_artifacts_sync(root: Path, worktree: Path, redirected: bool) -> bool:
+    if redirected:
+        return False
+    paths = [p / ".git" for p in (root, *root.parents)]
+    paths.extend((worktree, root / ".harness" / "env-links" / f"{worktree.name}.json"))
+    for path in paths:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        return False
+    return True
 
 
 def lexical_norm_path(path: str | Path) -> str:
@@ -45,7 +72,9 @@ def _inspect_porcelain_sync(
                 is_prunable="prunable" in fields,
                 is_locked="locked" in fields,
             )
-        elif expected_ref and fields.get("branch") == expected_ref:
+        elif expected_ref and normalize_id_key(fields.get("branch") or "") == normalize_id_key(
+            expected_ref
+        ):
             ref_elsewhere = True
     return registration.model_copy(update={"ref_elsewhere": ref_elsewhere})
 

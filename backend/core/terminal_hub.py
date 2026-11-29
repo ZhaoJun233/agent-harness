@@ -5,29 +5,23 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
-from pathlib import Path
-
-from pydantic import BaseModel, ConfigDict
 
 from core.line_guard import InputSegment, LineInputGuard
 from core.policy import PolicyProxy, PolicySubject
 from core.pty_runner import PtyRunner
+from core.pty_stream import (
+    MAX_HISTORY_CHARS as MAX_HISTORY_CHARS,
+)
+from core.pty_stream import (
+    SessionBinding as SessionBinding,
+)
+from core.pty_stream import (
+    append_bounded_history,
+)
 from models.schemas import RiskLevel
 
-MAX_HISTORY_CHARS = 131_072
 LISTENER_TIMEOUT_SEC = 2.0
 TerminalListener = Callable[[str], Awaitable[None]]
-
-
-class SessionBinding(BaseModel):
-    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
-
-    agent_id: str
-    workspace_root: Path
-    worktree_root: Path | None = None
-    task_id: str | None = None
-    interactive_guard: bool = False
-    clear_history: bool = False
 
 
 class TerminalHub:
@@ -64,6 +58,9 @@ class TerminalHub:
             and self._runners.get(agent_id) is not expected_runner
         ):
             return None
+        if agent_id == "*" and runner is None:
+            self._reset_all_sessions(binding.clear_history)
+            return None
         pending_task = self._pending_gates.pop(agent_id, None)
         if pending_task is not None and not pending_task.done():
             pending_task.cancel()
@@ -77,6 +74,19 @@ class TerminalHub:
         self._bindings[agent_id] = binding
         self._runners[agent_id] = runner
         return self._dims.get(agent_id)
+
+    def _reset_all_sessions(self, clear_history: bool) -> None:
+        for task in list(self._pending_gates.values()):
+            if not task.done():
+                task.cancel()
+        self._pending_gates.clear()
+        self._bindings.clear()
+        self._runners.clear()
+        self._dims.clear()
+        for aid in list(self._history.keys()):
+            self._guard.reset(aid)
+        if clear_history:
+            self._clear_slot_history("*")
 
     def subscribe(
         self, agent_id: str, listener: TerminalListener
@@ -95,15 +105,7 @@ class TerminalHub:
         return snapshot, _unsubscribe
 
     def _append_history(self, agent_id: str, chunk: str) -> None:
-        if not chunk:
-            return
-        buf = self._history.setdefault(agent_id, [])
-        buf.append(chunk)
-        total = self._history_len.get(agent_id, 0) + len(chunk)
-        while total > MAX_HISTORY_CHARS and len(buf) > 1:
-            removed = buf.pop(0)
-            total -= len(removed)
-        self._history_len[agent_id] = total
+        append_bounded_history(self._history, self._history_len, agent_id, chunk)
 
     async def _deliver_one(
         self, agent_id: str, sub_id: int, listener: TerminalListener, chunk: str
@@ -165,15 +167,11 @@ class TerminalHub:
             await self.publish_output(agent_id, f"\r\n[Policy BLOCKED] {decision.reason}\r\n")
             await runner.write("\x03")
             return False
-        try:
-            await self.publish_output(
-                agent_id,
-                f"\r\n[Policy PAUSED] Awaiting approval ({req.request_id}): {req.reason}\r\n",
-            )
-            resolved = await self._policy.wait_for_approval(req.request_id)
-        except asyncio.CancelledError:
-            await asyncio.shield(self._policy.clear_scope(agent_id=agent_id))
-            raise
+        await self.publish_output(
+            agent_id,
+            f"\r\n[Policy PAUSED] Awaiting approval ({req.request_id}): {req.reason}\r\n",
+        )
+        resolved = await self._policy.wait_for_approval(req.request_id)
         if resolved.approved:
             await self.publish_output(agent_id, "\r\n[Policy APPROVED] Executing command.\r\n")
             await runner.write("\r")
@@ -199,6 +197,10 @@ class TerminalHub:
                     break
         except asyncio.CancelledError:
             pass
+        except Exception as exc:
+            with suppress(Exception):
+                await self.publish_output(agent_id, f"\r\n[Policy ERROR] {exc}\r\n")
+                await runner.write("\x03")
         finally:
             if self._pending_gates.get(agent_id) is asyncio.current_task():
                 self._pending_gates.pop(agent_id, None)

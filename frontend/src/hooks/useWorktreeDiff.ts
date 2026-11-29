@@ -149,9 +149,10 @@ export function useWorktreeDiff(
           return;
         case "load_new":
           bumpMutationEpoch();
-          setActiveTabState(targetWorktreeId ? "diff" : "log");
+          notifyTabFallback(targetWorktreeId ? "diff" : "log");
           break;
         case "reload_worktree":
+          bumpMutationEpoch();
           break;
         case "noop":
           return;
@@ -164,6 +165,7 @@ export function useWorktreeDiff(
       handleClearTask,
       handleClearWorktree,
       loadData,
+      notifyTabFallback,
       resetDrawer,
       targetTaskId,
       targetWorktreeId,

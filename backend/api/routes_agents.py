@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Request
 from api.deps import OrchestratorDep, PolicyDep, WorktreeDep
 from api.security import verify_client_header, verify_hook_client_header
 from core.policy import PolicySubject
+from models.errors import HTTP_FORBIDDEN, ErrorCode, HarnessError
 from models.requests import (
     AgentsSnapshotResponse,
     KillAgentResponse,
@@ -87,15 +88,17 @@ async def _wait_with_disconnect(
         while not wait_task.done():
             if await request.is_disconnected():
                 wait_task.cancel()
-                with suppress(asyncio.CancelledError):
+                with suppress(asyncio.CancelledError, TimeoutError):
                     await wait_task
                 return None
             await asyncio.sleep(DISCONNECT_POLL_SEC)
         return await wait_task
+    except TimeoutError:
+        return None
     finally:
         if not wait_task.done():
             wait_task.cancel()
-            with suppress(asyncio.CancelledError):
+            with suppress(asyncio.CancelledError, TimeoutError):
                 await wait_task
 
 
@@ -138,8 +141,13 @@ async def post_policy_check(
     worktrees: WorktreeDep,
     orchestrator: OrchestratorDep,
 ) -> PolicyCheckResponse:
+    slots = orchestrator.snapshot().agents
+    if not any(slot.agent_id == body.agent_id for slot in slots):
+        raise HarnessError(
+            ErrorCode.FORBIDDEN, f"Unknown agent slot: '{body.agent_id}'", HTTP_FORBIDDEN
+        )
     wt_root, resolved_task_id = await asyncio.to_thread(
-        _resolve_active_wt_root, body, worktrees.repo_root, orchestrator.snapshot().agents
+        _resolve_active_wt_root, body, worktrees.repo_root, slots
     )
     subject = PolicySubject(
         agent_id=body.agent_id,
