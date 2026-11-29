@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from core.env_manifest import is_private_env_path
 from core.git_ops import ensure_harness_excluded, run_git
+from core.open_workspaces_store import workspace_id_for_resolved
 from models.schemas import WorkspaceInfo
 
 GitRunner = Callable[[Path, Sequence[str], bool], Awaitable[tuple[int, str, str]]]
@@ -134,6 +135,15 @@ async def find_protected_paths_in_commits(
     return tuple(sorted(hits))
 
 
+def non_git_workspace_info(repo_root: Path, recent_workspaces: Sequence[str]) -> WorkspaceInfo:
+    return WorkspaceInfo(
+        workspace_id=workspace_id_for_resolved(repo_root),
+        repo_root=str(repo_root),
+        is_git_repo=False,
+        recent_workspaces=tuple(recent_workspaces),
+    )
+
+
 async def inspect_repo_info(
     repo_root: Path, recent_workspaces: Sequence[str], run_git_fn: GitRunner = run_git
 ) -> WorkspaceInfo:
@@ -146,6 +156,7 @@ async def inspect_repo_info(
     )
     branch = br_out.strip() if br_c == 0 else ("HEAD" if hd_c == 0 else None)
     return WorkspaceInfo(
+        workspace_id=workspace_id_for_resolved(repo_root),
         repo_root=str(repo_root),
         branch=branch,
         head_commit=hd_out.strip() if hd_c == 0 else None,

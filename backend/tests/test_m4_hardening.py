@@ -40,7 +40,7 @@ def test_tauri_origins_allowed_on_cors_and_ws(tmp_path: Path) -> None:
         for origin in ("http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"):
             preflight = Client.options(
                 client,
-                "/api/tasks",
+                "/api/workspaces",
                 headers={
                     "Origin": origin,
                     "Access-Control-Request-Method": "GET",

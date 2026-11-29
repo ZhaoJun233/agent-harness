@@ -216,7 +216,7 @@ export function WorkspacePickerModal({
             onClick={() => void handleConfirmSelect()}
             className="ml-3 shrink-0 rounded-lg bg-[var(--cta-primary-bg)] px-4 py-1.5 text-xs font-semibold text-[var(--cta-primary-fg)] hover:opacity-90 disabled:opacity-40"
           >
-            {switching ? "切换中..." : "选择当前目录"}
+            {switching ? "打开中..." : "选择当前目录"}
           </button>
         </div>
       </div>

@@ -49,6 +49,7 @@ class SessionBinding(BaseModel):
     task_id: str | None = None
     interactive_guard: bool = False
     clear_history: bool = False
+    close_hub: bool = False
 
 
 def append_bounded_history(

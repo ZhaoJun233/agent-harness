@@ -14,6 +14,7 @@ from core.git_ops import git_commit_args, run_git
 from core.pty_adapter import read_pty_chunk_sync
 from core.runtime import WorkspaceRuntime
 from core.terminal_hub import SessionBinding
+from core.workspace_registry import WorkspaceRegistry, get_session_or_404
 from core.worktree_env import ungraft_worktree_env
 from db.blackboard import BlackboardDB
 from models.errors import ErrorCode, HarnessError
@@ -180,8 +181,11 @@ async def test_waiting_approval_status_sync_and_ws_unsubscribe(tmp_path: Path) -
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
     ):
-        rt: WorkspaceRuntime = app.state.runtime
-        task = await rt.board.create_task(CreateTaskRequest(title="PauseCheck", prompt="p"))
+        reg: WorkspaceRegistry = app.state.registry
+        ws = reg.active_workspace_id
+        assert ws is not None
+        sess = get_session_or_404(reg, ws)
+        task = await sess.board.create_task(CreateTaskRequest(title="PauseCheck", prompt="p"))
         async with BlackboardDB(repo / ".harness" / "blackboard.db") as db:
             await db.update_task(task.task_id, TaskPatch(status=TaskStatus.RUNNING))
         check_fut = asyncio.create_task(
@@ -197,27 +201,32 @@ async def test_waiting_approval_status_sync_and_ws_unsubscribe(tmp_path: Path) -
             )
         )
         await asyncio.sleep(0.2)
-        tasks_mid = await rt.board.list_tasks()
+        tasks_mid = await sess.board.list_tasks()
         mid_st = [t for t in tasks_mid if t.task_id == task.task_id][0].status
         assert mid_st == TaskStatus.WAITING_APPROVAL
-        pending = (await client.get("/api/approvals", headers=ui_headers)).json()
+        pending = (await client.get(f"/api/workspaces/{ws}/approvals", headers=ui_headers)).json()
         await client.post(
-            f"/api/approvals/{pending[0]['request_id']}",
+            f"/api/workspaces/{ws}/approvals/{pending[0]['request_id']}",
             headers=ui_headers,
             json={"approved": True},
         )
         await check_fut
-        tasks_end = await rt.board.list_tasks()
+        tasks_end = await sess.board.list_tasks()
         assert [t for t in tasks_end if t.task_id == task.task_id][0].status == TaskStatus.RUNNING
 
     with TestClient(app) as tc:
+        reg2: WorkspaceRegistry = app.state.registry
+        ws2 = reg2.active_workspace_id
+        assert ws2 is not None
+        sess2 = get_session_or_404(reg2, ws2)
         with tc.websocket_connect(
-            "/ws/terminal/agent-1", headers={"origin": "http://localhost:5173"}
+            f"/ws/terminal/{ws2}/agent-1", headers={"origin": "http://localhost:5173"}
         ):
             pass
-        rt2: WorkspaceRuntime = app.state.runtime
-        await rt2.terminal_hub.publish_output("agent-1", "probe")
-        snap, unsub = rt2.terminal_hub.subscribe("agent-1", lambda _c: asyncio.sleep(0))
+        await sess2.terminal_hub.publish_output("agent-1", "probe")
+        snap, unsub = sess2.terminal_hub.subscribe("agent-1", lambda _c: asyncio.sleep(0))
         unsub()
         assert "probe" in snap
-        rt2.terminal_hub.bind_session(SessionBinding(agent_id="agent-1", workspace_root=repo), None)
+        sess2.terminal_hub.bind_session(
+            SessionBinding(agent_id="agent-1", workspace_root=repo), None
+        )

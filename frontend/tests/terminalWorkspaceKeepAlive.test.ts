@@ -98,7 +98,29 @@ function WorkspaceHarness({
 }) {
   const layout = useLayoutPreferences();
   return createElement(TerminalWorkspace, {
-    currentRepo: "E:/repo",
+    activeWorkspaceId: "ws-repo",
+    workspaceOrder: ["ws-repo"],
+    workspacesById: {
+      "ws-repo": {
+        summary: {
+          workspace_id: "ws-repo",
+          repo_root: "E:/repo",
+          branch: "main",
+          head_commit: "abc",
+          is_git_repo: true,
+          active_agents: 1,
+          orchestrator_running: false,
+          pending_approvals: 0,
+        },
+        info: null,
+        tasks: [],
+        agents: demoSlots,
+        orchestratorRunning: false,
+        autoFixEnabled: true,
+        approvals: [],
+        loaded: true,
+      },
+    },
     slots: demoSlots,
     aliases: { "agent-1": "前端助手" },
     layout,

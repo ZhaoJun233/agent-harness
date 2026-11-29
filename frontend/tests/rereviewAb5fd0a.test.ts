@@ -154,6 +154,7 @@ describe("rereviewAb5fd0a", () => {
     for (let i = 0; i < 5; i += 1) {
       coordinator.recordEvent({
         type: "agent_status",
+        workspace_id: "ws-1",
         payload: makeSlot("agent-1", i % 2 === 0 ? "RUNNING" : "IDLE"),
       });
     }

@@ -11,6 +11,7 @@ import { StatusDot } from "./StatusDot";
 import { TerminalEmptyOverlay, TerminalResidualBanner } from "./TerminalEmptyOverlay";
 
 export interface TerminalPaneProps {
+  readonly workspaceId: string;
   readonly slot: AgentSlotState;
   readonly displayName?: string;
   readonly isAlias?: boolean;
@@ -26,7 +27,7 @@ export interface TerminalPaneProps {
   readonly onStartRename: (agentId: string) => void;
   readonly onCommitRename: (agentId: string, nextName: string) => void;
   readonly onCancelRename: () => void;
-  readonly onRegisterWriter: (agentId: string, writer: ((text: string) => void) | null) => void;
+  readonly onRegisterWriter: (terminalKey: string, writer: ((text: string) => void) | null) => void;
   readonly onStartManual: (agentId: string) => void;
   readonly onKill: (agentId: string) => void;
   readonly onInspect: (slot: AgentSlotState) => void;
@@ -129,9 +130,10 @@ function PaneHeader(opts: {
 }
 
 export function TerminalPane(props: TerminalPaneProps) {
-  const { slot, isFocused, xtermTheme, fontSize, onRegisterWriter } = props;
+  const { workspaceId, slot, isFocused, xtermTheme, fontSize, onRegisterWriter } = props;
   const isRunning = isSlotBusy(slot);
   const { containerRef, wsStatus, hasOutput, clearTerminal } = useAgentTerminal({
+    workspaceId,
     agentId: slot.agent_id,
     activePid: slot.pid,
     xtermTheme,

@@ -12,7 +12,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from core.git_ops import git_commit_args, run_git
 from core.policy import PolicySubject
-from core.runtime import WorkspaceRuntime
+from core.workspace_registry import WorkspaceRegistry, get_session_or_404
 
 DESKTOP_HEADERS = (("X-Harness-Client", "desktop-ui"),)
 HOOK_HEADERS = (("X-Harness-Client", "cli-hook"),)
@@ -48,15 +48,18 @@ async def test_rest_security_health_and_workspace_conflict(tmp_path: Path) -> No
     ):
         health = await client.get("/api/health")
         assert health.status_code == 200
-        assert health.json()["app"] == "agent-harness"
+        health_body = health.json()
+        assert health_body["app"] == "agent-harness"
+        ws_a = health_body["active_workspace_id"]
+        assert ws_a and health_body["workspaces_count"] == 1
 
-        assert (await client.get("/api/tasks")).status_code == 403
+        assert (await client.get(f"/api/workspaces/{ws_a}/tasks")).status_code == 403
         assert (
-            await client.get("/api/tasks", headers={"X-Harness-Client": "bad"})
+            await client.get(f"/api/workspaces/{ws_a}/tasks", headers={"X-Harness-Client": "bad"})
         ).status_code == 403
 
         created = await client.post(
-            "/api/tasks",
+            f"/api/workspaces/{ws_a}/tasks",
             headers=headers,
             json={"title": "API task", "prompt": "do work"},
         )
@@ -69,7 +72,7 @@ async def test_rest_security_health_and_workspace_conflict(tmp_path: Path) -> No
 
         py = sys.executable.replace("\\", "/")
         start_res = await client.post(
-            "/api/agents/agent-1/start",
+            f"/api/workspaces/{ws_a}/agents/agent-1/start",
             headers=headers,
             json={
                 "preset_id": "custom",
@@ -79,19 +82,22 @@ async def test_rest_security_health_and_workspace_conflict(tmp_path: Path) -> No
         )
         assert start_res.status_code == 200
 
-        switch_conflict = await client.post(
-            "/api/workspace", headers=headers, json={"repo_root": str(repo_b)}
-        )
-        assert switch_conflict.status_code == 409
+        close_conflict = await client.delete(f"/api/workspaces/{ws_a}", headers=headers)
+        assert close_conflict.status_code == 409
 
-        await client.post("/api/agents/agent-1/kill", headers=headers)
-        switch_ok = await client.post(
-            "/api/workspace", headers=headers, json={"repo_root": str(repo_b)}
+        open_b = await client.post(
+            "/api/workspaces", headers=headers, json={"repo_root": str(repo_b)}
         )
-        assert switch_ok.status_code == 200
-        assert Path(switch_ok.json()["repo_root"]) == repo_b.resolve()
-        listed = (await client.get("/api/tasks", headers=headers)).json()
+        assert open_b.status_code == 200
+        ws_b = open_b.json()["active_workspace_id"]
+        assert ws_b != ws_a
+        listed = (await client.get(f"/api/workspaces/{ws_b}/tasks", headers=headers)).json()
         assert task_id not in {t["task_id"] for t in listed}
+
+        await client.post(f"/api/workspaces/{ws_a}/agents/agent-1/kill", headers=headers)
+        close_ok = await client.delete(f"/api/workspaces/{ws_a}", headers=headers)
+        assert close_ok.status_code == 200
+        assert close_ok.json()["closed"] is True
 
 
 async def test_policy_check_approval_and_disconnect_revoke(tmp_path: Path) -> None:
@@ -105,6 +111,7 @@ async def test_policy_check_approval_and_disconnect_revoke(tmp_path: Path) -> No
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
     ):
+        ws_id = (await client.get("/api/health")).json()["active_workspace_id"]
         safe_res = await client.post(
             "/api/policy/check",
             headers=hook_headers,
@@ -131,26 +138,31 @@ async def test_policy_check_approval_and_disconnect_revoke(tmp_path: Path) -> No
             )
         )
         await asyncio.sleep(0.05)
-        pending = (await client.get("/api/approvals", headers=ui_headers)).json()
+        pending = (
+            await client.get(f"/api/workspaces/{ws_id}/approvals", headers=ui_headers)
+        ).json()
         assert len(pending) == 1
         req_id = pending[0]["request_id"]
         await client.post(
-            f"/api/approvals/{req_id}",
+            f"/api/workspaces/{ws_id}/approvals/{req_id}",
             headers=ui_headers,
             json={"approved": True, "allow_task_similar": False},
         )
         final_res = await check_task
         assert final_res.json()["allowed"] is True
 
-        runtime: WorkspaceRuntime = app.state.runtime
-        _, pending_req = await runtime.policy.evaluate(
+        registry: WorkspaceRegistry = app.state.registry
+        session = get_session_or_404(registry, ws_id)
+        _, pending_req = await session.policy.evaluate(
             PolicySubject(agent_id="agent-2", task_id=None, workspace_root=repo),
             "git push origin main",
             repo,
         )
         assert pending_req is not None
-        await runtime.policy.clear_scope(agent_id="agent-2")
-        assert (await client.get("/api/approvals", headers=ui_headers)).json() == []
+        await session.policy.clear_scope(agent_id="agent-2")
+        assert (
+            await client.get(f"/api/workspaces/{ws_id}/approvals", headers=ui_headers)
+        ).json() == []
 
 
 def test_websocket_origin_guard_and_terminal_stream(tmp_path: Path) -> None:
@@ -161,6 +173,7 @@ def test_websocket_origin_guard_and_terminal_stream(tmp_path: Path) -> None:
     ws_test_client = TestClient(app)
 
     with ws_test_client:
+        ws_id = Client.get(ws_test_client, "/api/health").json()["active_workspace_id"]
         try:
             with ws_test_client.websocket_connect("/ws/events", headers={"origin": "null"}):
                 raise AssertionError("null origin should be rejected")
@@ -172,13 +185,14 @@ def test_websocket_origin_guard_and_terminal_stream(tmp_path: Path) -> None:
         ) as ev_ws:
             created = Client.post(
                 ws_test_client,
-                "/api/tasks",
+                f"/api/workspaces/{ws_id}/tasks",
                 headers=headers,
                 json={"title": "WS Event Task", "prompt": "check ws"},
             )
             assert created.status_code == 200
             msg = json.loads(ev_ws.receive_text())
             assert msg["type"] == "task_updated"
+            assert msg["workspace_id"] == ws_id
 
         py = sys.executable.replace("\\", "/")
         ping_code = (
@@ -186,7 +200,7 @@ def test_websocket_origin_guard_and_terminal_stream(tmp_path: Path) -> None:
         )
         start_res = Client.post(
             ws_test_client,
-            "/api/agents/agent-1/start",
+            f"/api/workspaces/{ws_id}/agents/agent-1/start",
             headers=headers,
             json={
                 "preset_id": "custom",
@@ -196,7 +210,7 @@ def test_websocket_origin_guard_and_terminal_stream(tmp_path: Path) -> None:
         )
         assert start_res.status_code == 200
         with ws_test_client.websocket_connect(
-            "/ws/terminal/agent-1", headers={"origin": LOCAL_ORIGIN}
+            f"/ws/terminal/{ws_id}/agent-1", headers={"origin": LOCAL_ORIGIN}
         ) as term_ws:
             collected = ""
             for _ in range(30):
@@ -211,4 +225,4 @@ def test_websocket_origin_guard_and_terminal_stream(tmp_path: Path) -> None:
                 if "PONG" in collected:
                     break
             assert "PONG" in collected
-        Client.post(ws_test_client, "/api/agents/agent-1/kill", headers=headers)
+        Client.post(ws_test_client, f"/api/workspaces/{ws_id}/agents/agent-1/kill", headers=headers)

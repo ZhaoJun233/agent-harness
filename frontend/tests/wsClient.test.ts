@@ -57,6 +57,7 @@ describe("wsClient", () => {
     const opens: boolean[] = [];
     const statuses: string[] = [];
     const handle1 = createTerminalSocket({
+      workspaceId: "ws-alpha",
       agentId: "agent-1",
       baseUrl: "http://127.0.0.1:18420",
       onData: () => {},
@@ -66,6 +67,7 @@ describe("wsClient", () => {
 
     const first = MockWebSocket.instances[0];
     expect(first).toBeDefined();
+    expect(first?.url).toBe("ws://127.0.0.1:18420/ws/terminal/ws-alpha/agent-1");
     handle1.dispose();
     expect(first?.closed).toBe(false);
     first?.triggerOpen();
@@ -73,6 +75,7 @@ describe("wsClient", () => {
     expect(opens).toEqual([]);
 
     const handle2 = createTerminalSocket({
+      workspaceId: "ws-alpha",
       agentId: "agent-2",
       baseUrl: "http://127.0.0.1:18420",
       onData: () => {},

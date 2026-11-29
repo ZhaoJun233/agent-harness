@@ -182,7 +182,8 @@ async def test_r3_concurrent_workspace_switches_preserve_event_order_and_active_
         assert seen == ["C"]
         assert rt.worktree.repo_root.name == "C"
         health = await rt.health()
-        assert Path(health.workspace.repo_root).name == "C"
+        assert health.active_workspace is not None
+        assert Path(health.active_workspace.repo_root).name == "C"
     finally:
         release.set()
         await asyncio.gather(*(t for t in (first, second) if t is not None), return_exceptions=True)

@@ -19,14 +19,16 @@ export function App() {
   const layout = useLayoutPreferences();
   const state = useHarnessState();
   const actions = useHarnessActions({
+    activeWorkspaceId: state.activeWorkspaceId,
     onError: state.reportError,
     onAfterRefresh: state.refreshAll,
-    onWorkspaceSwitched: state.applySwitchedWorkspace,
+    onHydrateWorkspace: state.hydrateWorkspace,
+    onWorkspacesUpdated: state.applyWorkspacesUpdate,
   });
 
   const currentRepo = state.workspace?.repo_root ?? null;
   const aliasState = useAgentAliases(currentRepo);
-  const prefs = useWorkbenchSessionPrefs(state.presets, currentRepo);
+  const prefs = useWorkbenchSessionPrefs(state.presets, state.activeWorkspaceId);
   const minPaneCount = useMemo(() => computeMinPaneCount(state.agents), [state.agents]);
   const effectivePaneCount = Math.max(prefs.paneCount, minPaneCount);
   const visibleSlots = useMemo(
@@ -52,6 +54,7 @@ export function App() {
         <CloseConfirmModal
           open={state.closeGuard.closeConfirmOpen}
           busy={state.closeGuard.forceClosing}
+          activeWorkspaces={state.closeGuard.activeWorkspaces}
           onCancel={state.closeGuard.cancelClose}
           onConfirmForceClose={state.closeGuard.confirmForceClose}
         />
@@ -67,6 +70,7 @@ export function App() {
       theme={theme}
       layout={layout}
       aliases={aliasState.aliases}
+      aliasesByRepo={aliasState.aliasesByRepo}
       onSetAlias={aliasState.setAlias}
       onClearAlias={aliasState.clearAlias}
       visibleSlots={visibleSlots}

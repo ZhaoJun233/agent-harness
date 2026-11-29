@@ -39,10 +39,8 @@ class WorkspaceRuntime:
         parent_pid: int | None = None,
         recent_store_path: Path | None = None,
     ) -> None:
-        self._workspace_root = initial_workspace
-        self._api_port = api_port
-        self._parent_pid = parent_pid
-        self._recent_store_path = recent_store_path
+        self._workspace_root, self._api_port = initial_workspace, api_port
+        self._parent_pid, self._recent_store_path = parent_pid, recent_store_path
         self._events = EventBus()
         self._policy = PolicyProxy(self._events, self._sync_approval_wait, api_port=api_port)
         self._hub = TerminalHub(self._policy)
@@ -55,12 +53,9 @@ class WorkspaceRuntime:
         self._orchestrator: Orchestrator | None = None
         self._workspace_info: WorkspaceInfo | None = None
         self._recent: list[str] = []
-        self._switch_lock = asyncio.Lock()
+        self._switch_lock, self._drain_gate = asyncio.Lock(), RequestDrainGate()
         self._switch_owner: asyncio.Task[object] | None = None
-        self._drain_gate = RequestDrainGate()
-        self._switching = False
-        self._switch_gen = 0
-        self._info_seq = 0
+        self._switching, self._switch_gen, self._info_seq = False, 0, 0
 
     @property
     def drain_gate(self) -> RequestDrainGate:
@@ -207,8 +202,7 @@ class WorkspaceRuntime:
                 await asyncio.shield(bundle.stack.aclose())
                 raise
             finally:
-                self._switch_owner = None
-                self._switching = False
+                self._switch_owner, self._switching = None, False
                 self._drain_gate.end_drain()
         recent = await record_recent_workspace(
             self._recent_store_path, str(root), self._recent, MAX_RECENT_WORKSPACES
@@ -244,7 +238,13 @@ class WorkspaceRuntime:
             repo_root=str(self._workspace_root), is_git_repo=False
         )
         active = self._orchestrator.active_agent_count if self._orchestrator else 0
-        return HealthResponse(workspace=info, active_agents=active, parent_pid=self._parent_pid)
+        return HealthResponse(
+            workspaces_count=int(self._worktrees is not None),
+            total_active_agents=active,
+            active_workspace_id=info.workspace_id or None,
+            active_workspace=info,
+            parent_pid=self._parent_pid,
+        )
 
     async def remove_worktree(self, worktree_id: str) -> RemoveWorktreeResponse:
         return await self.worktree_ops.remove_worktree(worktree_id)

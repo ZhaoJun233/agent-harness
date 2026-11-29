@@ -25,6 +25,7 @@ const formatErr = (reason: unknown, fb: string) =>
   reason instanceof ApiError ? reason.message : fb;
 
 export function useWorktreeDiff(
+  workspaceId: string | null,
   target: DiffDrawerTarget | null,
   onMutated: () => Promise<void>,
   onTabFallback?: (tab: DrawerTab) => void,
@@ -34,6 +35,7 @@ export function useWorktreeDiff(
   const openKeyRef = useRef<string | null>(null);
   const syncedWtRef = useRef<string | null>(null);
   const syncedTaskIdRef = useRef<string | null>(null);
+  const syncedWsIdRef = useRef<string | null>(workspaceId);
   const onTabFallbackRef = useRef(onTabFallback);
   onTabFallbackRef.current = onTabFallback;
   const [activeWorktreeId, setActiveWorktreeId] = useState<string | null>(null);
@@ -63,6 +65,7 @@ export function useWorktreeDiff(
 
   const mutations = useWorktreeMutations({
     api,
+    workspaceId,
     activeWorktreeId,
     targetTaskId,
     onMutated,
@@ -73,6 +76,7 @@ export function useWorktreeDiff(
 
   const loadData = useCallback(
     async (wtId: string | null, tId: string | null): Promise<void> => {
+      if (!workspaceId) return;
       const seq = ++loadSeqRef.current;
       setLoading(true);
       setFeedback(null);
@@ -81,8 +85,8 @@ export function useWorktreeDiff(
       setLogText("");
 
       const [diffResult, logResult] = await Promise.allSettled([
-        wtId ? api.getWorktreeDiff(wtId) : Promise.resolve(null),
-        tId ? api.getTaskLog(tId) : Promise.resolve(null),
+        wtId ? api.getWorktreeDiff(workspaceId, wtId) : Promise.resolve(null),
+        tId ? api.getTaskLog(workspaceId, tId) : Promise.resolve(null),
       ]);
       if (seq !== loadSeqRef.current) return;
 
@@ -101,7 +105,7 @@ export function useWorktreeDiff(
       }
       setLoading(false);
     },
-    [api, setFeedback],
+    [api, setFeedback, workspaceId],
   );
 
   const resetDrawer = useCallback((): void => {
@@ -173,6 +177,14 @@ export function useWorktreeDiff(
   );
 
   useEffect(() => {
+    const wsChanged = syncedWsIdRef.current !== workspaceId;
+    if (wsChanged) {
+      syncedWsIdRef.current = workspaceId;
+      openKeyRef.current = null;
+      syncedWtRef.current = null;
+      syncedTaskIdRef.current = null;
+      resetDrawer();
+    }
     const prevTaskId = syncedTaskIdRef.current;
     const prev: DrawerSyncSnapshot = {
       key: openKeyRef.current,
@@ -180,16 +192,16 @@ export function useWorktreeDiff(
       taskId: prevTaskId,
     };
     const next: DrawerSyncSnapshot = {
-      key: targetKey,
-      worktreeId: targetWorktreeId,
-      taskId: targetTaskId,
+      key: workspaceId ? targetKey : null,
+      worktreeId: workspaceId ? targetWorktreeId : null,
+      taskId: workspaceId ? targetTaskId : null,
     };
     const action = decideDrawerSyncAction(prev, next);
-    openKeyRef.current = targetKey;
-    syncedWtRef.current = targetWorktreeId;
-    syncedTaskIdRef.current = targetTaskId;
+    openKeyRef.current = next.key;
+    syncedWtRef.current = next.worktreeId;
+    syncedTaskIdRef.current = next.taskId;
     if (action !== "noop") syncDrawerAction(action, prevTaskId);
-  }, [syncDrawerAction, targetKey, targetTaskId, targetWorktreeId]);
+  }, [resetDrawer, syncDrawerAction, targetKey, targetTaskId, targetWorktreeId, workspaceId]);
 
   const reload = useCallback((): void => {
     if (!isOpen) return;

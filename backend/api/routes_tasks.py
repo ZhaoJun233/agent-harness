@@ -14,7 +14,10 @@ from models.requests import (
 )
 from models.schemas import SafeIdStr, TaskSpec
 
-router = APIRouter(prefix="/api", dependencies=(Depends(verify_client_header),))
+router = APIRouter(
+    prefix="/api/workspaces/{ws_id}",
+    dependencies=(Depends(verify_client_header),),
+)
 
 
 @router.get("/tasks", response_model=list[TaskSpec])

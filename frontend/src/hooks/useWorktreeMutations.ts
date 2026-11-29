@@ -4,6 +4,7 @@ import type { DrawerFeedback, DrawerTab } from "../types/diffPath";
 
 export interface UseWorktreeMutationsOptions {
   readonly api: HarnessApiClient;
+  readonly workspaceId: string | null;
   readonly activeWorktreeId: string | null;
   readonly targetTaskId: string | null;
   readonly onMutated: () => Promise<void>;
@@ -38,8 +39,15 @@ async function executeGuardedMutation(opts: {
 }
 
 export function useWorktreeMutations(options: UseWorktreeMutationsOptions) {
-  const { api, activeWorktreeId, targetTaskId, onMutated, clearWorktreeView, setActiveTab } =
-    options;
+  const {
+    api,
+    workspaceId,
+    activeWorktreeId,
+    targetTaskId,
+    onMutated,
+    clearWorktreeView,
+    setActiveTab,
+  } = options;
   const mutationSeqRef = useRef(0);
   const busyRef = useRef(false);
   const [actionBusy, setActionBusy] = useState(false);
@@ -60,18 +68,18 @@ export function useWorktreeMutations(options: UseWorktreeMutationsOptions) {
 
   const runMutation = useCallback(
     async (
-      fn: (wtId: string) => Promise<DrawerFeedback>,
+      fn: (wsId: string, wtId: string) => Promise<DrawerFeedback>,
       fallbackError: string,
       onSuccess?: () => void,
     ): Promise<void> => {
-      if (!activeWorktreeId || busyRef.current) return;
+      if (!workspaceId || !activeWorktreeId || busyRef.current) return;
       const mutSeq = ++mutationSeqRef.current;
       busyRef.current = true;
       setActionBusy(true);
       setFeedback(null);
       await executeGuardedMutation({
         wtId: activeWorktreeId,
-        fn,
+        fn: (wtId) => fn(workspaceId, wtId),
         fallbackError,
         isCurrent: () => mutSeq === mutationSeqRef.current,
         onSuccess,
@@ -80,13 +88,13 @@ export function useWorktreeMutations(options: UseWorktreeMutationsOptions) {
         bumpMutationEpoch,
       });
     },
-    [activeWorktreeId, bumpMutationEpoch, onMutated],
+    [activeWorktreeId, bumpMutationEpoch, onMutated, workspaceId],
   );
 
   const mergeWorktree = useCallback(
     () =>
-      runMutation(async (wtId) => {
-        const res = await api.mergeWorktree(wtId);
+      runMutation(async (wsId, wtId) => {
+        const res = await api.mergeWorktree(wsId, wtId);
         return { ok: res.merged, text: res.detail };
       }, "合并失败"),
     [api, runMutation],
@@ -95,8 +103,8 @@ export function useWorktreeMutations(options: UseWorktreeMutationsOptions) {
   const removeWorktree = useCallback(
     () =>
       runMutation(
-        async (wtId) => {
-          await api.removeWorktree(wtId);
+        async (wsId, wtId) => {
+          await api.removeWorktree(wsId, wtId);
           return {
             ok: true,
             text:

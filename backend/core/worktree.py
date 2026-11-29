@@ -18,7 +18,7 @@ from core.git_ops import (
     run_git,
 )
 from core.teardown_pointers import verify_teardown_pointers
-from core.worktree_commits import inspect_repo_info
+from core.worktree_commits import inspect_repo_info, non_git_workspace_info
 from core.worktree_create import (
     await_uninterruptible,
     delete_verified_branch,
@@ -109,11 +109,7 @@ class WorktreeManager:
     async def inspect_repo(self, recent_workspaces: Sequence[str] = ()) -> WorkspaceInfo:
         async with self._git_lock:
             if not await self._sync_toplevel():
-                return WorkspaceInfo(
-                    repo_root=str(self._repo_root),
-                    is_git_repo=False,
-                    recent_workspaces=tuple(recent_workspaces),
-                )
+                return non_git_workspace_info(self._repo_root, recent_workspaces)
             return await inspect_repo_info(self._repo_root, recent_workspaces, run_git)
 
     async def create_worktree(self, worktree_id: str, base_ref: str | None = None) -> WorktreeInfo:

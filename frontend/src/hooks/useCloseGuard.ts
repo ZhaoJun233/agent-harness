@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AgentSlotState } from "../types/protocol";
+import type { ActiveWorkspaceWorkSummary } from "../types/workspaces";
 import type { BootPhase } from "./useHealthBootstrap";
 import { isSlotBusy } from "./useWorkbenchLayout";
 
@@ -17,9 +18,18 @@ export function computeEffectiveActiveWork(
   return orchestratorRunning || agents.some(isSlotBusy);
 }
 
+export function computeEffectiveActiveWorkspaces(
+  bootPhase: BootPhase,
+  summaries: readonly ActiveWorkspaceWorkSummary[],
+): readonly ActiveWorkspaceWorkSummary[] {
+  if (bootPhase === "sidecar_failed" || bootPhase === "port_conflict") return [];
+  return summaries;
+}
+
 export interface CloseGuardState {
   readonly closeConfirmOpen: boolean;
   readonly forceClosing: boolean;
+  readonly activeWorkspaces: readonly ActiveWorkspaceWorkSummary[];
   readonly cancelClose: () => void;
   readonly confirmForceClose: () => Promise<void>;
   readonly exitApp: () => Promise<void>;
@@ -69,6 +79,7 @@ export function useCloseGuard(
   hasActiveWork: boolean,
   onForceStop: () => Promise<void>,
   onError?: (err: unknown) => void,
+  activeWorkspaces: readonly ActiveWorkspaceWorkSummary[] = [],
 ): CloseGuardState {
   const activeRef = useRef(hasActiveWork);
   activeRef.current = hasActiveWork;
@@ -173,5 +184,12 @@ export function useCloseGuard(
     if (typeof window !== "undefined") window.close();
   }, []);
 
-  return { closeConfirmOpen, forceClosing, cancelClose, confirmForceClose, exitApp };
+  return {
+    closeConfirmOpen,
+    forceClosing,
+    activeWorkspaces,
+    cancelClose,
+    confirmForceClose,
+    exitApp,
+  };
 }

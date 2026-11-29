@@ -12,20 +12,41 @@ const mocks = vi.hoisted(() => ({
   socket: vi.fn<(options: { onEvent: (event: WsEvent) => void }) => { dispose(): void }>(),
 }));
 const workspace = {
+  workspace_id: "ws-fixture",
   repo_root: "fixture",
   branch: "main",
   head_commit: "old",
   is_git_repo: true,
   recent_workspaces: [],
 };
+const workspaceSummary = {
+  workspace_id: "ws-fixture",
+  repo_root: "fixture",
+  branch: "main",
+  head_commit: "old",
+  is_git_repo: true,
+  active_agents: 1,
+  orchestrator_running: true,
+  pending_approvals: 0,
+};
 vi.mock("../src/services/apiClient", async (load) => ({
   ...(await load<object>()),
   createApiClient: () => ({
+    baseUrl: "http://127.0.0.1:18420",
     checkHealth: async () => ({
+      status: "ok",
       app: "agent-harness",
-      workspace,
-      active_agents: 1,
+      workspaces_count: 1,
+      total_active_agents: 1,
+      active_workspace_id: "ws-fixture",
+      active_workspace: workspace,
       parent_pid: null,
+    }),
+    listWorkspaces: async () => ({
+      revision: 1,
+      workspaces: [workspaceSummary],
+      active_workspace_id: "ws-fixture",
+      recent_workspaces: [],
     }),
     listTasks: mocks.tasks,
     listPresets: async () => [],
@@ -79,6 +100,7 @@ it("does not replace an observed workspace change with a slow health snapshot", 
   await act(async () =>
     socket?.onEvent({
       type: "workspace_changed",
+      workspace_id: "ws-fixture",
       payload: { ...workspace, head_commit: "merged" },
     }),
   );

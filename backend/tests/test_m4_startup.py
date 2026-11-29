@@ -71,11 +71,14 @@ async def test_custom_port_routes_agent_hook_to_running_backend(tmp_path: Path) 
     ui = {"X-Harness-Client": "desktop-ui"}
     try:
         async with httpx.AsyncClient(base_url=origin, trust_env=False) as client:
+            ws_id = ""
             async with asyncio.timeout(15):
                 while True:
                     try:
                         health = await client.get("/api/health")
-                        assert Path(health.json()["workspace"]["repo_root"]) == tmp_path
+                        health_body = health.json()
+                        assert Path(health_body["active_workspace"]["repo_root"]) == tmp_path
+                        ws_id = health_body["active_workspace_id"]
                         break
                     except httpx.ConnectError:
                         assert child.returncode is None
@@ -85,7 +88,7 @@ async def test_custom_port_routes_agent_hook_to_running_backend(tmp_path: Path) 
                 "pathlib.Path('hook.txt').write_text(os.environ['HARNESS_API_URL'])"
             )
             start = await client.post(
-                "/api/agents/agent-1/start",
+                f"/api/workspaces/{ws_id}/agents/agent-1/start",
                 headers=ui,
                 json={
                     "preset_id": "custom",

@@ -69,6 +69,7 @@ describe("diffDrawerContext", () => {
           open: true,
           width: 480,
           activeTab: "diff",
+          workspaceId: "ws-demo",
           target,
           targetBranch: "feature/ui-v2",
           aliases: { "agent-1": "前端助手" },

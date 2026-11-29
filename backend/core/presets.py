@@ -28,6 +28,7 @@ class PromptOptions(BaseModel):
     task_id: str | None = None
     prompt_file: Path | None = None
     custom_cmd: str | None = None
+    workspace_id: str | None = None
 
 
 class LaunchSpec(BaseModel):
@@ -224,6 +225,13 @@ def _resolve_preset_argv(preset_id: CliPresetId, opts: PromptOptions) -> tuple[s
     )
 
 
+def _set_opt_env(env: dict[str, str], key: str, value: str | None) -> None:
+    if value is not None:
+        env[key] = value
+    else:
+        env.pop(key, None)
+
+
 def build_launch_spec(
     preset_id: CliPresetId,
     agent_id: str,
@@ -236,12 +244,7 @@ def build_launch_spec(
     env["HARNESS_API_URL"] = hook_url(api_port)
     env["HARNESS_CLIENT_HEADER"] = DEFAULT_CLIENT_HEADER
     env["HARNESS_AGENT_ID"] = agent_id
-    if opts.task_id is not None:
-        env["HARNESS_TASK_ID"] = opts.task_id
-    else:
-        env.pop("HARNESS_TASK_ID", None)
-    if opts.prompt_file is not None:
-        env["HARNESS_PROMPT_FILE"] = str(opts.prompt_file)
-    else:
-        env.pop("HARNESS_PROMPT_FILE", None)
+    _set_opt_env(env, "HARNESS_WORKSPACE_ID", opts.workspace_id)
+    _set_opt_env(env, "HARNESS_TASK_ID", opts.task_id)
+    _set_opt_env(env, "HARNESS_PROMPT_FILE", str(opts.prompt_file) if opts.prompt_file else None)
     return LaunchSpec(argv=argv, env=env, display_cmd=" ".join(argv))

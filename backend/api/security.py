@@ -31,8 +31,8 @@ def is_allowed_origin(origin: str | None, allow_dev_origin: bool = False) -> boo
 
 def _runtime_parent_pid(app: object) -> int | None:
     state = getattr(app, "state", None)
-    runtime = getattr(state, "runtime", None)
-    pid = getattr(runtime, "parent_pid", None)
+    registry = getattr(state, "registry", None)
+    pid = getattr(registry, "parent_pid", None)
     return pid if isinstance(pid, int) else None
 
 

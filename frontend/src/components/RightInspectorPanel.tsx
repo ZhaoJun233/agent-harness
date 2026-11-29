@@ -11,6 +11,7 @@ export interface RightInspectorPanelProps {
   readonly open: boolean;
   readonly width: number;
   readonly activeTab: InspectorTab;
+  readonly workspaceId: string | null;
   readonly target: DiffDrawerTarget | null;
   readonly targetBranch: string | null;
   readonly aliases: Readonly<Record<string, string>>;
@@ -74,9 +75,19 @@ function InspectorBody(opts: {
 }
 
 export function RightInspectorPanel(props: RightInspectorPanelProps) {
-  const { open, width, activeTab, target, targetBranch, aliases, onChangeTab, onClose } = props;
+  const {
+    open,
+    width,
+    activeTab,
+    workspaceId,
+    target,
+    targetBranch,
+    aliases,
+    onChangeTab,
+    onClose,
+  } = props;
   const compact = width < 520;
-  const diff = useWorktreeDiff(target, props.onMutated, (fallback) => {
+  const diff = useWorktreeDiff(workspaceId, target, props.onMutated, (fallback) => {
     if (activeTab === "diff" && fallback === "log") {
       onChangeTab(target?.taskId ? "log" : "files");
     } else if (activeTab === "log" && fallback === "diff") {

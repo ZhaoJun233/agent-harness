@@ -4,115 +4,29 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createTerminalSocket, type TerminalSocketHandle } from "../services/wsClient";
 import type { WsConnectionState } from "../types/protocol";
 import { WARM_DARK_XTERM_THEME } from "../types/terminalThemes";
+import { makeTerminalKey } from "../types/workspaces";
 import {
+  attachSmartKeyHandler,
   consumeTerminalPrintables,
   createAnsiScanState,
   createTerminalFitController,
 } from "./terminalFit";
 
 export interface UseAgentTerminalOptions {
+  readonly workspaceId: string;
   readonly agentId: string;
   readonly activePid: number | null;
   readonly xtermTheme?: ITheme;
   readonly fontSize?: number;
-  readonly onRegisterWriter?: (agentId: string, writer: ((text: string) => void) | null) => void;
-}
-
-function fallbackExecCopy(text: string): boolean {
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.select();
-  let ok = false;
-  try {
-    ok = document.execCommand("copy");
-  } catch {
-    ok = false;
-  }
-  document.body.removeChild(area);
-  return ok;
-}
-
-function copyTextWithFallback(text: string, onDone: () => void, onFallbackFocus: () => void): void {
-  if (navigator.clipboard?.writeText) {
-    void navigator.clipboard
-      .writeText(text)
-      .then(onDone)
-      .catch(() => {
-        const copied = fallbackExecCopy(text);
-        onFallbackFocus();
-        if (copied) onDone();
-      });
-    return;
-  }
-  const copied = fallbackExecCopy(text);
-  onFallbackFocus();
-  if (copied) onDone();
-}
-
-function isPlainCtrlC(event: KeyboardEvent): boolean {
-  return event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey;
-}
-
-function isDedicatedCopyChord(event: KeyboardEvent): boolean {
-  return ((event.ctrlKey && event.shiftKey) || event.metaKey) && !event.altKey;
-}
-
-function isPasteChord(event: KeyboardEvent): boolean {
-  return (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "v";
-}
-
-function copySelection(term: Terminal, isAlive: () => boolean): void {
-  if (!term.hasSelection()) return;
-  copyTextWithFallback(
-    term.getSelection(),
-    () => {
-      if (isAlive()) term.clearSelection();
-    },
-    () => {
-      if (isAlive()) term.focus();
-    },
-  );
-}
-
-function handleCopyKey(term: Terminal, event: KeyboardEvent, isAlive: () => boolean): boolean {
-  if (isDedicatedCopyChord(event)) {
-    event.preventDefault();
-    copySelection(term, isAlive);
-    return false;
-  }
-  if (isPlainCtrlC(event) && term.hasSelection()) {
-    event.preventDefault();
-    copySelection(term, isAlive);
-    return false;
-  }
-  return true;
-}
-
-function isWorkbenchGlobalChord(event: KeyboardEvent): boolean {
-  const mod = event.ctrlKey || event.metaKey;
-  if (!mod || event.altKey) return false;
-  const key = event.key.toLowerCase();
-  return (!event.shiftKey && (key === "b" || key === "j")) || (event.shiftKey && key === "l");
-}
-
-function attachSmartKeyHandler(term: Terminal, isAlive: () => boolean): void {
-  term.attachCustomKeyEventHandler((event) => {
-    if (event.type !== "keydown") return true;
-    if (isWorkbenchGlobalChord(event)) return false;
-    if (event.key.toLowerCase() === "c") return handleCopyKey(term, event, isAlive);
-    if (isPasteChord(event)) {
-      // 交由浏览器原生 paste 事件触发 xterm 括号粘贴，避免双重发送
-      return false;
-    }
-    return true;
-  });
+  readonly onRegisterWriter?: (
+    terminalKey: string,
+    writer: ((text: string) => void) | null,
+  ) => void;
 }
 
 export function useAgentTerminal(options: UseAgentTerminalOptions) {
   const {
+    workspaceId,
     agentId,
     activePid,
     xtermTheme = WARM_DARK_XTERM_THEME,
@@ -153,6 +67,7 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
 
     let rafId: number | null = null;
     const socket = createTerminalSocket({
+      workspaceId,
       agentId,
       onData: (chunk) => {
         if (!hasOutputRef.current && consumeTerminalPrintables(ansiState, chunk)) {
@@ -204,7 +119,7 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
       term.dispose();
       termRef.current = null;
     };
-  }, [agentId]);
+  }, [workspaceId, agentId]);
 
   useEffect(() => {
     initialThemeRef.current = xtermTheme;
@@ -218,12 +133,13 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
 
   useEffect(() => {
     if (!onRegisterWriter) return;
-    onRegisterWriter(agentId, (text: string) => {
+    const terminalKey = makeTerminalKey(workspaceId, agentId);
+    onRegisterWriter(terminalKey, (text: string) => {
       socketRef.current?.sendInput(text);
       termRef.current?.focus();
     });
-    return () => onRegisterWriter(agentId, null);
-  }, [agentId, onRegisterWriter]);
+    return () => onRegisterWriter(terminalKey, null);
+  }, [workspaceId, agentId, onRegisterWriter]);
 
   useEffect(() => {
     if (activePid !== null && activePid !== prevPidRef.current) {

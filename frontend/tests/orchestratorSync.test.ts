@@ -11,11 +11,23 @@ const mocks = vi.hoisted(() => ({
 }));
 
 const workspace = {
+  workspace_id: "ws-repo",
   repo_root: "E:/repo",
   branch: "main",
   head_commit: "abc1234",
   is_git_repo: true,
   recent_workspaces: [],
+};
+
+const workspaceSummary = {
+  workspace_id: "ws-repo",
+  repo_root: "E:/repo",
+  branch: "main",
+  head_commit: "abc1234",
+  is_git_repo: true,
+  active_agents: 0,
+  orchestrator_running: false,
+  pending_approvals: 0,
 };
 
 function makeSlot(id: string, status: AgentSlotState["status"]): AgentSlotState {
@@ -38,9 +50,17 @@ vi.mock("../src/services/apiClient", async (load) => ({
     checkHealth: async () => ({
       status: "ok",
       app: "agent-harness",
-      workspace,
-      active_agents: 0,
+      workspaces_count: 1,
+      total_active_agents: 0,
+      active_workspace_id: "ws-repo",
+      active_workspace: workspace,
       parent_pid: null,
+    }),
+    listWorkspaces: async () => ({
+      revision: 1,
+      workspaces: [workspaceSummary],
+      active_workspace_id: "ws-repo",
+      recent_workspaces: [],
     }),
     listTasks: async () => [],
     listPresets: async () => [],
@@ -100,8 +120,16 @@ describe("orchestratorSync (D3)", () => {
 
     await act(async () => {
       vi.advanceTimersByTime(2000);
-      socket?.onEvent({ type: "agent_status", payload: makeSlot("agent-1", "RUNNING") });
-      socket?.onEvent({ type: "agent_status", payload: makeSlot("agent-2", "VERIFYING") });
+      socket?.onEvent({
+        type: "agent_status",
+        workspace_id: "ws-repo",
+        payload: makeSlot("agent-1", "RUNNING"),
+      });
+      socket?.onEvent({
+        type: "agent_status",
+        workspace_id: "ws-repo",
+        payload: makeSlot("agent-2", "VERIFYING"),
+      });
     });
 
     expect(mocks.getAgents).toHaveBeenCalledTimes(1);

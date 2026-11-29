@@ -50,8 +50,9 @@ async def test_p1_prod_origin_and_http_json_errors_and_pid_validation(tmp_path: 
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
     ):
+        ws_id = (await client.get("/api/health")).json()["active_workspace_id"]
         bad_pid = await client.get(
-            "/api/tasks",
+            f"/api/workspaces/{ws_id}/tasks",
             headers={"X-Harness-Client": "desktop-ui", "X-Harness-Parent-Pid": "0"},
         )
         assert bad_pid.status_code == 400
@@ -145,8 +146,9 @@ async def test_p2_prod_openapi_disabled_and_validation_error_redacted(tmp_path: 
         for doc_path in ("/openapi.json", "/docs", "/redoc"):
             res = await client.get(doc_path)
             assert res.status_code == 404
+        ws_id = (await client.get("/api/health")).json()["active_workspace_id"]
         bad = await client.post(
-            "/api/tasks",
+            f"/api/workspaces/{ws_id}/tasks",
             headers=DESKTOP_HEADERS,
             json={"title": "   ", "prompt": "ok", "depends_on": "SECRET_INPUT_SHOULD_NOT_ECHO"},
         )

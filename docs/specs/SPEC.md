@@ -87,22 +87,24 @@ agent-harness/
   - `TaskSpec`: `task_id: str`, `title: str`, `prompt: str`, `verify_cmd: str | None = None`, `depends_on: tuple[str, ...] = ()`, `status: TaskStatus = "PENDING"`, `assigned_agent_id: str | None = None`, `worktree_id: str | None = None`, `worktree_path: str | None = None`, `base_commit: str | None = None`, `snapshot_commit: str | None = None`, `attempt_count: int = 0`, `summary_result: str | None = None`, `created_at: str`, `updated_at: str`
   - `AgentSlotState`: `agent_id: str`, `status: AgentStatus`, `pid: int | None = None`, `current_task_id: str | None = None`, `preset_id: CliPresetId = "shell"`, `worktree_id: str | None = None`, `worktree_path: str | None = None`, `last_error: str | None = None`
   - `ApprovalRequest`: `request_id: str`, `agent_id: str`, `task_id: str | None = None`, `action_type: str`, `command: str`, `cwd: str`, `reason: str`, `approved: bool | None = None`, `allow_task_similar: bool = False`, `created_at: str`
-  - `WorkspaceInfo`: `repo_root: str`, `branch: str | None = None`, `head_commit: str | None = None`, `is_git_repo: bool`, `recent_workspaces: tuple[str, ...] = ()`
+  - `WorkspaceInfo`: `workspace_id: str`, `repo_root: str`, `branch: str | None = None`, `head_commit: str | None = None`, `is_git_repo: bool`, `recent_workspaces: tuple[str, ...] = ()`
+  - `WorkspaceSummary` & `WorkspacesSnapshotResponse`: 汇总多仓常驻状态（`revision`、`workspaces`、`active_workspace_id`、`recent_workspaces`）
   - `CliPresetStatus`: `preset_id: CliPresetId`, `label: str`, `executable: str`, `available: bool`, `resolved_path: str | None`
-  - `HealthResponse`: `status: Literal["ok"] = "ok"`, `app: Literal["agent-harness"] = "agent-harness"`, `workspace: WorkspaceInfo`, `active_agents: int = 0`, `parent_pid: int | None = None`
+  - `HealthResponse`: `status: Literal["ok"] = "ok"`, `app: Literal["agent-harness"] = "agent-harness"`, `workspaces_count: int = 0`, `total_active_agents: int = 0`, `active_workspace_id: str | None = None`, `active_workspace: WorkspaceInfo | None = None`, `parent_pid: int | None = None`
   - **只读扩展文件契约**：
     - `WorkspaceFileEntry`: `name: str`, `rel_path: str`, `is_dir: bool`, `size: int = 0`, `is_sensitive: bool = False`, `is_ignored: bool = False`
     - `WorkspaceFilesResponse`: `root_label: str`, `worktree_id: str | None = None`, `current_rel_path: str = ""`, `entries: tuple[WorkspaceFileEntry, ...] = ()`
     - `WorkspaceFilePreviewResponse`: `rel_path: str`, `worktree_id: str | None = None`, `size: int`, `line_count: int`, `is_binary: bool = False`, `redacted: bool = False`, `truncated: bool = False`, `language_hint: str`, `content: str | None = None`
 - **WebSocket 协议**：
-  - `WS /ws/terminal/{agent_id}`：服务端推送 UTF-8 终端输出文本流（含 ANSI 序列）；前端发送 JSON 控制帧 `{"type": "input", "data": str}` 或 `{"type": "resize", "cols": int, "rows": int}`。
-  - `WS /ws/events`（6 类判别联合事件）：
-    1. `{"type": "agent_status", "payload": AgentSlotState}`
-    2. `{"type": "task_updated", "payload": TaskSpec}`
-    3. `{"type": "task_deleted", "payload": {"task_id": str}}`
-    4. `{"type": "approval_required", "payload": ApprovalRequest}`
-    5. `{"type": "approval_resolved", "payload": ApprovalRequest}`
-    6. `{"type": "workspace_changed", "payload": WorkspaceInfo}`
+  - `WS /ws/terminal/{workspace_id}/{agent_id}`：按仓库与槽位双键路由，服务端推送 UTF-8 终端输出文本流（含 ANSI 序列）；前端发送 JSON 控制帧 `{"type": "input", "data": str}` 或 `{"type": "resize", "cols": int, "rows": int}`。
+  - `WS /ws/events`（7 类判别联合事件，6 类业务事件均携带 `workspace_id: str`）：
+    1. `{"type": "agent_status", "workspace_id": str, "payload": AgentSlotState}`
+    2. `{"type": "task_updated", "workspace_id": str, "payload": TaskSpec}`
+    3. `{"type": "task_deleted", "workspace_id": str, "payload": {"task_id": str}}`
+    4. `{"type": "approval_required", "workspace_id": str, "payload": ApprovalRequest}`
+    5. `{"type": "approval_resolved", "workspace_id": str, "payload": ApprovalRequest}`
+    6. `{"type": "workspace_changed", "workspace_id": str, "payload": WorkspaceInfo}`
+    7. `{"type": "workspaces_changed", "payload": WorkspacesSnapshotResponse}`
 
 ## 3. HTTP REST 路由与核心子系统规范
 
@@ -110,28 +112,28 @@ agent-harness/
 
 | 域 | 方法与路径 | 请求 / 响应模型 | 关键边界保障 |
 | :--- | :--- | :--- | :--- |
-| 系统与目录 | `GET /api/health` | `— -> HealthResponse` | 免头公开返回 `app: "agent-harness"`、`workspace`、`active_agents`、`parent_pid` |
-| 系统与目录 | `GET /api/workspace/browse` | `?path=... -> DirectoryBrowseResponse` | `scandir` 捕获 `OSError` 跳过无权限系统目录，标记 `.git` 目录 |
-| 系统与目录 | `GET /api/workspace/files` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilesResponse` | **只读文件树**：`resolve()` 防越界/防 symlink 逃逸；单层懒加载目录，折叠/弱化 `.git`/`node_modules`/`.harness` |
-| 系统与目录 | `GET /api/workspace/file` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilePreviewResponse` | **只读文件预览**：符号链接环返 `404`；请求名及解析目标名命中 `.env*`/`*.pem`/`*.key` 返 `redacted: true`；限 256KB / 2000 行 |
-| 系统与目录 | `POST /api/workspace` | `SwitchWorkspaceRequest -> WorkspaceInfo` | 有活跃进程或编排运行中返 `409`；写入 `--git-common-dir/info/exclude` |
-| 系统与目录 | `GET /api/presets` | `— -> list[CliPresetStatus]` | 清洗环境后 `shutil.which` 探测本机 CLI 可用状态与路径 |
-| 任务看板 | `GET /api/tasks` | `— -> list[TaskSpec]` | 返回含 `depends_on`、`attempt_count`、`worktree_id` 的任务列表 |
-| 任务看板 | `POST /api/tasks` | `CreateTaskRequest -> TaskSpec` | 校验前置任务存在性（服务端分配 UUID 防环路），广播 `task_updated` |
-| 任务看板 | `POST /api/tasks/{id}/retry` | `RetryTaskRequest -> TaskSpec` | 仅限 `FAILED` 任务；安全清理旧重名隔离区后重排 `PENDING` |
-| 任务看板 | `DELETE /api/tasks/{id}` | `— -> DeleteTaskResponse` | 运行中或被未完成子任务依赖返 `409`；清理日志与隔离区并广播 `task_deleted` |
-| 任务看板 | `GET /api/tasks/{id}/log` | `— -> TaskLogResponse` | 读取 `.harness/logs/<id>.log` 并清洗 ANSI 控制符返回 |
-| 编排与终端 | `GET /api/agents` | `— -> AgentsSnapshotResponse` | 返回 `orchestrator_running`、`auto_fix_enabled` 与槽位列表 |
-| 编排与终端 | `POST /api/agents/{id}/start` | `StartAgentRequest -> AgentSlotState` | `BLOCKED` 返 `403`；需审批则立返 `WAITING_APPROVAL` 后台挂起 |
-| 编排与终端 | `POST /api/agents/{id}/kill` | `— -> KillAgentResponse` | 连带强杀主 PTY 与验收子进程树，清空免问缓存，中断任务置 `FAILED` |
-| 编排与终端 | `POST /api/orchestrator/start` | `StartOrchestratorRequest -> OrchestratorStateResponse` | 冻结配置传入槽位、预设、`auto_fix` 及任务/验收超时秒数 |
-| 编排与终端 | `POST /api/orchestrator/stop` | `— -> OrchestratorStateResponse` | 停止全部抢单协程并强杀所有活跃进程树 |
-| 隔离区合并 | `GET /api/worktrees/{id}/diff` | `— -> WorktreeDiffResponse` | 对比 `base_commit` 并过滤嫁接清单（保留 `/api/agents/{id}/diff` 兼容别名） |
-| 隔离区合并 | `POST /api/worktrees/{id}/merge` | `— -> MergeResult` | 先剥离嫁接 `.env*`/Junction 再提交并 `--no-ff` 合并；冲突 `merge --abort` 返 `409` |
-| 隔离区合并 | `DELETE /api/worktrees/{id}` | `— -> RemoveWorktreeResponse` | 被未完成子任务依赖或运行中返 `409`；先拆指针再删目录，置空任务 `worktree_id` |
-| 安全网关 | `GET /api/approvals` | `— -> list[ApprovalRequest]` | 首屏与 WS 重连拉取待决审批列表 |
-| 安全网关 | `POST /api/approvals/{id}` | `ResolveApprovalRequest -> ApprovalRequest` | 支持任务级 `(agent_id, task_id, action_type)` 免问缓存 |
-| 安全网关 | `POST /api/policy/check` | `PolicyCheckRequest -> PolicyCheckResponse` | 放行 `X-Harness-Client` 为 `cli-hook` 或 `desktop-ui`，客户端断连自动撤销挂起 |
+| 系统与工作区 | `GET /api/health` | `— -> HealthResponse` | 免头公开返回 `app: "agent-harness"`、`workspaces_count`、`total_active_agents`、`active_workspace`、`parent_pid` |
+| 系统与工作区 | `GET /api/workspace/browse` | `?path=... -> DirectoryBrowseResponse` | `scandir` 捕获 `OSError` 跳过无权限系统目录，标记 `.git` 目录 |
+| 系统与工作区 | `GET /api/presets` | `— -> list[CliPresetStatus]` | 清洗环境后 `shutil.which` 探测本机 CLI 可用状态与路径 |
+| 系统与工作区 | `GET/POST /api/workspaces` | `OpenWorkspaceRequest -> WorkspacesSnapshotResponse` | 列表/挂载常驻仓库（上限 `8` 仓），写入 `--git-common-dir/info/exclude` 并持久化 `open_workspaces.json` |
+| 系统与工作区 | `POST /api/workspaces/{ws_id}/focus` | `— -> WorkspacesSnapshotResponse` | 自由切换聚焦仓库（其他仓有活跃 Agent 时亦不阻塞） |
+| 系统与工作区 | `DELETE /api/workspaces/{ws_id}` | `— -> CloseWorkspaceResponse` | 仅该仓自身活跃时返 `409`；独立排空该仓并卸载释放锁与数据库，零影响其他仓 |
+| 只读文件 | `GET /api/workspaces/{ws_id}/files` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilesResponse` | **只读文件树**：`resolve()` 防越界/防 symlink 逃逸；单层懒加载目录，折叠/弱化 `.git`/`node_modules`/`.harness` |
+| 只读文件 | `GET /api/workspaces/{ws_id}/file` | `?path=<rel>&worktree_id=<opt> -> WorkspaceFilePreviewResponse` | **只读文件预览**：符号链接环返 `404`；请求名及解析目标名命中 `.env*`/`*.pem`/`*.key` 返 `redacted: true`；限 256KB / 2000 行 |
+| 任务看板 | `GET/POST /api/workspaces/{ws_id}/tasks` | `CreateTaskRequest -> TaskSpec` | 返回或创建任务（服务端分配 UUID 防环路），广播带 `workspace_id` 的 `task_updated` |
+| 任务看板 | `POST /api/workspaces/{ws_id}/tasks/{id}/retry` | `RetryTaskRequest -> TaskSpec` | 仅限 `FAILED` 任务；安全清理旧重名隔离区后重排 `PENDING` |
+| 任务看板 | `DELETE /api/workspaces/{ws_id}/tasks/{id}` | `— -> DeleteTaskResponse` | 运行中或被未完成子任务依赖返 `409`；清理日志与隔离区并广播 `task_deleted` |
+| 任务看板 | `GET /api/workspaces/{ws_id}/tasks/{id}/log` | `— -> TaskLogResponse` | 读取 `.harness/logs/<id>.log` 并清洗 ANSI 控制符返回 |
+| 编排与终端 | `GET /api/workspaces/{ws_id}/agents` | `— -> AgentsSnapshotResponse` | 返回该仓 `orchestrator_running`、`auto_fix_enabled` 与槽位列表 |
+| 编排与终端 | `POST /api/workspaces/{ws_id}/agents/{id}/start` | `StartAgentRequest -> AgentSlotState` | `BLOCKED` 返 `403`；需审批则立返 `WAITING_APPROVAL` 后台挂起 |
+| 编排与终端 | `POST /api/workspaces/{ws_id}/agents/{id}/kill` | `— -> KillAgentResponse` | 连带强杀主 PTY 与验收子进程树，清空免问缓存，中断任务置 `FAILED` |
+| 编排与终端 | `POST /api/workspaces/{ws_id}/orchestrator/start` | `StartOrchestratorRequest -> OrchestratorStateResponse` | 冻结配置传入槽位、预设、`auto_fix` 及任务/验收超时秒数 |
+| 编排与终端 | `POST /api/workspaces/{ws_id}/orchestrator/stop` | `— -> OrchestratorStateResponse` | 停止该仓全部抢单协程并强杀活跃进程树 |
+| 隔离区合并 | `GET /api/workspaces/{ws_id}/worktrees/{id}/diff` | `— -> WorktreeDiffResponse` | 对比 `base_commit` 并过滤嫁接清单（保留 `.../agents/{id}/diff` 兼容别名） |
+| 隔离区合并 | `POST /api/workspaces/{ws_id}/worktrees/{id}/merge` | `— -> MergeResult` | 先剥离嫁接 `.env*`/Junction 再提交并 `--no-ff` 合并；冲突 `merge --abort` 返 `409` |
+| 隔离区合并 | `DELETE /api/workspaces/{ws_id}/worktrees/{id}` | `— -> RemoveWorktreeResponse` | 被未完成子任务依赖或运行中返 `409`；先拆指针再删目录，置空任务 `worktree_id` |
+| 安全网关 | `GET/POST /api/workspaces/{ws_id}/approvals*` | `ResolveApprovalRequest -> ApprovalRequest` | 首屏与重连拉取待决审批；支持任务级 `(agent_id, task_id, action_type)` 免问缓存 |
+| 安全网关 | `POST /api/policy/check` | `PolicyCheckRequest -> PolicyCheckResponse` | 全局 Hook 端点：支持可选 `workspace_id`（缺省回退聚焦仓），放行 `cli-hook` / `desktop-ui`，断连自动撤销挂起 |
 
 ### 3.2 共享状态总线 (`backend/db/blackboard.py`)
 - 连接初始化执行 `PRAGMA journal_mode=WAL;`、`PRAGMA busy_timeout=5000;`、`PRAGMA synchronous=NORMAL;`，采用 `isolation_level=None` + 显式 `asyncio.Lock` 串行写事务。
@@ -148,6 +150,6 @@ agent-harness/
 
 ## 4. 前端工作台交互规范 (`frontend/src/`)
 - **双主题与自适应终端（Dark / Light / System 三态主题）**：首屏通过 `StartupGuard` 核验 `app: "agent-harness"` 身份指纹并支持离线超时故障分层；支持「深色（暖炭黑）/ 浅色（暖纸白）/ 跟随系统」三态无闪烁切换，`xterm.js` 配色自动联动并附带「终端始终保持深色」偏好开关；顶栏整合单一 `WorkspaceSwitcher`、CLI 绿灯体检、`自动回炉`、分屏与 `全部启动/停止`。
-- **左侧可折叠工作区树、Agent 重命名与任务队列**：保持单活跃仓库热切后端不变，左侧栏支持折叠/调宽（`240px–420px`）并分为「工作区与 Agent 树（支持工作区及各 `agent-N` 节点自由展开/折叠、快速筛选、右键菜单与双击/`F2`/CJK IME 安全防误触原地重命名）」与「可折叠任务队列（前置依赖、取消删除、一键重试、`tabular-nums` 统计）」两大区块。
+- **左侧多仓库常驻树、Agent 重命名与任务队列**：支持最多 `8` 个仓库同屏常驻，左侧栏支持折叠/调宽（`240px–420px`）并分为「多仓库与 Agent 常驻树（支持各仓库及 `agent-N` 独立展开/折叠、空闲仓一键关闭、后台审批红点、快速筛选、右键菜单与双击/`F2`/CJK IME 安全防误触原地重命名）」与「当前聚焦仓库可折叠任务队列」两大区块；后台非聚焦仓库触发高危审批时在顶栏显示醒目全局待审提示条而不抢占当前输入焦点。
 - **右侧统一多标签检视面板（`RightInspectorPanel`）**：支持折叠与左缘调宽（`320px–680px`），集成「文件预览」（主仓库/Agent Worktree 只读切换、行号、Markdown 安全预览、敏感/大文件拦截、复制路径与一键插入当前聚焦终端）、「变更 Diff」（`A/M/D/R` 角标与目标分支合并摘要）与「运行日志」三标签。
-- **1~4 分屏真终端、全局快捷键与关窗守卫**：支持宽屏分屏/单窗格展开与窄屏槽位标签页（CSS `hidden + inert` PTY 保活）、字号缩放（`11–16px`）、智能 `Ctrl+C/V`、全局快捷键（`Ctrl/Cmd+B` 折叠左栏、`Ctrl/Cmd+J` 折叠右栏、`Ctrl/Cmd+Shift+L` 切换主题、`F2` 重命名、`Esc` 收起）及单例关窗二次确认守卫。
+- **跨仓 1~4 分屏真终端、全局快捷键与关窗守卫**：支持宽屏分屏/单窗格展开与窄屏槽位标签页（按 `workspaceId:agentId` 跨仓懒挂载并以 CSS `hidden + inert` 保活非聚焦仓运行中 PTY）、字号缩放（`11–16px`）、智能 `Ctrl+C/V`、全局快捷键（`Ctrl/Cmd+B`、`Ctrl/Cmd+J`、`Ctrl/Cmd+Shift+L`、`F2`、`Esc`）及汇总全部活跃仓库的关窗二次确认守卫。

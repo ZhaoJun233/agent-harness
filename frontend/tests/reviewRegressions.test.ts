@@ -3,7 +3,12 @@ import { createSnapshotCoordinator, replayEventsOnSnapshot } from "../src/hooks/
 import { shouldRunBootstrapProbe, validateHealthOwnership } from "../src/hooks/useHealthBootstrap";
 import { ApiError, createApiClient } from "../src/services/apiClient";
 import { createEventsSocket } from "../src/services/wsClient";
-import type { AgentSlotState, ApprovalRequest, TaskSpec, WsEvent } from "../src/types/protocol";
+import type {
+  AgentSlotState,
+  ApprovalRequest,
+  ScopedWsEvent,
+  TaskSpec,
+} from "../src/types/protocol";
 
 function makeTask(id: string): TaskSpec {
   return {
@@ -65,7 +70,7 @@ describe("reviewRegressions", () => {
     globalThis.fetch = stalledFetch;
     try {
       const api = createApiClient("http://127.0.0.1:18420");
-      await expect(api.stopOrchestrator(20)).rejects.toMatchObject({
+      await expect(api.stopOrchestrator("ws-1", 20)).rejects.toMatchObject({
         name: "ApiError",
         code: "NETWORK_ERROR",
       });
@@ -79,9 +84,9 @@ describe("reviewRegressions", () => {
   });
 
   it("S13: replays in-flight WS events on top of slower REST snapshot", () => {
-    const events: WsEvent[] = [
-      { type: "approval_required", payload: makeApproval("req-1") },
-      { type: "task_updated", payload: makeTask("t-live") },
+    const events: ScopedWsEvent[] = [
+      { type: "approval_required", workspace_id: "ws-1", payload: makeApproval("req-1") },
+      { type: "task_updated", workspace_id: "ws-1", payload: makeTask("t-live") },
     ];
     const merged = replayEventsOnSnapshot(
       { tasks: [makeTask("t-old")], agents: [], approvals: [] },
@@ -96,14 +101,17 @@ describe("reviewRegressions", () => {
     const health = {
       status: "ok" as const,
       app: "agent-harness" as const,
-      workspace: {
+      workspaces_count: 1,
+      total_active_agents: 0,
+      active_workspace_id: "ws-1",
+      active_workspace: {
+        workspace_id: "ws-1",
         repo_root: "/repo",
         branch: "main",
         head_commit: "abc",
         is_git_repo: true,
         recent_workspaces: [],
       },
-      active_agents: 0,
       parent_pid: 1111,
     };
     expect(validateHealthOwnership(health, 1111)).toBeNull();
@@ -117,6 +125,7 @@ describe("reviewRegressions", () => {
     const ticket2 = coordinator.beginAgentSync();
     coordinator.recordEvent({
       type: "agent_status",
+      workspace_id: "ws-1",
       payload: makeSlot("agent-1", "RUNNING"),
     });
     const secondApplied = coordinator.finishAgentSync(ticket2, [
@@ -164,7 +173,7 @@ describe("reviewRegressions", () => {
     globalThis.WebSocket = FakeWs as unknown as typeof WebSocket;
     try {
       const api = createApiClient("http://127.0.0.1:18420");
-      await api.listTasks();
+      await api.listTasks("ws-1");
       const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
       expect(headers.get("X-Harness-Parent-Pid")).toBe("43210");
       const sock = createEventsSocket({ baseUrl: "http://127.0.0.1:18420", onEvent: () => {} });
@@ -186,6 +195,7 @@ describe("reviewRegressions", () => {
     const idleSlot = makeSlot("agent-1", "IDLE");
     coordinator.recordEvent({
       type: "agent_status",
+      workspace_id: "ws-1",
       payload: makeSlot("agent-1", "RUNNING"),
     });
     expect(coordinator.finishAgentSync(staleOk, [idleSlot])).toBeNull();

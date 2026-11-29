@@ -1,9 +1,11 @@
 import { useState } from "react";
 import type { TaskSpec, TaskStatus } from "../types/protocol";
+import { makeBusyKey } from "../types/workspaces";
 import { ChevronIcon } from "./Icons";
 import { TaskCard } from "./TaskCard";
 
 interface TaskBoardProps {
+  readonly workspaceId?: string | null;
   readonly tasks: readonly TaskSpec[];
   readonly busyKeys: ReadonlySet<string>;
   readonly expanded?: boolean;
@@ -100,7 +102,12 @@ export function TaskBoard(props: TaskBoardProps) {
                 key={task.task_id}
                 task={task}
                 busy={
-                  busyKeys.has(`delete-${task.task_id}`) || busyKeys.has(`retry-${task.task_id}`)
+                  busyKeys.has(`delete-${task.task_id}`) ||
+                  busyKeys.has(`retry-${task.task_id}`) ||
+                  (props.workspaceId !== undefined &&
+                    props.workspaceId !== null &&
+                    (busyKeys.has(makeBusyKey(props.workspaceId, `delete-${task.task_id}`)) ||
+                      busyKeys.has(makeBusyKey(props.workspaceId, `retry-${task.task_id}`))))
                 }
                 agentAliases={agentAliases}
                 focusedAgentId={focusedAgentId}

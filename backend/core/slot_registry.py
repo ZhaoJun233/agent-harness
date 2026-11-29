@@ -8,7 +8,7 @@ from contextlib import suppress
 from typing import Protocol
 
 from core.compressor import summarize_output
-from core.events import EventBus
+from core.events import EventPublisher
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 from models.schemas import AgentSlotState, AgentStatus, CliPresetId, TaskSpec, normalize_id_key
 from models.ws import AgentStatusEvent
@@ -61,7 +61,7 @@ ACTIVE_AGENT_STATES = frozenset(
 
 
 class SlotRegistry:
-    def __init__(self, events: EventBus, default_slots: Sequence[str]) -> None:
+    def __init__(self, events: EventPublisher, default_slots: Sequence[str]) -> None:
         self._events = events
         self._slots: dict[str, AgentSlotState] = {
             sid: AgentSlotState(agent_id=sid) for sid in default_slots

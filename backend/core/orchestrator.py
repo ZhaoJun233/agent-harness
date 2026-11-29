@@ -41,6 +41,7 @@ class Orchestrator:
         self._events = deps.events
         self._slots = deps.slots
         self._api_port = deps.api_port
+        self._workspace_id = deps.workspace_id
         self._worker_tasks: dict[str, asyncio.Task[None]] = {}
         self._active_execs: dict[str, asyncio.Task[TaskExecOutcome]] = {}
         self._runners: dict[str, PtyRunner] = {}
@@ -132,6 +133,7 @@ class Orchestrator:
             register_runner=self._register_runner,
             update_slot=self._slots.update_slot,
             api_port=self._api_port,
+            workspace_id=self._workspace_id,
         )
 
     async def _worker_loop(self, agent_id: str, config: OrchestratorConfig) -> None:
@@ -197,7 +199,7 @@ class Orchestrator:
             ensure_no_manual_id_collision(
                 agent_id, frozenset(self._stopping_agents), self._worker_tasks, tasks
             )
-            deps = (self._worktrees, self._hub, self._policy, self._api_port)
+            deps = (self._worktrees, self._hub, self._policy, self._api_port, self._workspace_id)
             ctx = make_manual_ctx(deps, self._register_runner, self._slots.update_slot)
             return await prepare_and_spawn_manual(ctx, agent_id, req, self._worker_tasks)
 

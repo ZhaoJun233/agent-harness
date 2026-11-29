@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { CliPresetId, CliPresetStatus } from "../types/protocol";
 import type { TaskFormMode } from "../types/requests";
 import { formatSafeTerminalPathToken } from "../types/shellPath";
+import { makeTerminalKey } from "../types/workspaces";
 import type { InspectorRef } from "./useWorkbenchLayout";
 
 export interface RenameTarget {
@@ -9,9 +10,16 @@ export interface RenameTarget {
   readonly surface: "sidebar" | "terminal";
 }
 
+export interface PendingWorkspaceTransition {
+  readonly targetWsId: string;
+  readonly agentId?: string;
+  readonly inspectorRef?: InspectorRef;
+  readonly renameTarget?: RenameTarget;
+}
+
 export function useWorkbenchSessionPrefs(
   presets: readonly CliPresetStatus[],
-  currentRepo: string | null,
+  activeWorkspaceId: string | null,
 ) {
   const [selectedPreset, setSelectedPreset] = useState<CliPresetId>("shell");
   const userPickedPresetRef = useRef(false);
@@ -25,22 +33,24 @@ export function useWorkbenchSessionPrefs(
   const [taskFormMode, setTaskFormMode] = useState<TaskFormMode | null>(null);
   const [inspectorRef, setInspectorRef] = useState<InspectorRef | null>(null);
   const writersRef = useRef<Map<string, (text: string) => void>>(new Map());
+  const pendingTransitionRef = useRef<PendingWorkspaceTransition | null>(null);
 
   const registerWriter = useCallback(
-    (agentId: string, writer: ((text: string) => void) | null): void => {
-      if (writer) writersRef.current.set(agentId, writer);
-      else writersRef.current.delete(agentId);
+    (terminalKey: string, writer: ((text: string) => void) | null): void => {
+      if (writer) writersRef.current.set(terminalKey, writer);
+      else writersRef.current.delete(terminalKey);
     },
     [],
   );
 
   const insertPathToTerminal = useCallback(
     (relPath: string): void => {
+      if (!activeWorkspaceId) return;
       const token = formatSafeTerminalPathToken(relPath);
       if (token === null) return;
-      writersRef.current.get(focusedAgentId)?.(token);
+      writersRef.current.get(makeTerminalKey(activeWorkspaceId, focusedAgentId))?.(token);
     },
-    [focusedAgentId],
+    [activeWorkspaceId, focusedAgentId],
   );
 
   useEffect(() => {
@@ -53,17 +63,24 @@ export function useWorkbenchSessionPrefs(
     if (preferred) setSelectedPreset(preferred.preset_id);
   }, [presets]);
 
-  const prevRepoRef = useRef<string | null>(null);
+  const prevWsIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (prevRepoRef.current !== null && prevRepoRef.current !== currentRepo) {
-      setInspectorRef(null);
+    if (prevWsIdRef.current !== null && prevWsIdRef.current !== activeWorkspaceId) {
+      const pending = pendingTransitionRef.current;
+      const matched = pending && pending.targetWsId === activeWorkspaceId ? pending : null;
+      pendingTransitionRef.current = null;
       setTaskFormMode(null);
-      setRenameTarget(null);
       setExpandedAgentId(null);
-      setFocusedAgentId("agent-1");
+      setInspectorRef(matched?.inspectorRef ?? null);
+      setRenameTarget(matched?.renameTarget ?? null);
+      setFocusedAgentId(matched?.agentId ?? "agent-1");
     }
-    prevRepoRef.current = currentRepo;
-  }, [currentRepo]);
+    prevWsIdRef.current = activeWorkspaceId;
+  }, [activeWorkspaceId]);
+
+  const queueWorkspaceTransition = useCallback((next: PendingWorkspaceTransition): void => {
+    pendingTransitionRef.current = next;
+  }, []);
 
   const startRename = useCallback((agentId: string, surface: "sidebar" | "terminal"): void => {
     setRenameTarget({ agentId, surface });
@@ -94,6 +111,7 @@ export function useWorkbenchSessionPrefs(
     setAutoFix,
     focusedAgentId,
     setFocusedAgentId,
+    queueWorkspaceTransition,
     expandedAgentId,
     toggleExpandPane,
     renameTarget,

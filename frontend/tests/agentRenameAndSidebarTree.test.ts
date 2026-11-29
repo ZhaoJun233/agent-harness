@@ -38,6 +38,7 @@ const slots: readonly AgentSlotState[] = [
 ];
 
 const workspace: WorkspaceInfo = {
+  workspace_id: "ws-repo-a",
   repo_root: "E:/repo-a",
   branch: "main",
   head_commit: "1234567",
@@ -54,31 +55,59 @@ function AliasProbe({ repo }: { readonly repo: string | null }) {
 function SidebarHarness({
   onBrowseFiles,
 }: {
-  readonly onBrowseFiles: (slot: AgentSlotState) => void;
+  readonly onBrowseFiles: (workspaceId: string, slot: AgentSlotState) => void;
 }) {
   const layout = useLayoutPreferences();
-  const { aliases, setAlias, clearAlias } = useAgentAliases(workspace.repo_root);
+  const { aliases, aliasesByRepo, setAlias, clearAlias } = useAgentAliases(workspace.repo_root);
   return createElement(WorkspaceSidebar, {
     layout,
-    workspace,
+    workspaceOrder: [workspace.workspace_id],
+    workspacesById: {
+      [workspace.workspace_id]: {
+        summary: {
+          workspace_id: workspace.workspace_id,
+          repo_root: workspace.repo_root,
+          branch: workspace.branch,
+          head_commit: workspace.head_commit,
+          is_git_repo: workspace.is_git_repo,
+          active_agents: 1,
+          orchestrator_running: false,
+          pending_approvals: 0,
+        },
+        info: workspace,
+        tasks: [],
+        agents: slots,
+        orchestratorRunning: false,
+        autoFixEnabled: true,
+        approvals: [],
+        loaded: true,
+      },
+    },
+    activeWorkspaceId: workspace.workspace_id,
+    recentWorkspaces: workspace.recent_workspaces,
+    defaultPreset: "shell",
     slots,
     tasks: [],
     aliases,
+    aliasesByRepo,
     focusedAgentId: "agent-1",
     renamingAgentId: null,
     busyKeys: new Set<string>(),
-    canStart: true,
-    switchDisabled: false,
+    presetReady: true,
+    openingWorkspace: false,
+    onFocusWorkspace: () => {},
+    onCloseWorkspace: () => {},
+    onOpenWorkspace: () => {},
+    onOpenPicker: () => {},
     onFocusAgent: () => {},
     onStartRename: () => {},
-    onCommitRename: (id, name) => setAlias(id, name),
+    onCommitRename: (id, name, targetRepo) => setAlias(id, name, targetRepo),
     onCancelRename: () => {},
     onResetAlias: clearAlias,
     onBrowseFiles,
     onInspectDiff: () => {},
     onStartAgent: () => {},
     onKillAgent: () => {},
-    onSwitchWorkspace: () => {},
     onNewTask: () => {},
     onDeleteTask: () => {},
     onRetryTask: () => {},
@@ -88,7 +117,7 @@ function SidebarHarness({
 
 let prefsHook: ReturnType<typeof useWorkbenchSessionPrefs>;
 function PrefsProbe() {
-  prefsHook = useWorkbenchSessionPrefs([], workspace.repo_root);
+  prefsHook = useWorkbenchSessionPrefs([], workspace.workspace_id);
   return null;
 }
 
@@ -197,7 +226,10 @@ describe("agentRenameAndSidebarTree", () => {
     await act(async () => {
       browseItem?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    expect(onBrowseFiles).toHaveBeenCalledWith(expect.objectContaining({ agent_id: "agent-1" }));
+    expect(onBrowseFiles).toHaveBeenCalledWith(
+      "ws-repo-a",
+      expect.objectContaining({ agent_id: "agent-1" }),
+    );
   });
 
   it("activates inline rename on only one surface at a time to prevent blur focus theft", async () => {

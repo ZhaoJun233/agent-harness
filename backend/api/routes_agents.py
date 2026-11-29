@@ -8,9 +8,10 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 
-from api.deps import OrchestratorDep, PolicyDep, WorktreeDep
+from api.deps import OrchestratorDep, PolicyDep, RegistryDep
 from api.security import verify_client_header, verify_hook_client_header
-from core.policy import PolicySubject
+from core.policy import PolicyProxy, PolicySubject
+from core.workspace_registry import resolve_hook_session
 from models.errors import HTTP_FORBIDDEN, ErrorCode, HarnessError
 from models.requests import (
     AgentsSnapshotResponse,
@@ -32,7 +33,10 @@ from models.schemas import (
 )
 
 DISCONNECT_POLL_SEC = 0.25
-router = APIRouter(prefix="/api", dependencies=(Depends(verify_client_header),))
+router = APIRouter(
+    prefix="/api/workspaces/{ws_id}",
+    dependencies=(Depends(verify_client_header),),
+)
 hook_router = APIRouter(prefix="/api", dependencies=(Depends(verify_hook_client_header),))
 
 
@@ -81,7 +85,7 @@ async def post_approval_resolve(
 
 
 async def _wait_with_disconnect(
-    request: Request, policy: PolicyDep, request_id: str
+    request: Request, policy: PolicyProxy, request_id: str
 ) -> ApprovalRequest | None:
     wait_task = asyncio.create_task(policy.wait_for_approval(request_id))
     try:
@@ -137,32 +141,35 @@ def _resolve_active_wt_root(
 async def post_policy_check(
     body: PolicyCheckRequest,
     request: Request,
-    policy: PolicyDep,
-    worktrees: WorktreeDep,
-    orchestrator: OrchestratorDep,
+    registry: RegistryDep,
 ) -> PolicyCheckResponse:
-    slots = orchestrator.snapshot().agents
-    if not any(slot.agent_id == body.agent_id for slot in slots):
-        raise HarnessError(
-            ErrorCode.FORBIDDEN, f"Unknown agent slot: '{body.agent_id}'", HTTP_FORBIDDEN
+    session = resolve_hook_session(registry, body.workspace_id)
+    if session is None:
+        raise HarnessError(ErrorCode.FORBIDDEN, "Unknown or inactive workspace", HTTP_FORBIDDEN)
+    async with session.drain_gate.track():
+        slots = session.orchestrator.snapshot().agents
+        if not any(slot.agent_id == body.agent_id for slot in slots):
+            raise HarnessError(
+                ErrorCode.FORBIDDEN, f"Unknown agent slot: '{body.agent_id}'", HTTP_FORBIDDEN
+            )
+        repo_root = session.worktree.repo_root
+        wt_root, resolved_task_id = await asyncio.to_thread(
+            _resolve_active_wt_root, body, repo_root, slots
         )
-    wt_root, resolved_task_id = await asyncio.to_thread(
-        _resolve_active_wt_root, body, worktrees.repo_root, slots
-    )
-    subject = PolicySubject(
-        agent_id=body.agent_id,
-        task_id=resolved_task_id,
-        workspace_root=worktrees.repo_root,
-        worktree_root=wt_root,
-    )
-    decision, pending = await policy.evaluate(subject, body.command, Path(body.cwd))
+        subject = PolicySubject(
+            agent_id=body.agent_id,
+            task_id=resolved_task_id,
+            workspace_root=repo_root,
+            worktree_root=wt_root,
+        )
+        decision, pending = await session.policy.evaluate(subject, body.command, Path(body.cwd))
     if decision.risk_level == RiskLevel.SAFE:
         return PolicyCheckResponse(risk_level=RiskLevel.SAFE, allowed=True, reason=decision.reason)
     if decision.risk_level == RiskLevel.BLOCKED or pending is None:
         return PolicyCheckResponse(
             risk_level=RiskLevel.BLOCKED, allowed=False, reason=decision.reason
         )
-    resolved = await _wait_with_disconnect(request, policy, pending.request_id)
+    resolved = await _wait_with_disconnect(request, session.policy, pending.request_id)
     if resolved is None:
         return PolicyCheckResponse(
             risk_level=RiskLevel.REQUIRES_APPROVAL,

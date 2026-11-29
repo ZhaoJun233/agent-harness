@@ -10,10 +10,10 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
 
-from core.events import EventBus
+from core.events import EventPublisher
 from core.local_endpoint import DEFAULT_PORT
 from core.policy_rules import PolicyDecision, evaluate_command
-from models.errors import HTTP_NOT_FOUND, ErrorCode, HarnessError
+from models.errors import HTTP_CONFLICT, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.requests import ResolveApprovalRequest
 from models.schemas import ApprovalRequest, RiskLevel
 from models.ws import ApprovalRequiredEvent, ApprovalResolvedEvent
@@ -54,7 +54,7 @@ ApprovalWaitCallback = Callable[[str, str | None, bool], Awaitable[None]]
 class PolicyProxy:
     def __init__(
         self,
-        events: EventBus,
+        events: EventPublisher,
         on_wait_change: ApprovalWaitCallback | None = None,
         api_port: int = DEFAULT_PORT,
     ) -> None:
@@ -65,10 +65,17 @@ class PolicyProxy:
         self._task_allow_cache: set[tuple[str, str, str]] = set()
         self._seq = 0
         self._scope_gen = 0
+        self._closed = False
+
+    @property
+    def is_closed(self) -> bool:
+        return self._closed
 
     async def evaluate(
         self, subject: PolicySubject, command: str, cwd: Path
     ) -> tuple[PolicyDecision, ApprovalRequest | None]:
+        if self._closed:
+            raise HarnessError(ErrorCode.CONFLICT, "Workspace session is closing", HTTP_CONFLICT)
         decision = await asyncio.to_thread(
             evaluate_command,
             command,
@@ -77,6 +84,8 @@ class PolicyProxy:
             subject.worktree_root,
             self._api_port,
         )
+        if self._closed:
+            raise HarnessError(ErrorCode.CONFLICT, "Workspace session is closing", HTTP_CONFLICT)
         if decision.risk_level != RiskLevel.REQUIRES_APPROVAL:
             return decision, None
         cache_key = (
@@ -188,8 +197,12 @@ class PolicyProxy:
         active.sort(key=lambda item: item.created_seq)
         return [entry.request for entry in active]
 
-    async def clear_scope(self, task_id: str | None = None, agent_id: str | None = None) -> None:
-        clear_all = task_id is None and agent_id is None
+    async def clear_scope(
+        self, task_id: str | None = None, agent_id: str | None = None, close: bool = False
+    ) -> None:
+        if close:
+            self._closed = True
+        clear_all = close or (task_id is None and agent_id is None)
         if clear_all:
             self._scope_gen += 1
             self._task_allow_cache.clear()

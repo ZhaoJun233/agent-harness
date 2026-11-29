@@ -11,7 +11,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from core.board import TaskBoardService
-from core.events import EventBus
+from core.events import EventPublisher
 from core.git_ops import resolve_git_toplevel, run_git
 from core.lifecycle_guard import TaskLifecycleMutex
 from core.orchestrator import DEFAULT_SLOTS, Orchestrator, OrchestratorDeps
@@ -81,7 +81,7 @@ class WorktreeServiceDeps(BaseModel):
     db: BlackboardDB
     worktrees: WorktreeManager
     slots: SlotRegistry
-    events: EventBus
+    events: EventPublisher
     lifecycle: TaskLifecycleMutex
     refresh_workspace: Callable[[], Awaitable[WorkspaceInfo]]
     publish_workspace: Callable[[WorkspaceInfo], Awaitable[None]] | None = None
@@ -177,12 +177,13 @@ class BundleBuildSpec(BaseModel):
 
     effective_root: Path
     api_port: int
-    events: EventBus
+    events: EventPublisher
     hub: TerminalHub
     policy: PolicyProxy
     recent_snapshot: tuple[str, ...]
     get_recent: Callable[[], list[str]]
     publish_workspace: Callable[[WorktreeManager, WorkspaceInfo], Awaitable[None]] | None = None
+    workspace_id: str | None = None
 
 
 async def build_workspace_bundle(spec: BundleBuildSpec) -> WorkspaceBundle:
@@ -219,6 +220,7 @@ async def build_workspace_bundle(spec: BundleBuildSpec) -> WorkspaceBundle:
             events=spec.events,
             slots=slots,
             api_port=spec.api_port,
+            workspace_id=spec.workspace_id,
         )
         return WorkspaceBundle(
             stack=stack,

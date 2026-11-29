@@ -18,14 +18,17 @@ describe("protocol schemas", () => {
     const valid = HealthResponseSchema.safeParse({
       status: "ok",
       app: "agent-harness",
-      workspace: {
+      workspaces_count: 1,
+      total_active_agents: 0,
+      active_workspace_id: "ws-repo1",
+      active_workspace: {
+        workspace_id: "ws-repo1",
         repo_root: "E:/repo",
         branch: "main",
         head_commit: "abc1234",
         is_git_repo: true,
         recent_workspaces: ["E:/repo"],
       },
-      active_agents: 0,
       parent_pid: null,
     });
     expect(valid.success).toBe(true);
@@ -33,37 +36,37 @@ describe("protocol schemas", () => {
     const missingParentPid = HealthResponseSchema.safeParse({
       status: "ok",
       app: "agent-harness",
-      workspace: {
+      workspaces_count: 1,
+      total_active_agents: 0,
+      active_workspace_id: "ws-repo1",
+      active_workspace: {
+        workspace_id: "ws-repo1",
         repo_root: "E:/repo",
         branch: "main",
         head_commit: "abc1234",
         is_git_repo: true,
         recent_workspaces: ["E:/repo"],
       },
-      active_agents: 0,
     });
     expect(missingParentPid.success).toBe(false);
 
     const wrongApp = HealthResponseSchema.safeParse({
       status: "ok",
       app: "other-service",
-      workspace: {
-        repo_root: "E:/repo",
-        branch: null,
-        head_commit: null,
-        is_git_repo: false,
-        recent_workspaces: [],
-      },
-      active_agents: 0,
+      workspaces_count: 0,
+      total_active_agents: 0,
+      active_workspace_id: null,
+      active_workspace: null,
       parent_pid: null,
     });
     expect(wrongApp.success).toBe(false);
   });
 
-  it("validates all 6 WsEvent discriminated union variants", () => {
+  it("validates all 7 WsEvent discriminated union variants", () => {
     const events = [
       {
         type: "agent_status",
+        workspace_id: "ws-repo1",
         payload: {
           agent_id: "agent-1",
           status: "RUNNING",
@@ -77,6 +80,7 @@ describe("protocol schemas", () => {
       },
       {
         type: "task_updated",
+        workspace_id: "ws-repo1",
         payload: {
           task_id: "task-1",
           title: "Fix bug",
@@ -95,9 +99,10 @@ describe("protocol schemas", () => {
           updated_at: "2026-11-26T00:00:00Z",
         },
       },
-      { type: "task_deleted", payload: { task_id: "task-1" } },
+      { type: "task_deleted", workspace_id: "ws-repo1", payload: { task_id: "task-1" } },
       {
         type: "approval_required",
+        workspace_id: "ws-repo1",
         payload: {
           request_id: "req-1",
           agent_id: "agent-1",
@@ -113,6 +118,7 @@ describe("protocol schemas", () => {
       },
       {
         type: "approval_resolved",
+        workspace_id: "ws-repo1",
         payload: {
           request_id: "req-1",
           agent_id: "agent-1",
@@ -128,11 +134,33 @@ describe("protocol schemas", () => {
       },
       {
         type: "workspace_changed",
+        workspace_id: "ws-repo2",
         payload: {
+          workspace_id: "ws-repo2",
           repo_root: "E:/repo2",
           branch: "main",
           head_commit: "def5678",
           is_git_repo: true,
+          recent_workspaces: ["E:/repo2", "E:/repo"],
+        },
+      },
+      {
+        type: "workspaces_changed",
+        payload: {
+          revision: 1,
+          workspaces: [
+            {
+              workspace_id: "ws-repo2",
+              repo_root: "E:/repo2",
+              branch: "main",
+              head_commit: "def5678",
+              is_git_repo: true,
+              active_agents: 0,
+              orchestrator_running: false,
+              pending_approvals: 0,
+            },
+          ],
+          active_workspace_id: "ws-repo2",
           recent_workspaces: ["E:/repo2", "E:/repo"],
         },
       },

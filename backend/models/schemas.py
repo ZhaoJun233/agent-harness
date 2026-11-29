@@ -153,6 +153,7 @@ class ApprovalRequest(BaseModel):
 class WorkspaceInfo(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    workspace_id: str = ""
     repo_root: str
     branch: str | None = None
     head_commit: str | None = None

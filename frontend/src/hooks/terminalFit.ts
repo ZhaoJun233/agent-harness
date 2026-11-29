@@ -88,3 +88,96 @@ export function createTerminalFitController(
     }
   };
 }
+
+function fallbackExecCopy(text: string): boolean {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(area);
+  return ok;
+}
+
+function copyTextWithFallback(text: string, onDone: () => void, onFallbackFocus: () => void): void {
+  if (navigator.clipboard?.writeText) {
+    void navigator.clipboard
+      .writeText(text)
+      .then(onDone)
+      .catch(() => {
+        const copied = fallbackExecCopy(text);
+        onFallbackFocus();
+        if (copied) onDone();
+      });
+    return;
+  }
+  const copied = fallbackExecCopy(text);
+  onFallbackFocus();
+  if (copied) onDone();
+}
+
+function isPlainCtrlC(event: KeyboardEvent): boolean {
+  return event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey;
+}
+
+function isDedicatedCopyChord(event: KeyboardEvent): boolean {
+  return ((event.ctrlKey && event.shiftKey) || event.metaKey) && !event.altKey;
+}
+
+function isPasteChord(event: KeyboardEvent): boolean {
+  return (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "v";
+}
+
+function copySelection(term: Terminal, isAlive: () => boolean): void {
+  if (!term.hasSelection()) return;
+  copyTextWithFallback(
+    term.getSelection(),
+    () => {
+      if (isAlive()) term.clearSelection();
+    },
+    () => {
+      if (isAlive()) term.focus();
+    },
+  );
+}
+
+function handleCopyKey(term: Terminal, event: KeyboardEvent, isAlive: () => boolean): boolean {
+  if (isDedicatedCopyChord(event)) {
+    event.preventDefault();
+    copySelection(term, isAlive);
+    return false;
+  }
+  if (isPlainCtrlC(event) && term.hasSelection()) {
+    event.preventDefault();
+    copySelection(term, isAlive);
+    return false;
+  }
+  return true;
+}
+
+function isWorkbenchGlobalChord(event: KeyboardEvent): boolean {
+  const mod = event.ctrlKey || event.metaKey;
+  if (!mod || event.altKey) return false;
+  const key = event.key.toLowerCase();
+  return (!event.shiftKey && (key === "b" || key === "j")) || (event.shiftKey && key === "l");
+}
+
+export function attachSmartKeyHandler(term: Terminal, isAlive: () => boolean): void {
+  term.attachCustomKeyEventHandler((event) => {
+    if (event.type !== "keydown") return true;
+    if (isWorkbenchGlobalChord(event)) return false;
+    if (event.key.toLowerCase() === "c") return handleCopyKey(term, event, isAlive);
+    if (isPasteChord(event)) {
+      // 交由浏览器原生 paste 事件触发 xterm 括号粘贴，避免双重发送
+      return false;
+    }
+    return true;
+  });
+}

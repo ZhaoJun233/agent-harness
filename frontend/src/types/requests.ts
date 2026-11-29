@@ -11,8 +11,20 @@ import {
   SafeIdSchema,
   type TaskSpec,
   TaskSpecSchema,
-  WorkspaceInfoSchema,
 } from "./protocol";
+
+export {
+  type CloseWorkspaceResponse,
+  CloseWorkspaceResponseSchema,
+  type HealthResponse,
+  HealthResponseSchema,
+  type OpenWorkspaceRequest,
+  OpenWorkspaceRequestSchema,
+  type WorkspaceSummary,
+  WorkspaceSummarySchema,
+  type WorkspacesSnapshotResponse,
+  WorkspacesSnapshotResponseSchema,
+} from "./workspaces";
 
 export type TaskFormMode =
   | { readonly kind: "create" }
@@ -42,17 +54,6 @@ function validateCustomCmdRule(
   }
 }
 
-export const HealthResponseSchema = z
-  .object({
-    status: z.literal("ok"),
-    app: z.literal("agent-harness"),
-    workspace: WorkspaceInfoSchema,
-    active_agents: z.number().int().nonnegative(),
-    parent_pid: z.number().int().nullable(),
-  })
-  .readonly();
-export type HealthResponse = z.infer<typeof HealthResponseSchema>;
-
 export const DirectoryBrowseResponseSchema = z
   .object({
     current_path: z.string(),
@@ -62,13 +63,6 @@ export const DirectoryBrowseResponseSchema = z
   })
   .readonly();
 export type DirectoryBrowseResponse = z.infer<typeof DirectoryBrowseResponseSchema>;
-
-export const SwitchWorkspaceRequestSchema = z
-  .object({
-    repo_root: NonBlankStrSchema,
-  })
-  .readonly();
-export type SwitchWorkspaceRequest = z.infer<typeof SwitchWorkspaceRequestSchema>;
 
 export const CreateTaskRequestSchema = z
   .object({

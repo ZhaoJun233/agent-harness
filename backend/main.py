@@ -21,8 +21,9 @@ from api.listener import bind_listener
 from api.routes_agents import hook_router as agents_hook_router
 from api.routes_agents import router as agents_router
 from api.routes_tasks import router as tasks_router
-from api.routes_workspace import public_router as workspace_public_router
 from api.routes_workspace import router as workspace_router
+from api.routes_workspaces import public_router as workspaces_public_router
+from api.routes_workspaces import router as workspaces_router
 from api.security import allowed_origins_for
 from api.watchdog import default_user_data_dir as _default_user_data_dir
 from api.watchdog import default_user_workspace as _default_user_workspace
@@ -30,7 +31,7 @@ from api.watchdog import is_dir_writable_sync as _is_dir_writable_sync
 from api.watchdog import parse_args, register_exception_handlers
 from api.ws import router as ws_router
 from core.local_endpoint import DEFAULT_PORT
-from core.runtime import WorkspaceRuntime
+from core.workspace_registry import WorkspaceRegistry, clear_all_session_policies
 
 WATCHDOG_POLL_SEC = 0.25
 BIND_RETRY_TIMEOUT_SEC = 3.0
@@ -133,13 +134,13 @@ def create_app(
 
     @asynccontextmanager
     async def _lifespan(app_instance: FastAPI) -> AsyncGenerator[None, None]:
-        runtime = WorkspaceRuntime(workspace, api_port, parent_pid, recent_store_path)
-        app_instance.state.runtime = runtime
-        await runtime.startup()
+        registry = WorkspaceRegistry(workspace, api_port, parent_pid, recent_store_path)
+        app_instance.state.registry = registry
         try:
+            await registry.startup()
             yield
         finally:
-            await runtime.shutdown()
+            await registry.shutdown()
 
     app = FastAPI(
         title="Agent Harness Backend",
@@ -158,7 +159,8 @@ def create_app(
         allow_headers=["Content-Type", "X-Harness-Client", "X-Harness-Parent-Pid"],
     )
     register_exception_handlers(app)
-    app.include_router(workspace_public_router)
+    app.include_router(workspaces_public_router)
+    app.include_router(workspaces_router)
     app.include_router(workspace_router)
     app.include_router(tasks_router)
     app.include_router(agents_router)
@@ -197,10 +199,10 @@ async def _serve_with_watchdog(
             while not server.should_exit:
                 alive = await asyncio.to_thread(is_parent_alive_sync, parent_pid, pinned)
                 if not alive:
-                    runtime = getattr(getattr(config.app, "state", None), "runtime", None)
-                    if runtime is not None:
+                    registry = getattr(getattr(config.app, "state", None), "registry", None)
+                    if registry is not None:
                         with suppress(Exception):
-                            await asyncio.shield(runtime.policy.clear_scope())
+                            await asyncio.shield(clear_all_session_policies(registry))
                     server.should_exit = True
                     return
                 await asyncio.sleep(WATCHDOG_POLL_SEC)

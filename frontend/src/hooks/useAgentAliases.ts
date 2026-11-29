@@ -76,12 +76,19 @@ export function useAgentAliases(repoRoot: string | null) {
   const aliases: Readonly<Record<string, string>> =
     repoRoot && Object.hasOwn(store, repoRoot) ? (store[repoRoot] ?? {}) : {};
 
+  const getAliasesForRepo = useCallback(
+    (targetRepo: string | null): Readonly<Record<string, string>> =>
+      targetRepo && Object.hasOwn(store, targetRepo) ? (store[targetRepo] ?? {}) : {},
+    [store],
+  );
+
   const setAlias = useCallback(
-    (agentId: string, rawName: string): void => {
-      if (!repoRoot) return;
+    (agentId: string, rawName: string, targetRepoRoot?: string | null): void => {
+      const target = targetRepoRoot ?? repoRoot;
+      if (!target) return;
       const cleaned = normalizeAliasInput(rawName);
       setStore((prev) => {
-        const existingRepo = Object.hasOwn(prev, repoRoot) ? prev[repoRoot] : undefined;
+        const existingRepo = Object.hasOwn(prev, target) ? prev[target] : undefined;
         const repoMap = { ...(existingRepo ?? {}) };
         if (cleaned.length === 0) {
           delete repoMap[agentId];
@@ -90,9 +97,9 @@ export function useAgentAliases(repoRoot: string | null) {
         }
         const next: Record<string, Readonly<Record<string, string>>> = { ...prev };
         if (Object.keys(repoMap).length === 0) {
-          delete next[repoRoot];
+          delete next[target];
         } else {
-          next[repoRoot] = repoMap;
+          next[target] = repoMap;
         }
         writeAliasStore(next);
         return next;
@@ -102,11 +109,11 @@ export function useAgentAliases(repoRoot: string | null) {
   );
 
   const clearAlias = useCallback(
-    (agentId: string): void => {
-      setAlias(agentId, "");
+    (agentId: string, targetRepoRoot?: string | null): void => {
+      setAlias(agentId, "", targetRepoRoot);
     },
     [setAlias],
   );
 
-  return { aliases, setAlias, clearAlias };
+  return { aliases, aliasesByRepo: store, getAliasesForRepo, setAlias, clearAlias };
 }

@@ -12,12 +12,8 @@ from core.pty_runner import PtyRunner
 from core.pty_stream import (
     MAX_HISTORY_CHARS as MAX_HISTORY_CHARS,
 )
-from core.pty_stream import (
-    SessionBinding as SessionBinding,
-)
-from core.pty_stream import (
-    append_bounded_history,
-)
+from core.pty_stream import SessionBinding as SessionBinding
+from core.pty_stream import append_bounded_history
 from models.schemas import RiskLevel
 
 LISTENER_TIMEOUT_SEC = 2.0
@@ -26,8 +22,7 @@ TerminalListener = Callable[[str], Awaitable[None]]
 
 class TerminalHub:
     def __init__(self, policy: PolicyProxy) -> None:
-        self._policy = policy
-        self._guard = LineInputGuard()
+        self._policy, self._guard = policy, LineInputGuard()
         self._bindings: dict[str, SessionBinding] = {}
         self._runners: dict[str, PtyRunner] = {}
         self._history: dict[str, list[str]] = {}
@@ -36,6 +31,11 @@ class TerminalHub:
         self._next_id = 0
         self._pending_gates: dict[str, asyncio.Task[None]] = {}
         self._dims: dict[str, tuple[int, int]] = {}
+        self._closed_event = asyncio.Event()
+
+    @property
+    def closed_event(self) -> asyncio.Event:
+        return self._closed_event
 
     def _clear_slot_history(self, agent_id: str) -> None:
         if agent_id == "*":
@@ -59,7 +59,7 @@ class TerminalHub:
         ):
             return None
         if agent_id == "*" and runner is None:
-            self._reset_all_sessions(binding.clear_history)
+            self._reset_all_sessions(binding.clear_history, binding.close_hub)
             return None
         pending_task = self._pending_gates.pop(agent_id, None)
         if pending_task is not None and not pending_task.done():
@@ -75,18 +75,19 @@ class TerminalHub:
         self._runners[agent_id] = runner
         return self._dims.get(agent_id)
 
-    def _reset_all_sessions(self, clear_history: bool) -> None:
+    def _reset_all_sessions(self, clear_history: bool, close_hub: bool = False) -> None:
         for task in list(self._pending_gates.values()):
             if not task.done():
                 task.cancel()
-        self._pending_gates.clear()
-        self._bindings.clear()
-        self._runners.clear()
-        self._dims.clear()
+        for store in (self._pending_gates, self._bindings, self._runners, self._dims):
+            store.clear()
         for aid in list(self._history.keys()):
             self._guard.reset(aid)
         if clear_history:
             self._clear_slot_history("*")
+        if close_hub:
+            self._closed_event.set()
+            self._listeners.clear()
 
     def subscribe(
         self, agent_id: str, listener: TerminalListener

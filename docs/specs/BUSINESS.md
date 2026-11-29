@@ -13,7 +13,6 @@
   3. **高危行为人工闸门**：通过终端输入行拦截与外部 CLI Hook 网关对命令分级，凡越界路径、危险 Git 远端推送或外网敏感传输一律挂起等待人工放行或拒绝。
   4. **可审计的合并与只读预览**：提供跨父分支/嫁接剥离后的结构化红绿 Diff、冲突自动回滚保护与工作区/隔离区只读文件浏览脱敏。
 - **明确非目标（Out-of-Scope）**：
-  - 不做多仓库并发执行的重型后端，同一时刻仅活跃挂载 1 个工作区（支持空闲态热切）；
   - 不提供云端协同、远程多租户或容器沙箱调度，服务严格绑定本机回环地址；
   - 不在前端浏览器视图提供文件写入、代码编辑或 Git `add/commit` 暂存功能，代码修改权统一归 CLI Agent 与隔离区所有；
   - 不引入 LangChain、CrewAI、SQLAlchemy、Redux 或 Monaco Editor 等重型框架。
@@ -32,11 +31,11 @@
 
 ## 3. 核心业务流程与状态机
 
-### 3.1 工作区生命周期与原子热切
+### 3.1 多仓库常驻生命周期与聚焦切换
 
-- **启动探测**：后端启动时解析 `--workspace`（未指定且当前目录不可写时回退至用户数据目录默认工作区），检查 Git 仓库属性（`branch`、`head_commit`、`is_git_repo`）并将 `.harness/` 登记至 `--git-common-dir/info/exclude`，防止污染主仓 `git status`。
-- **最近工作区记忆**：最多保留 `MAX_RECENT_WORKSPACES = 8` 条历史仓库路径，跨后端实例加文件锁原子合并写盘（Windows `%LOCALAPPDATA%\AgentHarness\recent_workspaces.json`，POSIX `~/.agent-harness/recent_workspaces.json`）。
-- **原子热切护栏**：调用 `POST /api/workspace` 切换工作区时，若编排器正在运行或仍有活跃 Agent 进程/等待审批请求，必须拒绝切换并返回 `409 CONFLICT`。热切前先按顺序优雅停机旧运行时的子进程树、策略作用域、终端绑定与数据库连接，再激活新仓库运行时并广播 `workspace_changed` 事件。
+- **启动探测与持久化恢复**：后端通过 `WorkspaceRegistry` 管理最多 `MAX_OPEN_WORKSPACES = 8` 个同时挂载的 `WorkspaceSession`（每个仓库拥有基于规范化路径生成的确定性短 ID `ws-<sha256[:12]>`）；启动时解析 `--workspace`（未指定且当前目录不可写时回退用户默认工作区）并按需恢复 `open_workspaces.json` 中的有效仓库，将 `.harness/` 登记至 `--git-common-dir/info/exclude`。
+- **最近工作区与常驻清单**：最近工作区（`recent_workspaces.json`，上限 `8` 条）与常驻打开清单（`open_workspaces.json`）均通过跨进程文件锁 + `os.replace` 原子落盘（Windows `%LOCALAPPDATA%\AgentHarness\`，POSIX `~/.agent-harness/`）。
+- **零阻塞聚焦与按仓独立卸载**：调用 `POST /api/workspaces/{ws_id}/focus` 切换聚焦仓库时，即使其他常驻仓正在运行 Agent 亦允许自由切换且后台 PTY 持续保活；调用 `DELETE /api/workspaces/{ws_id}` 卸载关闭某仓库时，仅当**该仓自身**存在活跃 Agent/编排运行中才返回 `409 CONFLICT`，卸载仅排空并释放该仓独立 `drain_gate`、锁、数据库与终端会话，零影响其他常驻仓。
 
 ### 3.2 任务看板、DAG 依赖调度与失败回退
 
@@ -102,8 +101,8 @@ stateDiagram-v2
 
 - **首屏守卫与连接生命周期（`StartupGuard`）**：前端启动探测 `/api/health` 核验 `app === "agent-harness"`，识别 `PORT_CONFLICT`、多桌面窗口 `X-Harness-Parent-Pid` 冲突或 Sidecar 启动失败；连续 `NETWORK_ERROR` 超阈值进入离线诊断分层并保留重试与「退出应用」入口。
 - **双主题与终端联动**：支持 `dark`（暖炭黑）、`light`（暖纸白）、`system`（跟随系统）三态切换，首屏同步注入 `data-theme` 防闪烁；`xterm.js` 配色随主题动态更新而不重启 PTY，并提供「终端始终保持深色」偏好开关（`terminalForceDark`）。
-- **左侧栏与工作 Agent 别名**：支持折叠及拖拽调宽（`240px–420px`），展示「当前活跃工作区 → `1~4` 个可自由展开 `AgentTreeRow` + 最近工作区快速切换」与「可折叠任务队列」。Agent 别名按 `repo_root` 维度存于前端 `localStorage`（上限 32 字符），支持双击 / `F2` / 右键菜单原地重命名（带 `isComposing || keyCode === 229` CJK IME 守卫），不改后端 `agent_id` 主键；任务卡片对 `COMPLETED` 状态下的非致命 stderr `ERROR`/`401` 自动做琥珀色折叠提示。
-- **多终端分屏与保活**：宽屏支持 `1~4` 网格分屏及任意单窗格展开，窄窗（`1024×680`）自动或手动切换为 `SlotTabBar` 标签模式；非激活终端严格通过 CSS `hidden + inert` 保留节点挂载与 WebSocket 不断连，并支持 `11–16px` 终端字号调节。
+- **左侧多仓常驻树与工作 Agent 别名**：支持折叠及拖拽调宽（`240px–420px`），展示「全部常驻仓库树（每仓可独立展开 `1~4` 个 `AgentTreeRow`、显示状态点、后台待审红点与空闲关闭入口，并支持 `+ 打开仓库` 并列挂载）」与「当前聚焦仓库的可折叠任务队列」。Agent 别名按 `repo_root` 维度存于前端 `localStorage`（上限 32 字符），支持双击 / `F2` / 右键菜单原地重命名（带 CJK IME 守卫），不改后端 `agent_id` 主键；后台非聚焦仓触发高危审批时在顶栏显示全局待审提示条而不抢占键盘焦点，点击一键切仓审批。
+- **跨仓多终端分屏与保活**：宽屏支持聚焦仓 `1~4` 网格分屏及任意单窗格展开，窄窗（`1024×680`）自动或手动切换为 `SlotTabBar` 标签模式；按 `${workspaceId}:${agentId}` 懒挂载并通过 CSS `hidden + inert` 保持非聚焦仓活跃终端连接不断开，支持 `11–16px` 字号调节。
 - **右侧统一多标签检视面板（`RightInspectorPanel`）**：支持折叠及拖拽调宽（`320px–680px`），集成三个标签页：
   1. `文件预览`：支持主仓库 ↔ 各 `agent-N` Worktree 切换、目录树懒加载、行号代码视图、纯前端安全 Markdown 预览（禁用 `dangerouslySetInnerHTML`）、`.env*`/私钥文件名脱敏拦截、二进制/超大文件（>256KB 或 >2000 行）拦截，以及「复制路径」「插入路径到聚焦终端」。
   2. `变更 Diff`：展示 `A/M/D/R` 文件状态角标、增删统计、选中高亮与明确目标分支的合并/清理隔离区入口。

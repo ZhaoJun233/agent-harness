@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from models.schemas import AgentSlotState, ApprovalRequest, TaskSpec, WorkspaceInfo
+from models.workspaces import WorkspacesSnapshotResponse
 
 MAX_TERMINAL_DIM = 1000
 MAX_TERMINAL_INPUT_CHARS = 65_536
@@ -14,6 +15,7 @@ class AgentStatusEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["agent_status"] = "agent_status"
+    workspace_id: str = ""
     payload: AgentSlotState
 
 
@@ -21,6 +23,7 @@ class TaskUpdatedEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["task_updated"] = "task_updated"
+    workspace_id: str = ""
     payload: TaskSpec
 
 
@@ -34,6 +37,7 @@ class TaskDeletedEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["task_deleted"] = "task_deleted"
+    workspace_id: str = ""
     payload: TaskDeletedPayload
 
 
@@ -41,6 +45,7 @@ class ApprovalRequiredEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["approval_required"] = "approval_required"
+    workspace_id: str = ""
     payload: ApprovalRequest
 
 
@@ -48,6 +53,7 @@ class ApprovalResolvedEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["approval_resolved"] = "approval_resolved"
+    workspace_id: str = ""
     payload: ApprovalRequest
 
 
@@ -55,7 +61,15 @@ class WorkspaceChangedEvent(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["workspace_changed"] = "workspace_changed"
+    workspace_id: str = ""
     payload: WorkspaceInfo
+
+
+class WorkspacesChangedEvent(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    type: Literal["workspaces_changed"] = "workspaces_changed"
+    payload: WorkspacesSnapshotResponse
 
 
 WsEvent = Annotated[
@@ -64,7 +78,8 @@ WsEvent = Annotated[
     | TaskDeletedEvent
     | ApprovalRequiredEvent
     | ApprovalResolvedEvent
-    | WorkspaceChangedEvent,
+    | WorkspaceChangedEvent
+    | WorkspacesChangedEvent,
     Field(discriminator="type"),
 ]
 

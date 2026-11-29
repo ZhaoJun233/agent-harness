@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  type WorkspaceInfo,
+  WorkspaceInfoSchema,
+  WorkspacesSnapshotResponseSchema,
+} from "./workspaces";
+
+export { type WorkspaceInfo, WorkspaceInfoSchema };
 
 export const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 export const SafeIdSchema = z.string().regex(SAFE_ID_RE, "Invalid identifier format");
@@ -135,17 +142,6 @@ export const ApprovalRequestSchema = z
   .readonly();
 export type ApprovalRequest = z.infer<typeof ApprovalRequestSchema>;
 
-export const WorkspaceInfoSchema = z
-  .object({
-    repo_root: z.string(),
-    branch: z.string().nullable(),
-    head_commit: z.string().nullable(),
-    is_git_repo: z.boolean(),
-    recent_workspaces: z.array(z.string()).readonly(),
-  })
-  .readonly();
-export type WorkspaceInfo = z.infer<typeof WorkspaceInfoSchema>;
-
 export const DirectoryEntrySchema = z
   .object({
     name: z.string(),
@@ -168,18 +164,44 @@ export type CliPresetStatus = z.infer<typeof CliPresetStatusSchema>;
 
 export const WsEventSchema = z
   .discriminatedUnion("type", [
-    z.object({ type: z.literal("agent_status"), payload: AgentSlotStateSchema }),
-    z.object({ type: z.literal("task_updated"), payload: TaskSpecSchema }),
+    z.object({
+      type: z.literal("agent_status"),
+      workspace_id: z.string(),
+      payload: AgentSlotStateSchema,
+    }),
+    z.object({
+      type: z.literal("task_updated"),
+      workspace_id: z.string(),
+      payload: TaskSpecSchema,
+    }),
     z.object({
       type: z.literal("task_deleted"),
+      workspace_id: z.string(),
       payload: z.object({ task_id: z.string() }).readonly(),
     }),
-    z.object({ type: z.literal("approval_required"), payload: ApprovalRequestSchema }),
-    z.object({ type: z.literal("approval_resolved"), payload: ApprovalRequestSchema }),
-    z.object({ type: z.literal("workspace_changed"), payload: WorkspaceInfoSchema }),
+    z.object({
+      type: z.literal("approval_required"),
+      workspace_id: z.string(),
+      payload: ApprovalRequestSchema,
+    }),
+    z.object({
+      type: z.literal("approval_resolved"),
+      workspace_id: z.string(),
+      payload: ApprovalRequestSchema,
+    }),
+    z.object({
+      type: z.literal("workspace_changed"),
+      workspace_id: z.string(),
+      payload: WorkspaceInfoSchema,
+    }),
+    z.object({
+      type: z.literal("workspaces_changed"),
+      payload: WorkspacesSnapshotResponseSchema,
+    }),
   ])
   .readonly();
 export type WsEvent = z.infer<typeof WsEventSchema>;
+export type ScopedWsEvent = Exclude<WsEvent, { readonly type: "workspaces_changed" }>;
 
 export const TerminalClientFrameSchema = z
   .discriminatedUnion("type", [

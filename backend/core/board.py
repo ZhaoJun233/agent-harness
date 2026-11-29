@@ -7,7 +7,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from core.events import EventBus
+from core.events import EventPublisher
 from core.git_ops import run_git
 from core.lifecycle_guard import TaskLifecycleMutex
 from core.policy_rules import evaluate_command
@@ -42,7 +42,7 @@ class TaskBoardService:
         self,
         db: BlackboardDB,
         worktrees: WorktreeManager,
-        events: EventBus,
+        events: EventPublisher,
         lifecycle_or_active: TaskLifecycleMutex | Callable[[], frozenset[str]] | None = None,
     ) -> None:
         self._db = db

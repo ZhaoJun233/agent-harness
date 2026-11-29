@@ -5,8 +5,7 @@ import {
   readExpectedParentPid,
   readInitialSidecarState,
 } from "../services/apiErrors";
-import type { WorkspaceInfo } from "../types/protocol";
-import type { HealthResponse } from "../types/requests";
+import type { HealthResponse } from "../types/workspaces";
 
 export type BootPhase =
   | "connecting"
@@ -43,7 +42,7 @@ function resolveInitialBootPhase(initial: InitialSidecarState | null): BootPhase
 
 export function useHealthBootstrap(
   api: HarnessApiClient,
-  onReady: (workspace: WorkspaceInfo) => void,
+  onReady: (health: HealthResponse) => void,
   onInactive?: () => void,
 ): HealthBootstrapResult {
   const initialSidecar = readInitialSidecarState();
@@ -144,7 +143,7 @@ export function useHealthBootstrap(
           failOwnership(mismatch);
           return;
         }
-        onReadyRef.current(health.workspace);
+        onReadyRef.current(health);
         setBootPhase("ready");
       } catch (err) {
         handleProbeError(err);

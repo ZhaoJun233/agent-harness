@@ -13,6 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from core.git_ops import resolve_dependency_base, run_git
 from core.runtime import WorkspaceRuntime
+from core.workspace_registry import WorkspaceRegistry, get_session_or_404
 from db.blackboard import BlackboardDB
 from models.errors import ErrorCode, HarnessError
 from models.requests import CreateTaskRequest, TaskPatch
@@ -91,7 +92,7 @@ def test_s09_origin_allowlist_rejects_arbitrary_loopback_ports(tmp_path: Path) -
     with TestClient(prod_app) as prod_client:
         prod_5173 = Client.options(
             prod_client,
-            "/api/tasks",
+            "/api/workspaces",
             headers={
                 "Origin": "http://localhost:5173",
                 "Access-Control-Request-Method": "GET",
@@ -104,7 +105,7 @@ def test_s09_origin_allowlist_rejects_arbitrary_loopback_ports(tmp_path: Path) -
         for allowed in ("http://127.0.0.1:5173", "http://localhost:5173", "tauri://localhost"):
             res = Client.options(
                 client,
-                "/api/tasks",
+                "/api/workspaces",
                 headers={
                     "Origin": allowed,
                     "Access-Control-Request-Method": "GET",
@@ -116,7 +117,7 @@ def test_s09_origin_allowlist_rejects_arbitrary_loopback_ports(tmp_path: Path) -
         for blocked in ("http://127.0.0.1:9999", "http://localhost:3000", "null"):
             res = Client.options(
                 client,
-                "/api/tasks",
+                "/api/workspaces",
                 headers={
                     "Origin": blocked,
                     "Access-Control-Request-Method": "GET",
@@ -139,19 +140,22 @@ async def test_n02_core_merge_and_http_merge_both_reject_active_worktree(tmp_pat
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
     ):
-        rt: WorkspaceRuntime = app.state.runtime
-        task = await rt.board.create_task(CreateTaskRequest(title="busy", prompt="do work"))
-        wt = await rt.worktree.create_worktree(task.task_id)
+        reg: WorkspaceRegistry = app.state.registry
+        ws = reg.active_workspace_id
+        assert ws is not None
+        sess = get_session_or_404(reg, ws)
+        task = await sess.board.create_task(CreateTaskRequest(title="busy", prompt="do work"))
+        wt = await sess.worktree.create_worktree(task.task_id)
         async with BlackboardDB(repo / ".harness" / "blackboard.db") as db:
             await db.update_task(
                 task.task_id, TaskPatch(status=TaskStatus.RUNNING, worktree_id=wt.worktree_id)
             )
         with pytest.raises(HarnessError) as core_exc:
-            await rt.worktree.merge_worktree(task.task_id)
+            await sess.worktree.merge_worktree(task.task_id)
         assert core_exc.value.code == ErrorCode.CONFLICT
 
         http_res = await client.post(
-            f"/api/worktrees/{task.task_id}/merge",
+            f"/api/workspaces/{ws}/worktrees/{task.task_id}/merge",
             headers={"X-Harness-Client": "desktop-ui"},
         )
         assert http_res.status_code == 409

@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from core.events import EventBus
+from core.events import EventPublisher
 from core.git_ops import is_branch_merged_into_head, is_commit_ancestor
 from core.local_endpoint import DEFAULT_PORT
 from core.policy import PolicyProxy, PolicySubject
@@ -44,9 +44,10 @@ class OrchestratorDeps(BaseModel):
     worktrees: WorktreeManager
     hub: TerminalHub
     policy: PolicyProxy
-    events: EventBus
+    events: EventPublisher
     slots: SlotRegistry
     api_port: int = DEFAULT_PORT
+    workspace_id: str | None = None
 
 
 async def _evaluate_and_wait(
@@ -191,7 +192,7 @@ async def resolve_task_base_ref(
 
 
 async def defer_claimed_task(
-    db: BlackboardDB, events: EventBus, task: TaskSpec
+    db: BlackboardDB, events: EventPublisher, task: TaskSpec
 ) -> Literal["deferred"]:
     patch = TaskPatch(
         status=TaskStatus.PENDING,

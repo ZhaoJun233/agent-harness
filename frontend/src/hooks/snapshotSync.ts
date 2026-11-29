@@ -1,4 +1,11 @@
-import type { AgentSlotState, ApprovalRequest, TaskSpec, WsEvent } from "../types/protocol";
+import type {
+  AgentSlotState,
+  ApprovalRequest,
+  ScopedWsEvent,
+  TaskSpec,
+  WsEvent,
+} from "../types/protocol";
+import type { WorkspacesSnapshotResponse } from "../types/workspaces";
 import { upsertAgent, upsertApproval, upsertTask } from "./useWorkbenchLayout";
 
 export interface HarnessSnapshot {
@@ -19,40 +26,44 @@ export interface AgentsSnapshotPayload {
 }
 
 export interface WsEventDispatchers {
-  readonly onAgentStatus: (slot: AgentSlotState) => void;
-  readonly onTaskUpdated: (task: TaskSpec) => void;
-  readonly onTaskDeleted: (taskId: string) => void;
-  readonly onApprovalRequired: (req: ApprovalRequest) => void;
-  readonly onApprovalResolved: (requestId: string) => void;
+  readonly onAgentStatus: (slot: AgentSlotState, workspaceId: string) => void;
+  readonly onTaskUpdated: (task: TaskSpec, workspaceId: string) => void;
+  readonly onTaskDeleted: (taskId: string, workspaceId: string) => void;
+  readonly onApprovalRequired: (req: ApprovalRequest, workspaceId: string) => void;
+  readonly onApprovalResolved: (requestId: string, workspaceId: string) => void;
   readonly onWorkspaceChanged: (event: WsEvent & { type: "workspace_changed" }) => void;
+  readonly onWorkspacesChanged?: (snapshot: WorkspacesSnapshotResponse) => void;
 }
 
 export function dispatchWsEvent(event: WsEvent, d: WsEventDispatchers): void {
   switch (event.type) {
     case "agent_status":
-      d.onAgentStatus(event.payload);
+      d.onAgentStatus(event.payload, event.workspace_id);
       break;
     case "task_updated":
-      d.onTaskUpdated(event.payload);
+      d.onTaskUpdated(event.payload, event.workspace_id);
       break;
     case "task_deleted":
-      d.onTaskDeleted(event.payload.task_id);
+      d.onTaskDeleted(event.payload.task_id, event.workspace_id);
       break;
     case "approval_required":
-      d.onApprovalRequired(event.payload);
+      d.onApprovalRequired(event.payload, event.workspace_id);
       break;
     case "approval_resolved":
-      d.onApprovalResolved(event.payload.request_id);
+      d.onApprovalResolved(event.payload.request_id, event.workspace_id);
       break;
     case "workspace_changed":
       d.onWorkspaceChanged(event);
+      break;
+    case "workspaces_changed":
+      d.onWorkspacesChanged?.(event.payload);
       break;
   }
 }
 
 export function replayEventsOnSnapshot(
   snapshot: HarnessSnapshot,
-  events: readonly WsEvent[],
+  events: readonly ScopedWsEvent[],
 ): HarnessSnapshot {
   let tasks = snapshot.tasks;
   let agents = snapshot.agents;
@@ -94,7 +105,7 @@ export function replayAgentEvents(
 
 export function createSnapshotCoordinator() {
   let refreshEpoch = 0;
-  let refreshBuffer: WsEvent[] | null = null;
+  let refreshBuffer: ScopedWsEvent[] | null = null;
   let nextAgentSeq = 0;
   let appliedAgentSeq = 0;
   const agentBuffers = new Map<number, AgentSlotState[]>();
@@ -166,7 +177,7 @@ export function createSnapshotCoordinator() {
     pendingAgentBufferCount(): number {
       return agentBuffers.size;
     },
-    recordEvent(event: WsEvent): void {
+    recordEvent(event: ScopedWsEvent): void {
       if (event.type !== "workspace_changed" && refreshBuffer !== null) {
         refreshBuffer.push(event);
       }
@@ -178,3 +189,44 @@ export function createSnapshotCoordinator() {
     },
   };
 }
+
+export type SnapshotCoordinator = ReturnType<typeof createSnapshotCoordinator>;
+
+export function createWorkspaceSyncRegistry() {
+  const coordinators = new Map<string, SnapshotCoordinator>();
+
+  const get = (workspaceId: string): SnapshotCoordinator => {
+    let existing = coordinators.get(workspaceId);
+    if (!existing) {
+      existing = createSnapshotCoordinator();
+      coordinators.set(workspaceId, existing);
+    }
+    return existing;
+  };
+
+  return {
+    get,
+    has: (workspaceId: string): boolean => coordinators.has(workspaceId),
+    remove: (workspaceId: string): void => {
+      coordinators.delete(workspaceId);
+    },
+    retainOnly: (workspaceIds: Iterable<string>): void => {
+      const keep = new Set(workspaceIds);
+      for (const id of Array.from(coordinators.keys())) {
+        if (!keep.has(id)) coordinators.delete(id);
+      }
+    },
+    clear: (): void => {
+      coordinators.clear();
+    },
+    advanceAllAgentSeq: (): void => {
+      for (const coord of coordinators.values()) coord.advanceAgentSeq();
+    },
+    recordEvent: (event: WsEvent): void => {
+      if (event.type === "workspaces_changed") return;
+      get(event.workspace_id).recordEvent(event);
+    },
+  };
+}
+
+export type WorkspaceSyncRegistry = ReturnType<typeof createWorkspaceSyncRegistry>;

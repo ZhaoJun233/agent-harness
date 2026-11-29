@@ -14,10 +14,14 @@ export interface WorkbenchModalsProps {
 }
 
 export function WorkbenchModals({ state, actions, prefs, aliases }: WorkbenchModalsProps) {
-  const approvalBusy = Array.from(actions.busyKeys).some((key) => key.startsWith("approval-"));
+  const activeWsPrefix = state.activeWorkspaceId ? `${state.activeWorkspaceId}:` : "";
+  const approvalBusy =
+    activeWsPrefix.length > 0 &&
+    Array.from(actions.busyKeys).some((key) => key.startsWith(`${activeWsPrefix}approval-`));
   const taskSubmitting =
-    actions.isBusy("create-task") ||
-    Array.from(actions.busyKeys).some((k) => k.startsWith("retry-"));
+    actions.isScopedBusy("create-task") ||
+    (activeWsPrefix.length > 0 &&
+      Array.from(actions.busyKeys).some((k) => k.startsWith(`${activeWsPrefix}retry-`)));
 
   return (
     <>
@@ -37,10 +41,10 @@ export function WorkbenchModals({ state, actions, prefs, aliases }: WorkbenchMod
       <WorkspacePickerModal
         open={prefs.pickerOpen}
         initialPath={state.workspace?.repo_root}
-        switching={actions.isBusy("switch-workspace")}
+        switching={actions.isBusy("open-workspace")}
         onBrowse={actions.browseDirectory}
         onSelect={async (root) => {
-          const updated = await actions.switchWorkspace(root);
+          const updated = await actions.openWorkspace(root);
           if (updated) prefs.setPickerOpen(false);
         }}
         onClose={() => prefs.setPickerOpen(false)}
@@ -73,6 +77,7 @@ export function WorkbenchModals({ state, actions, prefs, aliases }: WorkbenchMod
       <CloseConfirmModal
         open={state.closeGuard.closeConfirmOpen}
         busy={state.closeGuard.forceClosing}
+        activeWorkspaces={state.closeGuard.activeWorkspaces}
         onCancel={state.closeGuard.cancelClose}
         onConfirmForceClose={state.closeGuard.confirmForceClose}
       />

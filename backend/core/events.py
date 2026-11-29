@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from typing import Protocol, runtime_checkable
 
-from models.ws import WsEvent
+from models.ws import WorkspacesChangedEvent, WsEvent
 
 EventListener = Callable[[str], Awaitable[None]]
 PUBLISH_TIMEOUT_SEC = 2.0
+
+
+@runtime_checkable
+class EventPublisher(Protocol):
+    async def publish(self, event: WsEvent) -> None: ...
 
 
 class EventBus:
@@ -52,3 +58,14 @@ class EventBus:
         for sub_id in stale:
             if sub_id is not None:
                 self._listeners.pop(sub_id, None)
+
+
+class ScopedEventBus:
+    def __init__(self, bus: EventPublisher, workspace_id: str) -> None:
+        self._bus = bus
+        self._workspace_id = workspace_id
+
+    async def publish(self, event: WsEvent) -> None:
+        if not isinstance(event, WorkspacesChangedEvent):
+            event = event.model_copy(update={"workspace_id": self._workspace_id})
+        await self._bus.publish(event)

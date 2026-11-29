@@ -19,6 +19,7 @@ from core.policy import PolicyProxy, PolicySubject
 from core.runtime import WorkspaceRuntime
 from core.slot_registry import SlotRegistry
 from core.terminal_hub import TerminalHub
+from core.workspace_registry import WorkspaceRegistry, get_session_or_404
 from core.worktree import WorktreeManager
 from db.blackboard import BlackboardDB
 from models.errors import ErrorCode, HarnessError
@@ -132,12 +133,15 @@ async def test_hook_overrides_spoofed_task_id_and_win32_access_denied(
 ) -> None:
     app = backend_main.create_app(tmp_path)
     async with app.router.lifespan_context(app):
-        rt: WorkspaceRuntime = app.state.runtime
-        other = await rt.board.create_task(CreateTaskRequest(title="t2", prompt="p2"))
+        reg: WorkspaceRegistry = app.state.registry
+        ws = reg.active_workspace_id
+        assert ws is not None
+        sess = get_session_or_404(reg, ws)
+        other = await sess.board.create_task(CreateTaskRequest(title="t2", prompt="p2"))
         subj = PolicySubject(agent_id="agent-2", task_id=other.task_id, workspace_root=tmp_path)
-        _, req = await rt.policy.evaluate(subj, "git push origin main", tmp_path)
+        _, req = await sess.policy.evaluate(subj, "git push origin main", tmp_path)
         assert req is not None
-        await rt.policy.resolve_approval(
+        await sess.policy.resolve_approval(
             req.request_id, ResolveApprovalRequest(approved=True, allow_task_similar=True)
         )
         pending_ready = asyncio.Event()
@@ -146,13 +150,13 @@ async def test_hook_overrides_spoofed_task_id_and_win32_access_denied(
             if '"approval_required"' in raw:
                 pending_ready.set()
 
-        unsub = rt.events.subscribe(_on_req)
+        unsub = reg.events.subscribe(_on_req)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             ui = {"X-Harness-Client": "desktop-ui"}
             cmd = f'"{sys.executable}" -c "import time; time.sleep(5)"'
             await client.post(
-                "/api/agents/agent-1/start",
+                f"/api/workspaces/{ws}/agents/agent-1/start",
                 headers=ui,
                 json={"preset_id": "custom", "custom_cmd": cmd},
             )
@@ -170,14 +174,14 @@ async def test_hook_overrides_spoofed_task_id_and_win32_access_denied(
                 )
             )
             await asyncio.wait_for(pending_ready.wait(), timeout=5.0)
-            pending_req = rt.policy.list_pending()[0]
+            pending_req = sess.policy.list_pending()[0]
             assert pending_req.task_id is None
-            await rt.policy.resolve_approval(
+            await sess.policy.resolve_approval(
                 pending_req.request_id, ResolveApprovalRequest(approved=False)
             )
             resp = await chk
             assert resp.status_code == 200 and resp.json()["allowed"] is False
-            await client.post("/api/agents/agent-1/kill", headers=ui)
+            await client.post(f"/api/workspaces/{ws}/agents/agent-1/kill", headers=ui)
         unsub()
 
     def _open_proc(*_args: object) -> int:

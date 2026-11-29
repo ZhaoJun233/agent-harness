@@ -11,8 +11,9 @@ from tests.test_architecture_fe_rust import parse_tsconfig_doc, resolve_effectiv
 
 from core.git_ops import create_snapshot_commit, resolve_dependency_base, run_git
 from core.worktree import WorktreeManager
-from models.requests import CreateTaskRequest, PolicyCheckRequest, SwitchWorkspaceRequest
+from models.requests import CreateTaskRequest, PolicyCheckRequest
 from models.schemas import OrchestratorConfig
+from models.workspaces import OpenWorkspaceRequest
 from models.ws import TerminalClientFrame
 
 
@@ -190,7 +191,7 @@ def test_request_bounds_and_architecture_gate_hardening(tmp_path: Path) -> None:
     for bad_fn in (
         lambda: PolicyCheckRequest(agent_id="agent-1", task_id="../x", command="ls", cwd="/repo"),
         lambda: CreateTaskRequest(title="ok", prompt="go", depends_on=("../bad",)),
-        lambda: SwitchWorkspaceRequest(repo_root="   "),
+        lambda: OpenWorkspaceRequest(repo_root="   "),
         lambda: OrchestratorConfig(task_timeout_sec=1e100),
         lambda: OrchestratorConfig(verify_timeout_sec=float("inf")),
         lambda: TypeAdapter(TerminalClientFrame).validate_json(

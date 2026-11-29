@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, createApiClient } from "../src/services/apiClient";
 
 const VALID_WORKSPACE = {
+  workspace_id: "ws-main123",
   repo_root: "E:\\item\\myAgent",
   is_git_repo: true,
   branch: "main",
@@ -33,8 +34,10 @@ describe("apiClient", () => {
       jsonResponse({
         status: "ok",
         app: "agent-harness",
-        workspace: VALID_WORKSPACE,
-        active_agents: 0,
+        workspaces_count: 1,
+        total_active_agents: 0,
+        active_workspace_id: "ws-main123",
+        active_workspace: VALID_WORKSPACE,
         parent_pid: null,
       }),
     );
@@ -46,8 +49,10 @@ describe("apiClient", () => {
       jsonResponse({
         status: "ok",
         app: "agent-harness",
-        workspace: VALID_WORKSPACE,
-        active_agents: 0,
+        workspaces_count: 1,
+        total_active_agents: 0,
+        active_workspace_id: "ws-main123",
+        active_workspace: VALID_WORKSPACE,
       }),
     );
     await expect(api.checkHealth()).rejects.toMatchObject({ code: "SCHEMA_ERROR" });
@@ -86,8 +91,9 @@ describe("apiClient", () => {
         active_agent_ids: [],
       }),
     );
-    await api.stopOrchestrator();
-    const [, init] = fetchMock.mock.calls[0] ?? [];
+    await api.stopOrchestrator("ws-main123");
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    expect(url).toBe("http://127.0.0.1:18420/api/workspaces/ws-main123/orchestrator/stop");
     const headers = new Headers(init?.headers);
     expect(headers.get("X-Harness-Client")).toBe("desktop-ui");
     expect(init?.body).toBeUndefined();
@@ -100,6 +106,6 @@ describe("apiClient", () => {
           });
         }),
     );
-    await expect(api.stopOrchestrator(15)).rejects.toBeInstanceOf(ApiError);
+    await expect(api.stopOrchestrator("ws-main123", 15)).rejects.toBeInstanceOf(ApiError);
   });
 });

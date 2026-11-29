@@ -1,36 +1,44 @@
-import { resolveAgentDisplayName } from "../hooks/useAgentAliases";
-import type { AgentSlotState, TaskSpec, WorkspaceInfo } from "../types/protocol";
-import { AgentTreeRow } from "./AgentTreeRow";
-import { ChevronIcon, FolderIcon } from "./Icons";
-import { repoDisplayName } from "./WorkspaceSwitcher";
+import { useState } from "react";
+import type { AgentSlotState, CliPresetId } from "../types/protocol";
+import { repoDisplayName, type WorkspaceSlice } from "../types/workspaces";
+import { ChevronIcon } from "./Icons";
+import { WorkspaceTreeNode } from "./WorkspaceTreeNode";
 
 export interface WorkspaceTreeProps {
-  readonly workspace: WorkspaceInfo | null;
-  readonly slots: readonly AgentSlotState[];
-  readonly tasks: readonly TaskSpec[];
-  readonly aliases: Readonly<Record<string, string>>;
+  readonly workspaceOrder: readonly string[];
+  readonly workspacesById: Readonly<Record<string, WorkspaceSlice>>;
+  readonly activeWorkspaceId: string | null;
+  readonly activeSlots: readonly AgentSlotState[];
+  readonly recentWorkspaces: readonly string[];
+  readonly defaultPreset: CliPresetId;
+  readonly aliasesByRepo: Readonly<Record<string, Readonly<Record<string, string>>>>;
   readonly filterQuery: string;
-  readonly expandedActiveTree: boolean;
   readonly expandedRecent: boolean;
   readonly expandedAgentIds: readonly string[];
   readonly focusedAgentId: string;
   readonly renamingAgentId: string | null;
   readonly busyKeys: ReadonlySet<string>;
-  readonly canStart: boolean;
-  readonly switchDisabled: boolean;
-  readonly onToggleActiveTree: () => void;
+  readonly presetReady: boolean;
+  readonly openingWorkspace: boolean;
   readonly onToggleRecent: () => void;
   readonly onToggleAgentExpand: (agentId: string) => void;
-  readonly onFocusAgent: (agentId: string) => void;
-  readonly onStartRename: (agentId: string) => void;
-  readonly onCommitRename: (agentId: string, nextName: string) => void;
+  readonly onFocusWorkspace: (workspaceId: string) => void;
+  readonly onCloseWorkspace: (workspaceId: string) => void;
+  readonly onOpenWorkspace: (repoRoot: string) => void;
+  readonly onOpenPicker: () => void;
+  readonly onFocusAgent: (workspaceId: string, agentId: string) => void;
+  readonly onStartRename: (workspaceId: string, agentId: string) => void;
+  readonly onCommitRename: (
+    agentId: string,
+    nextName: string,
+    targetRepoRoot?: string | null,
+  ) => void;
   readonly onCancelRename: () => void;
-  readonly onOpenMenu: (agentId: string, x: number, y: number) => void;
-  readonly onBrowseFiles: (slot: AgentSlotState) => void;
-  readonly onInspectDiff: (slot: AgentSlotState) => void;
-  readonly onStartAgent: (agentId: string) => void;
-  readonly onKillAgent: (agentId: string) => void;
-  readonly onSwitchWorkspace: (repoRoot: string) => void;
+  readonly onOpenMenu: (workspaceId: string, agentId: string, x: number, y: number) => void;
+  readonly onBrowseFiles: (workspaceId: string, slot: AgentSlotState) => void;
+  readonly onInspectDiff: (workspaceId: string, slot: AgentSlotState) => void;
+  readonly onStartAgent: (workspaceId: string, agentId: string) => void;
+  readonly onKillAgent: (workspaceId: string, agentId: string) => void;
 }
 
 function matchesQuery(value: string, query: string): boolean {
@@ -39,83 +47,88 @@ function matchesQuery(value: string, query: string): boolean {
 }
 
 export function WorkspaceTree(props: WorkspaceTreeProps) {
-  const { workspace, slots, tasks, aliases, filterQuery } = props;
+  const { workspaceOrder, workspacesById, activeWorkspaceId, recentWorkspaces, filterQuery } =
+    props;
+  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
   const query = filterQuery.trim();
-  const recentOthers = (workspace?.recent_workspaces ?? []).filter(
-    (item) => item !== workspace?.repo_root && matchesQuery(item, query),
+
+  const toggleWorkspaceExpand = (wsId: string): void => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(wsId)) next.delete(wsId);
+      else next.add(wsId);
+      return next;
+    });
+  };
+
+  const openRoots = new Set(
+    workspaceOrder.map((id) => workspacesById[id]?.summary.repo_root).filter(Boolean),
   );
-  const filteredSlots = slots.filter((slot) => {
-    const alias = resolveAgentDisplayName(slot.agent_id, aliases);
-    return (
-      matchesQuery(slot.agent_id, query) ||
-      matchesQuery(alias, query) ||
-      matchesQuery(slot.preset_id, query) ||
-      matchesQuery(workspace?.repo_root ?? "", query)
-    );
-  });
+  const recentOthers = recentWorkspaces.filter(
+    (item) => !openRoots.has(item) && matchesQuery(item, query),
+  );
 
   return (
     <section className="border-b border-[var(--border-hairline)] px-2.5 py-2">
-      <button
-        type="button"
-        aria-expanded={props.expandedActiveTree}
-        onClick={props.onToggleActiveTree}
-        className="flex w-full items-center justify-between gap-1.5 rounded-md px-1.5 py-1 text-left hover:bg-[var(--bg-elevated)]"
-      >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <ChevronIcon
-            className={`h-3 w-3 text-[var(--text-muted)] transition-transform ${
-              props.expandedActiveTree ? "rotate-90" : ""
-            }`}
-          />
-          <FolderIcon className="h-3.5 w-3.5 text-[var(--state-running)]" />
-          <span className="truncate text-xs font-semibold text-[var(--text-primary)]">
-            {workspace ? repoDisplayName(workspace.repo_root) : "当前工作区"}
-          </span>
-        </div>
-        <span className="shrink-0 font-mono text-3xs text-[var(--text-muted)] tabular-nums">
-          {filteredSlots.length}/{slots.length}
+      <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+        <span className="text-2xs font-semibold tracking-wide text-[var(--text-secondary)]">
+          工作区 ({workspaceOrder.length})
         </span>
-      </button>
+        <button
+          type="button"
+          disabled={props.openingWorkspace}
+          onClick={props.onOpenPicker}
+          className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-3xs font-medium text-[var(--text-primary)] transition hover:border-[var(--state-running)] disabled:opacity-45"
+        >
+          + 打开仓库
+        </button>
+      </div>
 
-      {props.expandedActiveTree && (
-        <div role="tree" aria-label="活跃工作区智能体" className="mt-1.5 space-y-1 pl-1">
-          {filteredSlots.map((slot) => {
-            const task = slot.current_task_id
-              ? (tasks.find((t) => t.task_id === slot.current_task_id) ?? null)
-              : null;
-            return (
-              <AgentTreeRow
-                key={slot.agent_id}
-                slot={slot}
-                task={task}
-                aliases={aliases}
-                focused={props.focusedAgentId === slot.agent_id}
-                expanded={props.expandedAgentIds.includes(slot.agent_id)}
-                editing={props.renamingAgentId === slot.agent_id}
-                busy={
-                  props.busyKeys.has(`start-${slot.agent_id}`) ||
-                  props.busyKeys.has(`kill-${slot.agent_id}`)
-                }
-                canStart={props.canStart}
-                onFocus={props.onFocusAgent}
-                onToggleExpand={props.onToggleAgentExpand}
-                onStartRename={props.onStartRename}
-                onCommitRename={props.onCommitRename}
-                onCancelRename={props.onCancelRename}
-                onOpenMenu={props.onOpenMenu}
-                onBrowseFiles={props.onBrowseFiles}
-                onInspectDiff={props.onInspectDiff}
-                onStart={props.onStartAgent}
-                onKill={props.onKillAgent}
-              />
-            );
-          })}
-          {filteredSlots.length === 0 && (
-            <p className="px-2 py-1.5 text-2xs text-[var(--text-muted)]">无匹配的 Agent 槽位</p>
-          )}
-        </div>
-      )}
+      <div className="space-y-1">
+        {workspaceOrder.map((wsId) => {
+          const slice = workspacesById[wsId];
+          if (!slice) return null;
+          const isActive = wsId === activeWorkspaceId;
+          const repoAliases = Object.hasOwn(props.aliasesByRepo, slice.summary.repo_root)
+            ? (props.aliasesByRepo[slice.summary.repo_root] ?? {})
+            : {};
+          return (
+            <WorkspaceTreeNode
+              key={wsId}
+              slice={slice}
+              isActive={isActive}
+              expanded={!collapsedIds.has(wsId)}
+              filterQuery={filterQuery}
+              activeSlots={isActive ? props.activeSlots : undefined}
+              defaultPreset={props.defaultPreset}
+              aliases={repoAliases}
+              expandedAgentIds={props.expandedAgentIds}
+              focusedAgentId={props.focusedAgentId}
+              renamingAgentId={props.renamingAgentId}
+              busyKeys={props.busyKeys}
+              presetReady={props.presetReady}
+              onToggleExpand={toggleWorkspaceExpand}
+              onFocusWorkspace={props.onFocusWorkspace}
+              onCloseWorkspace={props.onCloseWorkspace}
+              onToggleAgentExpand={props.onToggleAgentExpand}
+              onFocusAgent={props.onFocusAgent}
+              onStartRename={props.onStartRename}
+              onCommitRename={props.onCommitRename}
+              onCancelRename={props.onCancelRename}
+              onOpenMenu={props.onOpenMenu}
+              onBrowseFiles={props.onBrowseFiles}
+              onInspectDiff={props.onInspectDiff}
+              onStartAgent={props.onStartAgent}
+              onKillAgent={props.onKillAgent}
+            />
+          );
+        })}
+        {workspaceOrder.length === 0 && (
+          <p className="px-2 py-2 text-center text-2xs text-[var(--text-muted)]">
+            暂未打开仓库，点击「+ 打开仓库」挂载工作区。
+          </p>
+        )}
+      </div>
 
       {recentOthers.length > 0 && (
         <div className="mt-2 border-t border-[var(--border-hairline)] pt-1.5">
@@ -144,9 +157,9 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
                 <button
                   key={repo}
                   type="button"
-                  disabled={props.switchDisabled}
-                  title={props.switchDisabled ? "有运行中任务时禁止切换仓库" : repo}
-                  onClick={() => props.onSwitchWorkspace(repo)}
+                  disabled={props.openingWorkspace}
+                  title={`挂载打开 ${repo}`}
+                  onClick={() => props.onOpenWorkspace(repo)}
                   className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <span className="truncate">{repoDisplayName(repo)}</span>

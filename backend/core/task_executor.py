@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from core.events import EventBus
+from core.events import EventPublisher
 from core.exec_gate import (
     defer_claimed_task,
     gate_custom_command,
@@ -49,21 +49,13 @@ class TaskExecContext(BaseModel):
 
     db: BlackboardDB
     worktrees: WorktreeManager
-    events: EventBus
+    events: EventPublisher
     hub: TerminalHub
     policy: PolicyProxy
     api_port: int
     register_runner: Callable[[str, PtyRunner | None, PtyRunner | None], None]
     update_slot: Callable[[AgentSlotState], Awaitable[None]]
-
-
-async def _emit_slot(
-    ctx: TaskExecContext,
-    agent_id: str,
-    status: AgentStatus,
-    meta: tuple[CliPresetId, str | None, str | None, int | None],
-) -> None:
-    await emit_task_slot(ctx.update_slot, agent_id, status, meta)
+    workspace_id: str | None = None
 
 
 async def _run_round(
@@ -80,12 +72,14 @@ async def _run_round(
     )
     label = "Auto-Fix" if round_num > 1 else "Initial"
     await append_round_banner(ctx.worktrees.repo_root, task.task_id, round_num, label)
+    opts = PromptOptions(
+        task_id=task.task_id,
+        prompt_file=prompt_file,
+        custom_cmd=config.custom_cmd,
+        workspace_id=ctx.workspace_id,
+    )
     launch = await asyncio.to_thread(
-        build_launch_spec,
-        config.preset_id,
-        agent_id,
-        PromptOptions(task_id=task.task_id, prompt_file=prompt_file, custom_cmd=config.custom_cmd),
-        ctx.api_port,
+        build_launch_spec, config.preset_id, agent_id, opts, ctx.api_port
     )
     runner = PtyRunner()
     ctx.register_runner(agent_id, runner, None)
@@ -117,7 +111,7 @@ async def _run_round(
         verifying = await ctx.db.update_task(task.task_id, TaskPatch(status=TaskStatus.VERIFYING))
         await ctx.events.publish(TaskUpdatedEvent(payload=verifying))
         meta = (config.preset_id, task.task_id, wt.worktree_path, runner.pid)
-        await _emit_slot(ctx, agent_id, AgentStatus.VERIFYING, meta)
+        await emit_task_slot(ctx.update_slot, agent_id, AgentStatus.VERIFYING, meta)
         return True
 
     async def _on_spawned(pid: int | None) -> None:
@@ -125,7 +119,7 @@ async def _run_round(
             resumed = await ctx.db.update_task(task.task_id, TaskPatch(status=TaskStatus.RUNNING))
             await ctx.events.publish(TaskUpdatedEvent(payload=resumed))
         meta = (config.preset_id, task.task_id, wt.worktree_path, pid)
-        await _emit_slot(ctx, agent_id, AgentStatus.RUNNING, meta)
+        await emit_task_slot(ctx.update_slot, agent_id, AgentStatus.RUNNING, meta)
 
     if config.preset_id == CliPresetId.CUSTOM:
         allowed, reason = await gate_custom_command(
@@ -160,9 +154,8 @@ async def _finalize_task(
         msg = f"chore(harness): complete task {task.task_id}"
         async with ctx.worktrees.repo_lock:
             snap_sha = await create_snapshot_commit(Path(wt.worktree_path), msg, wt.grafted_paths)
-    status = TaskStatus.COMPLETED if ok else TaskStatus.FAILED
     patch = TaskPatch(
-        status=status,
+        status=TaskStatus.COMPLETED if ok else TaskStatus.FAILED,
         snapshot_commit=snap_sha if ok else None,
         summary_result=detail,
     )
@@ -229,7 +222,7 @@ async def execute_claimed_task(
         wt_persisted = True
         await ctx.events.publish(TaskUpdatedEvent(payload=active))
         meta = (config.preset_id, task.task_id, wt.worktree_path, None)
-        await _emit_slot(ctx, agent_id, AgentStatus.RUNNING, meta)
+        await emit_task_slot(ctx.update_slot, agent_id, AgentStatus.RUNNING, meta)
         outcome = await _execute_rounds(ctx, agent_id, active, wt, config)
         settled = True
         return outcome

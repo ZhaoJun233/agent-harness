@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
@@ -15,8 +15,8 @@ from models.schemas import (
     RiskLevel,
     SafeIdStr,
     TaskStatus,
-    WorkspaceInfo,
 )
+from models.workspaces import HealthResponse as HealthResponse
 
 MAX_PATH_STR_LEN = 4096
 MAX_TITLE_LEN = 200
@@ -50,16 +50,6 @@ class TaskPatch(BaseModel):
     summary_result: str | None = None
 
 
-class HealthResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    status: Literal["ok"] = "ok"
-    app: Literal["agent-harness"] = "agent-harness"
-    workspace: WorkspaceInfo
-    active_agents: int = 0
-    parent_pid: int | None = None
-
-
 class DirectoryBrowseResponse(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -67,12 +57,6 @@ class DirectoryBrowseResponse(BaseModel):
     parent_path: str | None = None
     drives: tuple[str, ...] = ()
     entries: tuple[DirectoryEntry, ...] = ()
-
-
-class SwitchWorkspaceRequest(BaseModel):
-    model_config = ConfigDict(frozen=True)
-
-    repo_root: Annotated[NonBlankStr, Field(max_length=MAX_PATH_STR_LEN)]
 
 
 class CreateTaskRequest(BaseModel):
@@ -175,6 +159,7 @@ class ResolveApprovalRequest(BaseModel):
 class PolicyCheckRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    workspace_id: OptionalSafeId = None
     agent_id: AgentIdStr
     task_id: OptionalSafeId = None
     command: Annotated[NonBlankStr, Field(max_length=MAX_CMD_LEN)]

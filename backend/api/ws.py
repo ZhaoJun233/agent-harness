@@ -1,4 +1,4 @@
-"""WebSocket 全局事件广播通道（/ws/events）与真实终端双向流通道（/ws/terminal/{agent_id}）。"""
+"""WebSocket 全局事件广播通道（/ws/events）与多仓终端双向流通道。"""
 
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ from contextlib import suppress
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from pydantic import TypeAdapter, ValidationError
 
-from api.deps import get_events, get_terminal_hub
 from api.security import verify_ws_origin
 from core.terminal_hub import TerminalHub
+from core.workspace_registry import WorkspaceRegistry, get_session_or_404
+from models.errors import HarnessError
 from models.schemas import SAFE_ID_PATTERN
 from models.ws import TerminalClientFrame, TerminalInputFrame
 
@@ -58,23 +59,29 @@ async def _run_bidirectional_ws(
     websocket: WebSocket,
     sender_task: asyncio.Task[None],
     on_message: Callable[[str], Awaitable[None]] | None = None,
+    closed_event: asyncio.Event | None = None,
 ) -> None:
     recv_task = asyncio.create_task(_recv_text_loop(websocket, on_message))
+    close_task = asyncio.create_task(closed_event.wait()) if closed_event is not None else None
+    all_tasks: list[asyncio.Task[object]] = [recv_task, sender_task]
+    if close_task is not None:
+        all_tasks.append(close_task)
     try:
-        _, pending = await asyncio.wait(
-            {recv_task, sender_task}, return_when=asyncio.FIRST_COMPLETED
-        )
+        done, pending = await asyncio.wait(all_tasks, return_when=asyncio.FIRST_COMPLETED)
+        if close_task is not None and close_task in done:
+            with suppress(Exception):
+                await websocket.close(code=status.WS_1000_NORMAL_CLOSURE, reason="Workspace closed")
         for task in pending:
             task.cancel()
-        for task in (recv_task, sender_task):
+        for task in all_tasks:
             with suppress(asyncio.CancelledError, WebSocketDisconnect, TimeoutError, RuntimeError):
                 await task
     except BaseException:
-        for task in (recv_task, sender_task):
+        for task in all_tasks:
             if not task.done():
                 task.cancel()
         with suppress(BaseException):
-            await asyncio.gather(recv_task, sender_task, return_exceptions=True)
+            await asyncio.gather(*all_tasks, return_exceptions=True)
         raise
 
 
@@ -83,7 +90,8 @@ async def ws_events(websocket: WebSocket) -> None:
     if not await verify_ws_origin(websocket):
         return
     await websocket.accept()
-    events = get_events(websocket.app.state.runtime)
+    registry: WorkspaceRegistry = websocket.app.state.registry
+    events = registry.events
     queue: asyncio.Queue[str] = asyncio.Queue(maxsize=EVENT_QUEUE_MAX)
 
     async def _listener(payload: str) -> None:
@@ -108,15 +116,26 @@ async def _dispatch_terminal_frame(hub: TerminalHub, agent_id: str, raw_msg: str
         await hub.resize(agent_id, frame.cols, frame.rows)
 
 
-@router.websocket("/ws/terminal/{agent_id}")
-async def ws_terminal(websocket: WebSocket, agent_id: str) -> None:
+@router.websocket("/ws/terminal/{workspace_id}/{agent_id}")
+async def ws_terminal(websocket: WebSocket, workspace_id: str, agent_id: str) -> None:
     if not await verify_ws_origin(websocket):
         return
-    if not SAFE_AGENT_ID_RE.fullmatch(agent_id):
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid agent_id")
+    if not SAFE_AGENT_ID_RE.fullmatch(workspace_id) or not SAFE_AGENT_ID_RE.fullmatch(agent_id):
+        await websocket.close(
+            code=status.WS_1008_POLICY_VIOLATION, reason="Invalid workspace_id or agent_id"
+        )
+        return
+    registry: WorkspaceRegistry = websocket.app.state.registry
+    try:
+        session = get_session_or_404(registry, workspace_id)
+    except HarnessError:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Unknown workspace")
+        return
+    hub = session.terminal_hub
+    if session.drain_gate.is_draining or hub.closed_event.is_set():
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Workspace is closing")
         return
     await websocket.accept()
-    hub = get_terminal_hub(websocket.app.state.runtime)
     queue: asyncio.Queue[str] = asyncio.Queue(maxsize=TERM_QUEUE_MAX)
 
     async def _listener(chunk: str) -> None:
@@ -132,7 +151,7 @@ async def ws_terminal(websocket: WebSocket, agent_id: str) -> None:
         async def _on_frame(raw_msg: str) -> None:
             await _dispatch_terminal_frame(hub, agent_id, raw_msg)
 
-        await _run_bidirectional_ws(websocket, sender_task, _on_frame)
+        await _run_bidirectional_ws(websocket, sender_task, _on_frame, hub.closed_event)
     except (WebSocketDisconnect, TimeoutError, RuntimeError):
         pass
     finally:

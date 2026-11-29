@@ -97,17 +97,18 @@ async def test_hook_header_isolation_and_blocked_verify_cmd(tmp_path: Path) -> N
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
     ):
+        ws = (await client.get("/api/health")).json()["active_workspace_id"]
         for method, url in (
-            ("GET", "/api/approvals"),
-            ("GET", "/api/tasks"),
-            ("POST", "/api/worktrees/t1/merge"),
-            ("POST", "/api/agents/agent-1/start"),
+            ("GET", f"/api/workspaces/{ws}/approvals"),
+            ("GET", f"/api/workspaces/{ws}/tasks"),
+            ("POST", f"/api/workspaces/{ws}/worktrees/t1/merge"),
+            ("POST", f"/api/workspaces/{ws}/agents/agent-1/start"),
         ):
             res = await client.request(method, url, headers=hook_headers)
             assert res.status_code == 403
 
         bad_task = await client.post(
-            "/api/tasks",
+            f"/api/workspaces/{ws}/tasks",
             headers=ui_headers,
             json={"title": "Bad Verify", "prompt": "hi", "verify_cmd": "rm -rf /"},
         )
@@ -128,11 +129,11 @@ async def test_hook_header_isolation_and_blocked_verify_cmd(tmp_path: Path) -> N
             )
         )
         await asyncio.sleep(0.05)
-        pending = (await client.get("/api/approvals", headers=ui_headers)).json()
+        pending = (await client.get(f"/api/workspaces/{ws}/approvals", headers=ui_headers)).json()
         assert len(pending) == 1
         assert pending[0]["action_type"] == "outside_workspace"
         await client.post(
-            f"/api/approvals/{pending[0]['request_id']}",
+            f"/api/workspaces/{ws}/approvals/{pending[0]['request_id']}",
             headers=ui_headers,
             json={"approved": False},
         )

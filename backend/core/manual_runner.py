@@ -29,6 +29,7 @@ class ManualSlotContext(BaseModel):
     api_port: int
     register_runner: Callable[[str, PtyRunner | None, PtyRunner | None], None]
     emit_slot: Callable[[AgentSlotState], Awaitable[None]]
+    workspace_id: str | None = None
 
 
 def _manual_succeeded(res: PtyRunResult, has_verify: bool) -> bool:
@@ -102,7 +103,7 @@ async def run_manual_slot(
             build_launch_spec,
             req.preset_id,
             agent_id,
-            PromptOptions(custom_cmd=req.custom_cmd),
+            PromptOptions(custom_cmd=req.custom_cmd, workspace_id=ctx.workspace_id),
             ctx.api_port,
         )
         ctx.register_runner(agent_id, runner, None)
@@ -202,11 +203,11 @@ async def run_manual_slot(
 
 
 def make_manual_ctx(
-    deps: tuple[WorktreeManager, TerminalHub, PolicyProxy, int],
+    deps: tuple[WorktreeManager, TerminalHub, PolicyProxy, int, str | None],
     register_runner: Callable[[str, PtyRunner | None, PtyRunner | None], None],
     emit_slot: Callable[[AgentSlotState], Awaitable[None]],
 ) -> ManualSlotContext:
-    worktrees, hub, policy, api_port = deps
+    worktrees, hub, policy, api_port, workspace_id = deps
     return ManualSlotContext(
         worktrees=worktrees,
         hub=hub,
@@ -214,6 +215,7 @@ def make_manual_ctx(
         api_port=api_port,
         register_runner=register_runner,
         emit_slot=emit_slot,
+        workspace_id=workspace_id,
     )
 
 

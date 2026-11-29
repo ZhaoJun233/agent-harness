@@ -63,9 +63,11 @@ async def test_workspace_files_listing_preview_redaction_and_truncation(tmp_path
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
     ):
-        assert (await client.get("/api/workspace/files")).status_code == 403
+        ws = (await client.get("/api/health")).json()["active_workspace_id"]
+        files_url, file_url = f"/api/workspaces/{ws}/files", f"/api/workspaces/{ws}/file"
+        assert (await client.get(files_url)).status_code == 403
 
-        root_res = await client.get("/api/workspace/files", headers=DESKTOP_HEADERS)
+        root_res = await client.get(files_url, headers=DESKTOP_HEADERS)
         assert root_res.status_code == 200
         entries = {item["name"]: item for item in root_res.json()["entries"]}
         assert entries["src"]["is_dir"] is True
@@ -78,61 +80,51 @@ async def test_workspace_files_listing_preview_redaction_and_truncation(tmp_path
         if inner_sym:
             assert entries["safe.txt"]["is_sensitive"] is True
 
-        md_res = await client.get(
-            "/api/workspace/file", params={"path": "README.md"}, headers=DESKTOP_HEADERS
-        )
+        md_res = await client.get(file_url, params={"path": "README.md"}, headers=DESKTOP_HEADERS)
         assert md_res.status_code == 200
         assert md_res.json()["language_hint"] == "markdown"
         assert "# Demo" in md_res.json()["content"]
 
         for sensitive_path in (".env", ".env.local", "server.key", "id_ecdsa.pub", "id_dsa.bak"):
             sec_res = await client.get(
-                "/api/workspace/file",
-                params={"path": sensitive_path},
-                headers=DESKTOP_HEADERS,
+                file_url, params={"path": sensitive_path}, headers=DESKTOP_HEADERS
             )
-            assert sec_res.status_code == 200
             body = sec_res.json()
-            assert body["redacted"] is True
-            assert body["content"] is None
+            assert (
+                sec_res.status_code == 200 and body["redacted"] is True and body["content"] is None
+            )
 
         if inner_sym:
             sym_env = await client.get(
-                "/api/workspace/file", params={"path": "safe.txt"}, headers=DESKTOP_HEADERS
+                file_url, params={"path": "safe.txt"}, headers=DESKTOP_HEADERS
             )
-            assert sym_env.status_code == 200
-            assert sym_env.json()["redacted"] is True
+            assert sym_env.status_code == 200 and sym_env.json()["redacted"] is True
             assert sym_env.json()["content"] is None
 
-        bin_res = await client.get(
-            "/api/workspace/file", params={"path": "blob.bin"}, headers=DESKTOP_HEADERS
-        )
-        assert bin_res.status_code == 200
-        assert bin_res.json()["is_binary"] is True
+        bin_res = await client.get(file_url, params={"path": "blob.bin"}, headers=DESKTOP_HEADERS)
+        assert bin_res.status_code == 200 and bin_res.json()["is_binary"] is True
         assert bin_res.json()["content"] is None
 
         bytes_res = await client.get(
-            "/api/workspace/file", params={"path": "huge_bytes.txt"}, headers=DESKTOP_HEADERS
+            file_url, params={"path": "huge_bytes.txt"}, headers=DESKTOP_HEADERS
         )
         assert bytes_res.status_code == 200
         assert bytes_res.json()["truncated"] is True
 
         lines_res = await client.get(
-            "/api/workspace/file", params={"path": "huge_lines.txt"}, headers=DESKTOP_HEADERS
+            file_url, params={"path": "huge_lines.txt"}, headers=DESKTOP_HEADERS
         )
         assert lines_res.status_code == 200
         assert lines_res.json()["truncated"] is True
         assert lines_res.json()["line_count"] == 2000
 
         for bad_path in ("../outside.txt", "C:/Windows/System32", "/etc/passwd"):
-            err_res = await client.get(
-                "/api/workspace/file", params={"path": bad_path}, headers=DESKTOP_HEADERS
-            )
+            err_res = await client.get(file_url, params={"path": bad_path}, headers=DESKTOP_HEADERS)
             assert err_res.status_code in (400, 403)
 
         if symlink_made:
             sym_res = await client.get(
-                "/api/workspace/file", params={"path": "escape.txt"}, headers=DESKTOP_HEADERS
+                file_url, params={"path": "escape.txt"}, headers=DESKTOP_HEADERS
             )
             assert sym_res.status_code == 403
 
@@ -146,9 +138,10 @@ async def test_workspace_files_blocks_git_and_harness_dirs(tmp_path: Path) -> No
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
     ):
+        ws = (await client.get("/api/health")).json()["active_workspace_id"]
         for blocked in (".git/config", ".GIT/HEAD", ".harness/prompts/x.md"):
             res = await client.get(
-                "/api/workspace/file", params={"path": blocked}, headers=DESKTOP_HEADERS
+                f"/api/workspaces/{ws}/file", params={"path": blocked}, headers=DESKTOP_HEADERS
             )
             assert res.status_code == 403
 
@@ -170,8 +163,10 @@ async def test_workspace_files_worktree_resolution(tmp_path: Path) -> None:
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
     ):
+        ws = (await client.get("/api/health")).json()["active_workspace_id"]
+        files_url, file_url = f"/api/workspaces/{ws}/files", f"/api/workspaces/{ws}/file"
         wt_files = await client.get(
-            "/api/workspace/files",
+            files_url,
             params={"worktree_id": "wt-preview"},
             headers=DESKTOP_HEADERS,
         )
@@ -180,7 +175,7 @@ async def test_workspace_files_worktree_resolution(tmp_path: Path) -> None:
         assert "wt_only.ts" in names
 
         wt_file = await client.get(
-            "/api/workspace/file",
+            file_url,
             params={"path": "wt_only.ts", "worktree_id": "wt-preview"},
             headers=DESKTOP_HEADERS,
         )
@@ -189,7 +184,7 @@ async def test_workspace_files_worktree_resolution(tmp_path: Path) -> None:
         assert "wt = 1" in wt_file.json()["content"]
 
         missing_wt = await client.get(
-            "/api/workspace/files",
+            files_url,
             params={"worktree_id": "wt-missing"},
             headers=DESKTOP_HEADERS,
         )
@@ -211,24 +206,26 @@ async def test_workspace_files_symlink_loop_and_sensitive_link_name(tmp_path: Pa
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
     ):
+        ws = (await client.get("/api/health")).json()["active_workspace_id"]
+        files_url, file_url = f"/api/workspaces/{ws}/files", f"/api/workspaces/{ws}/file"
         if loop_ab and loop_ba:
-            list_res = await client.get("/api/workspace/files", headers=DESKTOP_HEADERS)
+            list_res = await client.get(files_url, headers=DESKTOP_HEADERS)
             assert list_res.status_code == 200
             names = {item["name"] for item in list_res.json()["entries"]}
             assert "loop_a" not in names
             assert "loop_b" not in names
             loop_res = await client.get(
-                "/api/workspace/file", params={"path": "loop_a"}, headers=DESKTOP_HEADERS
+                file_url, params={"path": "loop_a"}, headers=DESKTOP_HEADERS
             )
             assert loop_res.status_code == 404
 
         if sens_alias:
-            list_res = await client.get("/api/workspace/files", headers=DESKTOP_HEADERS)
+            list_res = await client.get(files_url, headers=DESKTOP_HEADERS)
             assert list_res.status_code == 200
             entries = {item["name"]: item for item in list_res.json()["entries"]}
             assert entries[".env.alias"]["is_sensitive"] is True
             alias_res = await client.get(
-                "/api/workspace/file", params={"path": ".env.alias"}, headers=DESKTOP_HEADERS
+                file_url, params={"path": ".env.alias"}, headers=DESKTOP_HEADERS
             )
             assert alias_res.status_code == 200
             assert alias_res.json()["redacted"] is True

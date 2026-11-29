@@ -22,6 +22,7 @@ from api.deps import get_worktree_ops
 from core.git_ops import run_git
 from core.recent_store import load_recent_workspaces
 from core.runtime import WorkspaceRuntime
+from core.workspace_registry import WorkspaceRegistry, get_session_or_404
 from core.worktree_service import WorktreeService
 from db.blackboard import BlackboardDB
 from models.requests import CreateTaskRequest, RetryTaskRequest
@@ -179,14 +180,18 @@ async def test_s15_ownership_headers_ws_and_narrow_dep(tmp_path: Path) -> None:
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1") as client,
     ):
-        assert isinstance(get_worktree_ops(app.state.runtime), WorktreeService)
+        reg: WorkspaceRegistry = app.state.registry
+        ws = reg.active_workspace_id
+        assert ws is not None
+        sess = get_session_or_404(reg, ws)
+        assert isinstance(get_worktree_ops(sess), WorktreeService)
         mismatch = {"X-Harness-Client": "desktop-ui", "X-Harness-Parent-Pid": "8888"}
         bad_post = await client.post(
-            "/api/tasks", json={"title": "x", "prompt": "y"}, headers=mismatch
+            f"/api/workspaces/{ws}/tasks", json={"title": "x", "prompt": "y"}, headers=mismatch
         )
         assert bad_post.status_code == 409
         ok_list = await client.get(
-            "/api/tasks",
+            f"/api/workspaces/{ws}/tasks",
             headers={"X-Harness-Client": "desktop-ui", "X-Harness-Parent-Pid": "7777"},
         )
         assert ok_list.status_code == 200 and ok_list.json() == []

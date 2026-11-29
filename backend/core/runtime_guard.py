@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Protocol
 
-from core.events import EventBus
+from core.events import EventPublisher
 from core.policy import PolicyProxy
 from core.recent_store import merge_recent_workspaces
 from core.terminal_hub import TerminalHub
@@ -33,7 +33,7 @@ class _StoppableOrch(Protocol):
 
 class _ClearablePolicy(Protocol):
     async def clear_scope(
-        self, task_id: str | None = None, agent_id: str | None = None
+        self, task_id: str | None = None, agent_id: str | None = None, close: bool = False
     ) -> None: ...
 
 
@@ -52,7 +52,7 @@ def merge_recent_snapshot(active: str, items: list[str], current: list[str]) -> 
 async def build_runtime_bundle(
     effective_root: Path,
     api_port: int,
-    core_deps: tuple[EventBus, TerminalHub, PolicyProxy],
+    core_deps: tuple[EventPublisher, TerminalHub, PolicyProxy],
     recent_callbacks: tuple[tuple[str, ...], Callable[[], list[str]]],
     publish_workspace: Callable[[WorktreeManager, WorkspaceInfo], Coroutine[object, object, None]],
 ) -> WorkspaceBundle:
@@ -132,6 +132,10 @@ class RequestDrainGate:
     def active_count(self) -> int:
         return self._active
 
+    @property
+    def is_draining(self) -> bool:
+        return self._draining
+
     def begin_drain(self) -> None:
         self._draining = True
 
@@ -141,7 +145,7 @@ class RequestDrainGate:
     @asynccontextmanager
     async def track(self) -> AsyncGenerator[None, None]:
         if self._draining:
-            raise HarnessError(ErrorCode.CONFLICT, "Workspace switch in progress", HTTP_CONFLICT)
+            raise HarnessError(ErrorCode.CONFLICT, "Workspace operation in progress", HTTP_CONFLICT)
         self._active += 1
         self._idle_event.clear()
         try:

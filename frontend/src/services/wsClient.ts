@@ -152,6 +152,7 @@ export function createEventsSocket(options: EventsSocketOptions): { readonly dis
 
 export interface TerminalSocketOptions {
   readonly baseUrl?: string;
+  readonly workspaceId: string;
   readonly agentId: string;
   readonly onData: (chunk: string) => void;
   readonly onStatusChange?: (status: WsConnectionState) => void;
@@ -166,9 +167,9 @@ export interface TerminalSocketHandle {
 }
 
 export function createTerminalSocket(options: TerminalSocketOptions): TerminalSocketHandle {
-  const wsUrl = appendOwnershipQuery(
-    `${toWsBaseUrl(options.baseUrl ?? DEFAULT_API_BASE_URL)}/ws/terminal/${encodeURIComponent(options.agentId)}`,
-  );
+  const wsBase = toWsBaseUrl(options.baseUrl ?? DEFAULT_API_BASE_URL);
+  const wsPath = `/ws/terminal/${encodeURIComponent(options.workspaceId)}/${encodeURIComponent(options.agentId)}`;
+  const wsUrl = appendOwnershipQuery(`${wsBase}${wsPath}`);
   let socket: WebSocket | null = null;
   let timer: number | null = null;
   let disposed = false;
