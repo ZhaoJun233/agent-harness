@@ -209,7 +209,8 @@ RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
 - **可观察现象**：在「页面预览」输入目标 URL 点击连接返回 `403 FORBIDDEN`，或 Design Mode 勾选框提示不可用/保存批注时仅落盘纯文本并附 `capture_warning`。
 - **定位排查与处置**：
   1. 代理强制 SSRF 白名单：仅允许 `http://127.0.0.1:<port>`、`http://localhost:<port>` 或 `http://[::1]:<port>`，且禁止指向后端 `api_port`（默认 `18420`）或已有预览代理端口；请确认目标前端开发服已在本地回环监听。
-  2. CDP 截图优先扫描系统受信任安装目录下的 `Microsoft Edge` / `Google Chrome` / `Chromium`（Windows 下明确忽略当前工作目录与 `.bat`/`.cmd` 防止劫持）；若本机未安装或超时，系统自动降级保存纯文本 `.harness/design-notes/dn-*.md` 而不阻塞工作流。
+  2. CDP 截图探测与沙箱策略：Windows 优先扫描受信任安装目录下的 `Microsoft Edge` / `Google Chrome` / `Chromium` 并忽略当前工作目录与 `.bat`/`.cmd`；Linux 优先探测 `.deb` 版 `Google Chrome` / `Microsoft Edge` 再回退 `Chromium`，POSIX `PATH` 探测同样过滤 `.`/CWD 且保留符号链接原名（兼容 Snap 与包装脚本 `argv[0]`），Linux 启动自动附带 `--disable-dev-shm-usage` 并保持 Chromium 沙箱开启（不使用 `--no-sandbox`）。若本机未安装或超时，系统自动降级保存纯文本 `.harness/design-notes/dn-*.md` 而不阻塞工作流。
+  3. **Ubuntu 24.04 AppArmor 限制排查**：Ubuntu 24.04 默认启用 `kernel.apparmor_restrict_unprivileged_userns=1`，若无头浏览器因无法创建沙箱命名空间提前退出导致截图降级，请确认系统已加载对应浏览器 AppArmor Profile（如 `/etc/apparmor.d/chrome`）并安装 `.deb` 版 Chrome/Edge；在受控测试环境或 CI runner 中也可通过 `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` 放行非特权用户命名空间。
 
 ---
 
@@ -220,7 +221,7 @@ RUFF_NO_CACHE=true uv run --project backend python scripts/verify.py
 - **持续集成（[.github/workflows/ci.yml](../../.github/workflows/ci.yml)）**：
   - **触发条件**：`push`（`main`）、`pull_request`（`main`）及手动触发（`workflow_dispatch`）；
   - **运行矩阵**：`ubuntu-latest` + `windows-latest`（`fail-fast: false`）；
-  - **执行动作**：安装冻结依赖（`uv sync --project backend --dev --frozen` 与 `pnpm --dir frontend install --frozen-lockfile`）后运行全栈门禁 `scripts/verify.py`，并在 Linux runner 额外执行核心文档相对链接校验。
+  - **执行动作**：安装冻结依赖（`uv sync --project backend --dev --frozen` 与 `pnpm --dir frontend install --frozen-lockfile`）；在 `ubuntu-latest` 上安装 Tauri 系统依赖并在存在 `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` 时放行非特权 userns（使真实浏览器 CDP 冒烟测试在保留 Chromium 沙箱的前提下通过），随后运行全栈门禁 `scripts/verify.py`，并在 Linux runner 额外执行核心文档相对链接校验。
 - **桌面端打包与草稿发布（[.github/workflows/release.yml](../../.github/workflows/release.yml)）**：
   - **触发条件**：推送 `v*` 标签或手动触发（`workflow_dispatch`）；
   - **运行矩阵**：`ubuntu-latest`（构建 `.deb`）+ `windows-latest`（构建 `.exe` NSIS / `.msi`）；先校验 `tauri.conf.json`、`Cargo.toml`、`backend/pyproject.toml`、`frontend/package.json` 四处版本号与 tag 一致，再以 `--no-dev --group packaging --frozen` 依次执行 `scripts/build_sidecar.py`、Sidecar 生产冒烟（`/api/health`、`/api/workspaces`、`/preview/cdp-status`）与 `tauri build`；

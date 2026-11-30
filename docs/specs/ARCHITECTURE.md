@@ -116,7 +116,7 @@ flowchart TB
 6. **本机回环预览反向代理与按需 CDP 安全边界（`preview_*` / `cdp_*`）**：
    - 仅放行回环 `http://127.0.0.1|localhost|[::1]:<port>` 且实时拦截 `api_port`、代理自身端口与无头浏览器 DevTools 端口；入口直返 `200` + `Referrer-Policy: same-origin` + `Set-Cookie (Max-Age=1800)`，严格隔离 `auth_token` 与 `bridge_token`，上游 `Referer` 剥离令牌；
    - CSP 改写保留 `'unsafe-inline'` 语义并同步处理 `<meta CSP>`，HTML 注入跳过注释/`<script>` 且支持 `<meta charset>`/BOM 嗅探；前端 `usePreviewBridge` 同时校验 `event.origin`、`event.source === iframe.contentWindow` 与 `bridge_token`；
-   - Windows 浏览器探测先查受信任安装目录、过滤 CWD 与 `.bat`/`.cmd` 防劫持；CDP 通过动态 `blocked_ports` + `Target.setAutoAttach` + `Fetch.requestPaused` 阻断重定向与子目标 SSRF（禁用 `blob:`），`Page.navigate` 前复位 `_loaded` 防白屏并按 `scroll_x`/`scroll_y` 滚动后钳位裁剪；批注落盘使用动态反引号围栏与全字段 ANSI/换行净化；销毁时跨平台连带清理浏览器子进程树与临时目录。
+   - Windows 浏览器探测先查受信任安装目录、过滤 CWD 与 `.bat`/`.cmd` 防劫持；Linux 优先探测 `.deb` 版 Chrome/Edge 再回退 Chromium，POSIX `PATH` 同样过滤 `.`/CWD 并保留符号链接 `argv[0]` 原名，Linux 启动自动附加 `--disable-dev-shm-usage` 且不禁用 Chromium 沙箱；CDP 通过动态 `blocked_ports` + `Target.setAutoAttach` + `Fetch.requestPaused` 阻断重定向与子目标 SSRF（禁用 `blob:`），`Page.navigate` 前复位 `_loaded` 防白屏并按 `scroll_x`/`scroll_y` 滚动后钳位裁剪；批注落盘使用动态反引号围栏与全字段 ANSI/换行净化；销毁时跨平台连带清理浏览器子进程树与临时目录。
 
 ### 5.2 信任与副作用边界
 

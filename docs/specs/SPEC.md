@@ -154,7 +154,7 @@ agent-harness/
 - 自动嫁接主仓库 `node_modules`（Windows Junction / POSIX Symlink）与 `.env*`，清单写入 `.harness/env-links/<id>.json` 并注册至 `--git-common-dir/info/exclude`。
 
 ### 3.4 跨平台 PTY、超时保护、自动回炉与安全网关 (`core/`)
-- `PtyAdapter` 统一封装 `ptyprocess` 与 `pywinpty`；`PtyRunner` 与 `task_executor` 实施单任务及验收独立 `asyncio.timeout`，超时强杀整棵子进程树。
+- `PtyAdapter` 统一封装 `ptyprocess`（POSIX 生成实例后显式配置增量 UTF-8 `errors="replace"` 解码器以兼容跨分块多字节字符与异常字节）与 `pywinpty`；`PtyRunner` 与 `task_executor` 实施单任务及验收独立 `asyncio.timeout`，超时强杀整棵子进程树。
 - **Verify-on-Stop & 1 轮回炉**：主进程退 `0` 后执行 `verify_cmd`；若验收失败且开启 `auto_fix`，单次领取会话内将报错喂回原隔离舱自动自修最多 1 轮；跨轮次输出以分隔横幅落盘 `.harness/logs/<task_id>.log`。
 - **安全分级**：隔离舱内常规删改判 `SAFE`；越界访问、`git push`、外网敏感传输判 `REQUIRES_APPROVAL`（任务级免问缓存终态清空，手动终端禁用免问勾选）；系统破坏命令判 `BLOCKED`。
 
