@@ -134,7 +134,7 @@ class PreviewProxyManager:
             server, started = uvicorn.Server(uv), asyncio.Event()
             task = asyncio.create_task(run_proxy_server(server, sock, started))
             proxy_url = build_proxy_url(
-                proxy_origin, parsed.path_and_query, TOKEN_QUERY_PARAM, auth_token
+                proxy_origin, parsed.normalized_url, TOKEN_QUERY_PARAM, auth_token
             )
             info = PreviewSessionInfo(
                 session_id=f"prv-{uuid4().hex[:12]}",
@@ -176,7 +176,7 @@ class PreviewProxyManager:
                 if rec.info.workspace_id == ws_id and rec.target_origin == parsed.origin:
                     url = build_proxy_url(
                         rec.info.proxy_origin,
-                        parsed.path_and_query,
+                        parsed.normalized_url,
                         TOKEN_QUERY_PARAM,
                         rec.auth_token,
                     )
@@ -234,11 +234,10 @@ def resolve_capture_target_url(
                 and f"http://{parsed.netloc}".lower() == match.proxy_origin
             ):
                 t_parts = urlsplit(match.target_url)
-                target_origin = f"{t_parts.scheme}://{t_parts.netloc}"
                 encoded_qs = quote(parsed.query, safe="=&/?:@!$'()*+,;=-._~%").encode("ascii")
                 _, clean_qs = split_query_token(encoded_qs)
                 path = parsed.path or "/"
-                candidate = (
-                    f"{target_origin}{path}?{clean_qs}" if clean_qs else f"{target_origin}{path}"
-                )
+                candidate = t_parts._replace(
+                    path=path, query=clean_qs, fragment=parsed.fragment
+                ).geturl()
     return validate_loopback_target(candidate, manager.blocked_ports).normalized_url

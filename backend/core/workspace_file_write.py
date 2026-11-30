@@ -8,6 +8,7 @@ import hashlib
 import os
 import stat
 import threading
+from collections.abc import Callable
 from contextlib import nullcontext, suppress
 from pathlib import Path
 from uuid import uuid4
@@ -127,9 +128,12 @@ def _read_bounded_target_sync(target: Path, normalized: str) -> tuple[bytes, int
     return current_bytes, st_mode
 
 
-def _replace_with_retry_sync(tmp_path: Path, target: Path, normalized: str) -> None:
+def _replace_with_retry_sync(
+    tmp_path: Path, target: Path, normalized: str, check: Callable[[], int]
+) -> None:
     waiter = threading.Event()
     for delay in (*WIN_REPLACE_DELAYS_SEC, None):
+        check()
         try:
             os.replace(tmp_path, target)
             return
@@ -163,7 +167,7 @@ def _cleanup_temp_sync(tmp_path: Path) -> None:
 
 
 def _atomic_write_sync(
-    target: Path, encoded: bytes, st_mode: int, normalized: str
+    target: Path, encoded: bytes, st_mode: int, normalized: str, check: Callable[[], int]
 ) -> os.stat_result:
     tmp_path = target.parent / f".harness-edit-{uuid4().hex}.tmp"
     # O_BINARY prevents Windows CRT from translating '\n' into '\r\n' during os.write.
@@ -185,7 +189,7 @@ def _atomic_write_sync(
         except OSError as exc:
             if os.name != "nt" and st_mode != TEMP_FILE_MODE:
                 raise map_preview_fs_error(exc, normalized) from exc
-        _replace_with_retry_sync(tmp_path, target, normalized)
+        _replace_with_retry_sync(tmp_path, target, normalized, check)
         created = False
         return written_stat
     except OSError as exc:
@@ -207,18 +211,19 @@ def _write_file_sync(
         wt_id = req.worktree_id
         target = _resolve_writable_target_sync(root_resolved, repo_root, wt_id, normalized)
         encoded = _validate_payload(req.content)
-        if not req.force_overwrite and not (req.expected_etag and req.expected_etag.strip()):
-            raise HarnessError(ErrorCode.CONFLICT, ETAG_CONFLICT_MSG, HTTP_CONFLICT)
-        current_bytes, st_mode = _read_bounded_target_sync(target, normalized)
-        if _is_binary_bytes(current_bytes):
-            msg = f"Cannot write to binary file: {normalized}"
-            raise HarnessError(ErrorCode.VALIDATION_ERROR, msg)
-        cur_etag = hashlib.sha256(current_bytes).hexdigest()
-        if not req.force_overwrite and req.expected_etag != cur_etag:
-            raise HarnessError(ErrorCode.CONFLICT, ETAG_CONFLICT_MSG, HTTP_CONFLICT)
-        if has_symlink_component(root_resolved, normalized):
-            raise HarnessError(ErrorCode.FORBIDDEN, SYMLINK_FORBIDDEN_MSG, HTTP_FORBIDDEN)
-        new_stat = _atomic_write_sync(target, encoded, st_mode, normalized)
+
+        def check() -> int:
+            checked = _resolve_writable_target_sync(root_resolved, repo_root, wt_id, normalized)
+            current, mode = _read_bounded_target_sync(checked, normalized)
+            if _is_binary_bytes(current):
+                raise HarnessError(
+                    ErrorCode.VALIDATION_ERROR, f"Cannot write to binary file: {normalized}"
+                )
+            if not req.force_overwrite and req.expected_etag != hashlib.sha256(current).hexdigest():
+                raise HarnessError(ErrorCode.CONFLICT, ETAG_CONFLICT_MSG, HTTP_CONFLICT)
+            return mode
+
+        new_stat = _atomic_write_sync(target, encoded, check(), normalized, check)
         return WriteWorkspaceFileResponse(
             rel_path=normalized,
             worktree_id=wt_id,

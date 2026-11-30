@@ -86,6 +86,7 @@ describe("protocol schemas", () => {
           title: "Fix bug",
           prompt: "Fix it",
           verify_cmd: "pytest",
+          design_assets: null,
           depends_on: [],
           status: "PENDING",
           assigned_agent_id: null,

@@ -10,7 +10,7 @@ export interface PreviewBrowserTabProps {
   readonly hasWorkspace: boolean;
   readonly focusedTerminalRunning?: boolean;
   readonly onInsertSnippetToTerminal?: (text: string) => unknown;
-  readonly onCreateDesignTask?: (title: string, prompt: string) => void;
+  readonly onCreateDesignTask?: (title: string, prompt: string, assets: DesignAssets) => void;
 }
 
 const RECENT_DATALIST_ID = "ah-preview-recent-urls";
@@ -175,3 +175,5 @@ export function PreviewBrowserTab(props: PreviewBrowserTabProps) {
     </div>
   );
 }
+
+import type { DesignAssets } from "../types/protocol";

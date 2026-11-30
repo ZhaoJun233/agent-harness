@@ -7,6 +7,7 @@ import type {
 } from "../types/protocol";
 import type { WorkspacesSnapshotResponse } from "../types/workspaces";
 import { upsertAgent, upsertApproval, upsertTask } from "./useWorkbenchLayout";
+import { createMetadataAuthority } from "./workspaceGitMetadata";
 
 export interface HarnessSnapshot {
   readonly tasks: readonly TaskSpec[];
@@ -194,6 +195,8 @@ export type SnapshotCoordinator = ReturnType<typeof createSnapshotCoordinator>;
 
 export function createWorkspaceSyncRegistry() {
   const coordinators = new Map<string, SnapshotCoordinator>();
+  let latestRevision = -1;
+  let appliedChange = -1;
 
   const get = (workspaceId: string): SnapshotCoordinator => {
     let existing = coordinators.get(workspaceId);
@@ -206,6 +209,15 @@ export function createWorkspaceSyncRegistry() {
 
   return {
     get,
+    authority: createMetadataAuthority(),
+    acceptSnapshot(revision: number, source: "list" | "change"): boolean {
+      // A list read can see the new revision before the mutation publishes its final snapshot.
+      if (revision < latestRevision || (source === "change" && revision === appliedChange))
+        return false;
+      latestRevision = revision;
+      if (source === "change") appliedChange = revision;
+      return true;
+    },
     has: (workspaceId: string): boolean => coordinators.has(workspaceId),
     remove: (workspaceId: string): void => {
       coordinators.delete(workspaceId);
@@ -218,6 +230,8 @@ export function createWorkspaceSyncRegistry() {
     },
     clear: (): void => {
       coordinators.clear();
+      latestRevision = -1;
+      appliedChange = -1;
     },
     advanceAllAgentSeq: (): void => {
       for (const coord of coordinators.values()) coord.advanceAgentSeq();

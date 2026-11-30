@@ -75,6 +75,7 @@ function MountedPaneWrapper(opts: {
   const inActive = workspaceId === activeWorkspaceId;
   const isVisible =
     inActive &&
+    props.slots.some((visible) => visible.agent_id === slot.agent_id) &&
     isSlotVisibleInWorkspace(slot.agent_id, {
       viewMode: layout.prefs.viewMode,
       expandedAgentId,

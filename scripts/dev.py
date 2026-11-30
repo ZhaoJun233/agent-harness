@@ -17,12 +17,14 @@ from types import ModuleType
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from win_job import WinJobObject
+    from core.win_job import WinJobObject
 
 
 @functools.cache
 def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
+    if name == "win_job":
+        path = path.parent.parent / "backend" / "core" / "win_job.py"
     spec = importlib.util.spec_from_file_location(f"_dev_{name}", path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
@@ -37,7 +39,10 @@ async def _is_port_open(host: str, port: int) -> bool:
 
 
 async def _is_backend_healthy(host: str, port: int) -> bool:
-    fn = cast(Callable[[str, int], Awaitable[bool]], _load_sibling("dev_probe").is_backend_healthy)
+    fn = cast(
+        Callable[[str, int], Awaitable[bool]],
+        _load_sibling("dev_probe").is_backend_healthy,
+    )
     return await fn(host, port)
 
 
@@ -210,7 +215,8 @@ async def _run_dev(args: argparse.Namespace) -> int:
             )
             managed.append(await _spawn(t_cmd, REPO_ROOT, env))
         done, pending = await asyncio.wait(
-            [asyncio.create_task(p.wait()) for p, _ in managed], return_when=asyncio.FIRST_COMPLETED
+            [asyncio.create_task(p.wait()) for p, _ in managed],
+            return_when=asyncio.FIRST_COMPLETED,
         )
         for pending_task in pending:
             pending_task.cancel()

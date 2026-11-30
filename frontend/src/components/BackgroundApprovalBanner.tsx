@@ -3,7 +3,7 @@ import { StatusDot } from "./StatusDot";
 
 export interface BackgroundApprovalBannerProps {
   readonly items: readonly BackgroundApprovalSummary[];
-  readonly onFocusWorkspace: (workspaceId: string) => void;
+  readonly onFocusWorkspace: (workspaceId: string, agentId?: string) => void;
 }
 
 export function BackgroundApprovalBanner({
@@ -34,7 +34,7 @@ export function BackgroundApprovalBanner({
                 ? `${item.repoName} · ${item.firstApproval.agent_id}: ${item.firstApproval.command}`
                 : `切换至 ${item.repoName} 审批`
             }
-            onClick={() => onFocusWorkspace(item.workspaceId)}
+            onClick={() => onFocusWorkspace(item.workspaceId, item.firstApproval?.agent_id)}
             className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/45 bg-[var(--bg-card)] px-2 py-0.5 text-2xs font-semibold text-[var(--text-primary)] transition hover:border-amber-400 hover:bg-[var(--bg-elevated)]"
           >
             <span className="max-w-36 truncate">{item.repoName}</span>

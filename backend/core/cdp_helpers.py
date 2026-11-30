@@ -172,6 +172,8 @@ def build_screenshot_clip(
         if viewport and viewport.height > 0
         else MAX_CLIP_DIM
     )
+    if rect.x >= max_x or rect.y >= max_y or rect.x + rect.width <= 0 or rect.y + rect.height <= 0:
+        return None
     x1 = min(max_x, max(0.0, rect.x - CLIP_PADDING_PX))
     y1 = min(max_y, max(0.0, rect.y - CLIP_PADDING_PX))
     x2 = min(max_x, max(0.0, rect.x + rect.width + CLIP_PADDING_PX))

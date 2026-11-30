@@ -10,7 +10,7 @@ import {
   lineNumbers,
   type ViewUpdate,
 } from "@codemirror/view";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import {
   createHarnessEditorTheme,
   createHarnessHighlightStyle,
@@ -71,7 +71,7 @@ export function CodeMirrorSurface(props: CodeMirrorSurfaceProps) {
     const lineSep = initialDoc.includes("\r\n") ? "\r\n" : "\n";
     const updateListener = EditorView.updateListener.of((update: ViewUpdate) => {
       if (update.docChanged && !syncingRef.current) {
-        onChangeRef.current(update.state.doc.toString());
+        onChangeRef.current(update.state.sliceDoc());
       }
       if (update.selectionSet || update.docChanged) {
         onSelectionRef.current?.(readSelectionInfo(update.state));
@@ -120,12 +120,12 @@ export function CodeMirrorSurface(props: CodeMirrorSurfaceProps) {
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const currentDoc = view.state.doc.toString();
+    const currentDoc = view.state.sliceDoc();
     if (currentDoc === value) return;
     syncingRef.current = true;
     try {
       view.dispatch({
-        changes: { from: 0, to: currentDoc.length, insert: value },
+        changes: { from: 0, to: view.state.doc.length, insert: value },
         annotations: Transaction.addToHistory.of(false),
       });
     } finally {
@@ -133,7 +133,7 @@ export function CodeMirrorSurface(props: CodeMirrorSurfaceProps) {
     }
   }, [value]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({

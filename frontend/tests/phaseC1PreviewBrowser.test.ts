@@ -422,6 +422,7 @@ describe("Phase C1 PreviewBrowserTab + usePreviewSession + Dual-Exit Reflow", ()
     expect(onCreateTask).toHaveBeenCalledWith(
       "调整 ActionBar 按钮样式",
       "参考 @.harness/design-notes/note-1.md 修改按钮圆角与内边距",
+      { note: ".harness/design-notes/note-1.md", screenshot: null },
     );
   });
 

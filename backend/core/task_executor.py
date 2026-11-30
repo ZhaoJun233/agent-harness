@@ -23,6 +23,7 @@ from core.policy import PolicyProxy, PolicySubject
 from core.presets import PromptOptions, build_launch_spec, write_task_prompt
 from core.pty_runner import DEFAULT_COLS, DEFAULT_ROWS, PtyRunner, PtyRunResult, PtyRunSpec
 from core.slot_registry import emit_task_slot, summarize_async
+from core.task_design_assets import materialize_design_assets
 from core.task_logger import append_round_banner, append_task_log
 from core.terminal_hub import SessionBinding, TerminalHub
 from core.worktree import WorktreeManager
@@ -206,26 +207,33 @@ async def _resolve_base_or_outcome(
 async def execute_claimed_task(
     ctx: TaskExecContext, agent_id: str, task: TaskSpec, config: OrchestratorConfig
 ) -> TaskExecOutcome:
-    settled = False
     wt: WorktreeInfo | None = None
     wt_persisted = False
     try:
         base_ref, early = await _resolve_base_or_outcome(ctx, task)
         if early is not None:
-            settled = True
             return early
-        wt = await ctx.worktrees.create_worktree(task.task_id, base_ref=base_ref)
-        patch = TaskPatch(
-            worktree_id=wt.worktree_id, worktree_path=wt.worktree_path, base_commit=wt.base_commit
-        )
-        active = await ctx.db.update_task(task.task_id, patch)
-        wt_persisted = True
+        with ctx.worktrees.access.preparing(task.task_id):
+            wt = await ctx.worktrees.create_worktree(task.task_id, base_ref=base_ref)
+            if assets := task.design_assets:
+                copy = asyncio.to_thread(
+                    materialize_design_assets,
+                    ctx.worktrees.repo_root,
+                    Path(wt.worktree_path),
+                    assets,
+                )
+                await await_uninterruptible(copy)
+            patch = TaskPatch(
+                worktree_id=wt.worktree_id,
+                worktree_path=wt.worktree_path,
+                base_commit=wt.base_commit,
+            )
+            active = await ctx.db.update_task(task.task_id, patch)
+            wt_persisted = True
         await ctx.events.publish(TaskUpdatedEvent(payload=active))
         meta = (config.preset_id, task.task_id, wt.worktree_path, None)
         await emit_task_slot(ctx.update_slot, agent_id, AgentStatus.RUNNING, meta)
-        outcome = await _execute_rounds(ctx, agent_id, active, wt, config)
-        settled = True
-        return outcome
+        return await _execute_rounds(ctx, agent_id, active, wt, config)
     except BaseException as exc:
         detail = str(exc) or "Cancelled"
         try:
@@ -235,8 +243,7 @@ async def execute_claimed_task(
         except Exception as rb_exc:
             detail = f"{detail}; rollback cleanup pending: {rb_exc}"
         finally:
-            if not settled:
-                await await_uninterruptible(_finalize_task(ctx, task, None, detail, False))
+            await await_uninterruptible(_finalize_task(ctx, task, None, detail, False))
         raise
     finally:
         await await_uninterruptible(ctx.policy.clear_scope(task_id=task.task_id, agent_id=agent_id))

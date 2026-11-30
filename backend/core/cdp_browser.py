@@ -8,17 +8,19 @@ import signal
 import sys
 from collections.abc import Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
 from core.cdp_helpers import cleanup_temp_dir as cleanup_temp_dir
 from core.cdp_helpers import create_temp_user_data_dir as create_temp_user_data_dir
+from core.win_job import WinJobObject, create_win_job
 from models.preview import CdpStatusResponse
 
 WIN_NEW_PROCESS_GROUP, WIN_CREATE_NO_WINDOW = 0x00000200, 0x08000000
 DEVTOOLS_POLL_INTERVAL_SEC, DEVTOOLS_WAIT_SEC = 0.05, 8.0
-SIGTERM_GRACE_SEC, PROC_WAIT_TIMEOUT_SEC, KILLER_REAP_TIMEOUT_SEC = 0.3, 3.0, 1.0
+SIGTERM_GRACE_SEC, PROC_WAIT_TIMEOUT_SEC = 0.3, 3.0
 MIN_PORT, MAX_PORT, MIN_DEVTOOLS_LINES = 1, 65535, 2
 
 WIN_BROWSER_CANDIDATES: tuple[tuple[str, tuple[str, ...], str], ...] = (
@@ -141,24 +143,58 @@ async def probe_cdp_status() -> CdpStatusResponse:
     return CdpStatusResponse(available=True, browser_name=binary.name, executable_path=binary.path)
 
 
-async def launch_headless_browser(
-    binary: BrowserBinary, user_data_dir: Path
-) -> asyncio.subprocess.Process:
+@dataclass(frozen=True)
+class BrowserProcess:
+    process: asyncio.subprocess.Process
+    job: WinJobObject | None = None
+
+
+async def launch_headless_browser(binary: BrowserBinary, user_data_dir: Path) -> BrowserProcess:
     linux_args = ("--disable-dev-shm-usage",) if sys.platform.startswith("linux") else ()
     args = (*HEADLESS_BASE_ARGS, *linux_args, f"--user-data-dir={user_data_dir}", "about:blank")
     devnull = asyncio.subprocess.DEVNULL
-    if os.name == "nt":
-        return await asyncio.create_subprocess_exec(
+    if sys.platform == "win32":
+        return await launch_windows_tree((binary.path, *args))
+    return BrowserProcess(
+        await asyncio.create_subprocess_exec(
             binary.path,
             *args,
             stdin=devnull,
             stdout=devnull,
             stderr=devnull,
-            creationflags=WIN_NEW_PROCESS_GROUP | WIN_CREATE_NO_WINDOW,
+            start_new_session=True,
         )
-    return await asyncio.create_subprocess_exec(
-        binary.path, *args, stdin=devnull, stdout=devnull, stderr=devnull, start_new_session=True
     )
+
+
+async def launch_windows_tree(argv: Sequence[str]) -> BrowserProcess:
+    job = create_win_job()
+    devnull = asyncio.subprocess.DEVNULL
+    proc: asyncio.subprocess.Process | None = None
+    spawn = asyncio.create_task(
+        asyncio.create_subprocess_exec(
+            *argv,
+            stdin=devnull,
+            stdout=devnull,
+            stderr=devnull,
+            creationflags=WIN_NEW_PROCESS_GROUP | WIN_CREATE_NO_WINDOW | 0x00000004,
+        )
+    )
+    try:
+        await asyncio.shield(spawn)
+        proc = spawn.result()
+        job.assign_and_resume(proc.pid)
+        return BrowserProcess(proc, job)
+    except BaseException:
+        job.terminate_and_close()
+        if proc is None:
+            with suppress(Exception):
+                proc = await spawn
+        if proc is not None and proc.returncode is None:
+            with suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+        raise
 
 
 def _read_active_port_sync(user_data_dir: Path) -> int | None:
@@ -194,44 +230,13 @@ def _signal_pg_posix(pgid: int, sig: int) -> None:
         killpg(pgid, sig)
 
 
-def _safe_kill_proc(proc: asyncio.subprocess.Process) -> None:
-    if proc.returncode is None:
-        with suppress(ProcessLookupError, OSError):
-            proc.kill()
-
-
-async def _terminate_windows_tree(proc: asyncio.subprocess.Process) -> None:
-    devnull = asyncio.subprocess.DEVNULL
-    if proc.pid > 0:
-        cmd = ("taskkill", "/F", "/T", "/PID", str(proc.pid))
-        try:
-            killer = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdin=devnull,
-                stdout=devnull,
-                stderr=devnull,
-                creationflags=WIN_CREATE_NO_WINDOW,
-            )
-        except OSError:
-            _safe_kill_proc(proc)
-        else:
-            try:
-                await asyncio.wait_for(killer.wait(), timeout=PROC_WAIT_TIMEOUT_SEC)
-            except TimeoutError:
-                _safe_kill_proc(killer)
-                with suppress(OSError, TimeoutError):
-                    await asyncio.wait_for(killer.wait(), timeout=KILLER_REAP_TIMEOUT_SEC)
-                _safe_kill_proc(proc)
-    if proc.returncode is None:
-        with suppress(OSError, TimeoutError):
-            await asyncio.wait_for(proc.wait(), timeout=PROC_WAIT_TIMEOUT_SEC)
-
-
-async def terminate_browser_tree(proc: asyncio.subprocess.Process | None) -> None:
-    if proc is None:
+async def terminate_browser_tree(browser: BrowserProcess | None) -> None:
+    if browser is None:
         return
-    if os.name == "nt":
-        await _terminate_windows_tree(proc)
+    proc = browser.process
+    if browser.job is not None:
+        browser.job.terminate_and_close()
+        await proc.wait()
         return
     sigkill = int(getattr(signal, "SIGKILL", signal.SIGTERM))
     if proc.returncode is None:

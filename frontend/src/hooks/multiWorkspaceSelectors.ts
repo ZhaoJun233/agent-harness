@@ -10,6 +10,7 @@ import {
 } from "../types/workspaces";
 import type { MultiWorkspaceStore } from "./multiWorkspaceReducer";
 import { isSlotBusy } from "./useWorkbenchLayout";
+import { gitFields } from "./workspaceGitMetadata";
 
 export function collectWorkspacesNeedingHydrate(
   snapshot: WorkspacesSnapshotResponse,
@@ -36,9 +37,7 @@ export function seedStoreFromHealth(
   const summary: WorkspaceSummary = {
     workspace_id: active.workspace_id,
     repo_root: active.repo_root,
-    branch: active.branch,
-    head_commit: active.head_commit,
-    is_git_repo: active.is_git_repo,
+    ...gitFields(active),
     active_agents: health.total_active_agents,
     orchestrator_running: false,
     pending_approvals: 0,
@@ -72,9 +71,7 @@ export function selectWorkspaceInfo(
   return {
     workspace_id: slice.summary.workspace_id,
     repo_root: slice.summary.repo_root,
-    branch: slice.summary.branch,
-    head_commit: slice.summary.head_commit,
-    is_git_repo: slice.summary.is_git_repo,
+    ...gitFields(slice.summary),
     recent_workspaces: recentWorkspaces,
   };
 }

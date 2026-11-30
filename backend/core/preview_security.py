@@ -83,7 +83,6 @@ class ParsedTarget(BaseModel):
     connect_host: str
     port: int
     origin: str
-    path_and_query: str
     normalized_url: str
 
 
@@ -125,14 +124,12 @@ def validate_loopback_target(raw_url: str, blocked_ports: frozenset[int]) -> Par
     connect_host = "[::1]" if host == "::1" else host
     origin = f"http://{connect_host}:{port}"
     safe_path = sanitize_proxy_path(parsed.path or "/")
-    path_and_query = f"{safe_path}?{parsed.query}" if parsed.query else safe_path
     return ParsedTarget(
         host=host,
         connect_host=connect_host,
         port=port,
         origin=origin,
-        path_and_query=path_and_query,
-        normalized_url=f"{origin}{path_and_query}",
+        normalized_url=parsed._replace(netloc=f"{connect_host}:{port}", path=safe_path).geturl(),
     )
 
 
@@ -246,4 +243,8 @@ def build_proxy_url(
     parts = urlsplit(path_and_query)
     pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != token_param]
     pairs.append((token_param, session_token))
-    return f"{proxy_origin}{parts.path or '/'}?{urlencode(pairs, doseq=True)}"
+    return (
+        urlsplit(proxy_origin)
+        ._replace(path=parts.path or "/", query=urlencode(pairs), fragment=parts.fragment)
+        .geturl()
+    )

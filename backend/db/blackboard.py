@@ -51,6 +51,8 @@ class BlackboardDB:
                 cols = {str(r["name"]) for r in await cursor.fetchall()}
             if "snapshot_commit" not in cols:
                 await conn.execute("ALTER TABLE tasks ADD COLUMN snapshot_commit TEXT;")
+            if "design_assets" not in cols:
+                await conn.execute("ALTER TABLE tasks ADD COLUMN design_assets TEXT;")
         except BaseException:
             await asyncio.shield(conn.close())
             raise
@@ -112,6 +114,7 @@ class BlackboardDB:
                 TaskStatus.PENDING.value,
                 now,
                 now,
+                req.design_assets.model_dump_json() if req.design_assets else None,
             )
             await conn.execute(INSERT_SQL, params)
             return await self._require_task(conn, task_id)

@@ -59,11 +59,23 @@ export type RiskLevel = z.infer<typeof RiskLevelSchema>;
 export const CliPresetIdSchema = z.enum(["claude", "codex", "gemini", "shell", "custom"]);
 export type CliPresetId = z.infer<typeof CliPresetIdSchema>;
 
+export const DesignAssetsSchema = z
+  .object({
+    note: z.string().regex(/^\.harness\/design-notes\/dn-[0-9a-f]{12}\.md$/),
+    screenshot: z
+      .string()
+      .regex(/^\.harness\/design-captures\/cap-[0-9a-f]{12}\.png$/)
+      .nullable(),
+  })
+  .readonly();
+export type DesignAssets = z.infer<typeof DesignAssetsSchema>;
+
 export const TaskSpecSchema = z
   .object({
     task_id: z.string(),
     title: z.string(),
     prompt: z.string(),
+    design_assets: DesignAssetsSchema.nullable(),
     verify_cmd: z.string().nullable(),
     depends_on: z.array(z.string()).readonly(),
     status: TaskStatusSchema,

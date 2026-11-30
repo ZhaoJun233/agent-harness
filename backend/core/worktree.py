@@ -5,10 +5,9 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from collections.abc import Callable, Sequence
-from contextlib import AbstractAsyncContextManager, nullcontext, suppress
+from collections.abc import Sequence
+from contextlib import nullcontext, suppress
 from pathlib import Path
-from typing import Literal
 
 from core.env_manifest import record_teardown_oid
 from core.git_ops import (
@@ -32,6 +31,8 @@ from core.worktree_env import (
     ungraft_worktree_env,
 )
 from core.worktree_guards import (
+    WorktreeAccess,
+    WorktreeGuard,
     abort_merge_if_active,
     find_protected_paths_in_commits,
     merge_branch_into_head,
@@ -50,14 +51,13 @@ from models.requests import WorktreeDiffResponse
 from models.schemas import SAFE_ID_PATTERN, MergeResult, WorkspaceInfo, WorktreeInfo
 
 SAFE_WORKTREE_ID_RE = re.compile(SAFE_ID_PATTERN)
-WorktreeGuard = Callable[[str, Literal["merge", "remove"]], AbstractAsyncContextManager[None]]
 
 
 class WorktreeManager:
     def __init__(self, repo_root: Path, guard: WorktreeGuard | None = None) -> None:
         self._repo_root = repo_root
         self._bound_root: Path | None = None
-        self._guard = guard
+        self.access = WorktreeAccess(guard)
         self._git_lock = asyncio.Lock()
 
     @property
@@ -198,8 +198,7 @@ class WorktreeManager:
     ) -> MergeResult:
         async with self._git_lock:
             await self._sync_toplevel()
-            scope = self._guard(worktree_id, "merge") if self._guard is not None else nullcontext()
-            async with scope:
+            async with self.access.guard(worktree_id, "merge"):
                 wt_path, saved_base, grafted_set = await self._require_existing_wt(worktree_id)
                 ref_res = await query_ref_state(
                     self._repo_root, f"refs/heads/harness/{worktree_id}", run_git
@@ -236,8 +235,7 @@ class WorktreeManager:
         async with self._git_lock:
             await self._sync_toplevel()
             wt_path = self._worktree_dir(worktree_id)
-            scope = self._guard(worktree_id, "remove") if self._guard is not None else nullcontext()
-            async with scope:
+            async with self.access.guard(worktree_id, "remove"):
                 plan = await verify_teardown_ownership(
                     self._repo_root, worktree_id, wt_path, run_git
                 )

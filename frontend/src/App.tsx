@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { CloseConfirmModal } from "./components/CloseConfirmModal";
 import { StartupGuard } from "./components/StartupGuard";
 import { WorkbenchShell } from "./components/WorkbenchShell";
@@ -13,17 +13,20 @@ import {
   resolveInspectorTarget,
 } from "./hooks/useWorkbenchLayout";
 import { useWorkbenchSessionPrefs } from "./hooks/useWorkbenchSessionPrefs";
+import { createWorkspaceFocusOrder } from "./hooks/workspaceFocusOrder";
 
 export function App() {
   const theme = useThemePreference();
   const layout = useLayoutPreferences();
-  const state = useHarnessState();
+  const focusOrder = useMemo(createWorkspaceFocusOrder, []);
+  const state = useHarnessState(focusOrder);
   const actions = useHarnessActions({
     activeWorkspaceId: state.activeWorkspaceId,
     onError: state.reportError,
     onAfterRefresh: state.refreshAll,
     onHydrateWorkspace: state.hydrateWorkspace,
     onWorkspacesUpdated: state.applyWorkspacesUpdate,
+    focusOrder,
   });
 
   const currentRepo = state.workspace?.repo_root ?? null;
@@ -37,10 +40,27 @@ export function App() {
   const prefs = useWorkbenchSessionPrefs(state.presets, state.activeWorkspaceId, isAgentRunning);
   const minPaneCount = useMemo(() => computeMinPaneCount(state.agents), [state.agents]);
   const effectivePaneCount = Math.max(prefs.paneCount, minPaneCount);
+  const approvalAgent = state.approvals[0]?.agent_id;
+  const revealedApproval = prefs.focusedAgentId === approvalAgent ? approvalAgent : undefined;
+  const displayPaneCount = Math.max(effectivePaneCount, prefs.previewPaneCount);
   const visibleSlots = useMemo(
-    () => buildVisibleSlots(state.agents, effectivePaneCount, prefs.selectedPreset),
-    [effectivePaneCount, prefs.selectedPreset, state.agents],
+    () =>
+      buildVisibleSlots(
+        state.agents,
+        displayPaneCount,
+        prefs.selectedPreset,
+        revealedApproval,
+        prefs.focusedAgentId,
+      ),
+    [displayPaneCount, prefs.selectedPreset, state.agents, revealedApproval, prefs.focusedAgentId],
   );
+  const { focusedAgentId, setFocusedAgentId } = prefs;
+  useLayoutEffect(() => {
+    const first = visibleSlots[0];
+    if (first && !visibleSlots.some((slot) => slot.agent_id === focusedAgentId)) {
+      setFocusedAgentId(first.agent_id);
+    }
+  }, [visibleSlots, focusedAgentId, setFocusedAgentId]);
   const diffTarget = useMemo(
     () => resolveInspectorTarget(prefs.inspectorRef, state.tasks, state.agents),
     [prefs.inspectorRef, state.agents, state.tasks],

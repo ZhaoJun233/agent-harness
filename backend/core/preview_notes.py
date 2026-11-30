@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from core.design_terminal_prompt import sanitize_single_line, terminal_reference
 from core.git_ops import ensure_harness_excluded
 from models.errors import HTTP_FORBIDDEN, HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
 from models.preview import (
@@ -28,24 +29,10 @@ from models.preview import (
 if TYPE_CHECKING:
     from core.cdp_capture import CdpCaptureOutcome
 
-ANSI_ESCAPE_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])")
-CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
-WHITESPACE_RE = re.compile(r"\s+")
 BACKTICK_RUN_RE = re.compile(r"`+")
 TEMP_FILE_MODE = 0o600
 MAX_TASK_TITLE_LEN = 120
-MAX_TERMINAL_SELECTOR_LEN = 96
-MAX_TERMINAL_NOTE_LEN = 200
 MAX_CONSOLE_ERROR_LINE_LEN = 400
-
-
-def sanitize_single_line(text: str, max_len: int) -> str:
-    stripped = ANSI_ESCAPE_RE.sub(" ", text)
-    cleaned = CONTROL_CHARS_RE.sub(" ", stripped)
-    collapsed = WHITESPACE_RE.sub(" ", cleaned).strip()
-    if len(collapsed) <= max_len:
-        return collapsed
-    return collapsed[: max_len - 3].rstrip() + "..."
 
 
 def _sanitize_md_inline(text: str, max_len: int = MAX_CONSOLE_ERROR_LINE_LEN) -> str:
@@ -197,31 +184,19 @@ def _write_note_file_sync(repo_root: Path, note_id: str, content: str) -> None:
                 os.unlink(tmp_path)
 
 
-def _build_prompts(
-    rel_path: str, req: CreateDesignNoteRequest, capture: CdpCaptureOutcome | None = None
-) -> tuple[str, str, str]:
-    selector_clean = sanitize_single_line(req.selector, MAX_TERMINAL_SELECTOR_LEN)
-    note_clean = sanitize_single_line(req.user_note, MAX_TERMINAL_NOTE_LEN)
-    screenshot_rel = capture.screenshot_rel_path if capture else None
-    shot_ref = f" (screenshot: {screenshot_rel})" if screenshot_rel else ""
-    terminal_prompt = sanitize_single_line(
-        f"Inspect {rel_path}{shot_ref} and update UI element '{selector_clean}': {note_clean}",
-        MAX_TERMINAL_SELECTOR_LEN + MAX_TERMINAL_NOTE_LEN + 160,
-    )
-    task_title = sanitize_single_line(f"UI: {note_clean}", MAX_TASK_TITLE_LEN)
+def _task_prompt(rel_path: str, req: CreateDesignNoteRequest, screenshot_rel: str | None) -> str:
     source_line = (
         f"\nSource hint: {_format_source_hint(req.source_hint)}" if req.source_hint else ""
     )
     shot_line = f"\nScreenshot: `{screenshot_rel}`" if screenshot_rel else ""
     page_url_clean = _sanitize_md_inline(req.page_url, MAX_URL_LEN)
     selector_md = _sanitize_md_inline(req.selector, MAX_URL_LEN)
-    task_prompt = (
+    return (
         f"Read `{rel_path}` for full DOM, computed styles, and console context.\n"
         f"Page: {page_url_clean}\n"
         f"Selector: `{selector_md}`{source_line}{shot_line}\n\n"
         f"Requested change:\n{req.user_note.strip()}"
     )
-    return terminal_prompt, task_title, task_prompt
 
 
 async def write_design_note(
@@ -232,14 +207,15 @@ async def write_design_note(
     rel_path = f".harness/design-notes/{note_id}.md"
     markdown = _render_design_note_markdown(note_id, req, capture)
     await asyncio.to_thread(_write_note_file_sync, repo_root, note_id, markdown)
-    terminal_prompt, task_title, task_prompt = _build_prompts(rel_path, req, capture)
+    screenshot = capture.screenshot_rel_path if capture else None
+    root = repo_root if repo_root.is_absolute() else await asyncio.to_thread(repo_root.absolute)
     return DesignNoteResponse(
         note_id=note_id,
         rel_path=rel_path,
-        terminal_prompt=terminal_prompt,
-        task_title=task_title,
-        task_prompt=task_prompt,
-        screenshot_rel_path=capture.screenshot_rel_path if capture else None,
+        terminal_prompt=terminal_reference(root, rel_path, screenshot, req),
+        task_title=sanitize_single_line(f"UI: {req.user_note.strip()}", MAX_TASK_TITLE_LEN),
+        task_prompt=_task_prompt(rel_path, req, screenshot),
+        screenshot_rel_path=screenshot,
         cdp_console_errors=capture.console_errors if capture else (),
         cdp_network_errors=capture.network_errors if capture else (),
         capture_status=capture.status if capture else "skipped",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import aiosqlite
 from pydantic import TypeAdapter
 
+from models.design_assets import DesignAssets
 from models.errors import ErrorCode, HarnessError
 from models.requests import TaskPatch
 from models.schemas import TaskSpec, TaskStatus
@@ -16,6 +17,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     task_id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     prompt TEXT NOT NULL,
+    design_assets TEXT,
     verify_cmd TEXT,
     depends_on TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'PENDING',
@@ -32,7 +34,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 """
 INSERT_SQL = (
     "INSERT INTO tasks (task_id, title, prompt, verify_cmd, depends_on, status, "
-    "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);"
+    "created_at, updated_at, design_assets) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);"
 )
 DEPENDENT_CHECK_SQL = (
     "SELECT c.task_id FROM tasks AS c WHERE c.status != 'COMPLETED' "
@@ -53,6 +55,9 @@ def row_to_task(row: aiosqlite.Row) -> TaskSpec:
         task_id=str(row["task_id"]),
         title=str(row["title"]),
         prompt=str(row["prompt"]),
+        design_assets=DesignAssets.model_validate_json(row["design_assets"])
+        if row["design_assets"]
+        else None,
         verify_cmd=_opt_str(row["verify_cmd"]),
         depends_on=deps,
         status=TaskStatus(str(row["status"])),

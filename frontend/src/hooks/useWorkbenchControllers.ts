@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AgentSlotState, TaskSpec } from "../types/protocol";
+import type { AgentSlotState, DesignAssets, TaskSpec } from "../types/protocol";
 import type { WorkspaceSummary } from "../types/workspaces";
 import { useCodeEditor } from "./useCodeEditor";
 import type { useHarnessActions } from "./useHarnessActions";
@@ -17,8 +17,10 @@ import { isSlotBusy } from "./useWorkbenchLayout";
 import type { WorkbenchSessionPrefs } from "./useWorkbenchSessionPrefs";
 import { useWorkbenchShortcuts } from "./useWorkbenchShortcuts";
 import { useWorkspaceFiles } from "./useWorkspaceFiles";
+import type { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 
 interface ControllerOptions {
+  readonly navigation: ReturnType<typeof useWorkspaceNavigation>;
   readonly state: HarnessStateResult;
   readonly actions: ReturnType<typeof useHarnessActions>;
   readonly prefs: WorkbenchSessionPrefs;
@@ -38,7 +40,7 @@ function computeModalBusy(
 }
 
 export function useWorkbenchControllers(opts: ControllerOptions) {
-  const { state, actions, prefs, theme, layout, visibleSlots, onSetAlias } = opts;
+  const { state, actions, prefs, theme, layout, visibleSlots, onSetAlias, navigation } = opts;
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const currentRepo = state.workspace?.repo_root ?? null;
   const workspaceFiles = useWorkspaceFiles({
@@ -60,8 +62,9 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     active: layout.prefs.rightPanelOpen && layout.prefs.activeInspectorTab === "preview",
   });
   const openDesignTask = useCallback(
-    (title: string, prompt: string): void => {
-      prefs.setTaskFormMode({ kind: "create", initialTitle: title, initialPrompt: prompt });
+    (title: string, prompt: string, designAssets: DesignAssets): void => {
+      const initial = { initialTitle: title, initialPrompt: prompt, designAssets };
+      prefs.setTaskFormMode({ kind: "create", ...initial });
     },
     [prefs],
   );
@@ -155,11 +158,11 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
 
   const focusWorkspaceAgent = (wsId: string, agentId: string): void => {
     if (wsId === state.activeWorkspaceId) {
+      navigation.cancel();
       prefs.setFocusedAgentId(agentId);
       return;
     }
-    prefs.queueWorkspaceTransition({ targetWsId: wsId, agentId });
-    void actions.focusWorkspace(wsId);
+    navigation.navigate(wsId, () => prefs.revealAgent(agentId));
   };
   const startManual = (id: string) =>
     void actions.startManualAgent(
@@ -176,15 +179,14 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   };
   const startWorkspaceRename = (wsId: string, agentId: string): void => {
     if (wsId === state.activeWorkspaceId) {
+      navigation.cancel();
       prefs.startRename(agentId, "sidebar");
       return;
     }
-    prefs.queueWorkspaceTransition({
-      targetWsId: wsId,
-      agentId,
-      renameTarget: { agentId, surface: "sidebar" },
+    navigation.navigate(wsId, () => {
+      prefs.revealAgent(agentId);
+      prefs.startRename(agentId, "sidebar");
     });
-    void actions.focusWorkspace(wsId);
   };
   const commitRename = (agentId: string, nextName: string, targetRepoRoot?: string | null) => {
     onSetAlias(agentId, nextName, targetRepoRoot);
@@ -193,15 +195,14 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   const openAgentTab = (tab: "files" | "diff", slot: AgentSlotState, wsId?: string) => {
     layout.patchPrefs((prev) => ({ ...prev, rightPanelOpen: true, activeInspectorTab: tab }));
     if (wsId && wsId !== state.activeWorkspaceId) {
-      if (tab === "files") workspaceFiles.setPendingSourceWorktree(wsId, slot.worktree_id ?? null);
-      prefs.queueWorkspaceTransition({
-        targetWsId: wsId,
-        agentId: slot.agent_id,
-        inspectorRef: { kind: "agent", agentId: slot.agent_id },
+      navigation.navigate(wsId, () => {
+        prefs.revealAgent(slot.agent_id);
+        if (tab === "files") workspaceFiles.setSourceWorktreeId(slot.worktree_id ?? null);
+        prefs.setInspectorRef({ kind: "agent", agentId: slot.agent_id });
       });
-      void actions.focusWorkspace(wsId);
       return;
     }
+    navigation.cancel();
     if (tab === "files") workspaceFiles.setSourceWorktreeId(slot.worktree_id ?? null);
     prefs.setInspectorRef({ kind: "agent", agentId: slot.agent_id });
   };

@@ -1,4 +1,4 @@
-"""Windows Win32 Job Object 挂起创建、零窗口纳管与原子回收封装。"""
+"""Shared Windows kill-on-close job for suspended process launch."""
 
 from __future__ import annotations
 

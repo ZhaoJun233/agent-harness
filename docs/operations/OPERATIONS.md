@@ -51,7 +51,7 @@
 - **关键行为说明**：
   - 预检 `18420`（后端）与 `5173`（前端）端口空闲，非 `--web-only` 模式下严禁修改 `--port`（因 [tauri.conf.json](../../src-tauri/tauri.conf.json) CSP 固定锁定 `18420`）；
   - 自动注入 `~/.cargo/bin`，在 `src-tauri/binaries/` 创建宿主 target triple 对应的占位可执行文件满足 `tauri dev` 编译前提；
-  - Windows 下通过 [win_job.py](../../scripts/win_job.py) 创建 Job Object 绑定全部子进程，POSIX 下创建独立会话，任意主进程退出或 `Ctrl+C` 时连带终止进程树。
+  - Windows 下通过 [win_job.py](../../backend/core/win_job.py) 创建 Job Object 绑定全部子进程，POSIX 下创建独立会话，任意主进程退出或 `Ctrl+C` 时连带终止进程树。
 - **预期证据**：控制台输出 `[OK] Backend http://127.0.0.1:18420 & Frontend ready.` 并自动打开桌面窗口。
 
 ### 步骤 3.3：纯浏览器模式启动（无 Rust 依赖）

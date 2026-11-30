@@ -5,6 +5,7 @@ import type { ThemePreferenceState } from "../hooks/useThemePreference";
 import { useWorkbenchControllers } from "../hooks/useWorkbenchControllers";
 import { SLOT_IDS } from "../hooks/useWorkbenchLayout";
 import type { WorkbenchSessionPrefs } from "../hooks/useWorkbenchSessionPrefs";
+import { useWorkspaceNavigation } from "../hooks/useWorkspaceNavigation";
 import type { DiffDrawerTarget } from "../hooks/useWorktreeDiff";
 import type { AgentSlotState } from "../types/protocol";
 import { PreviewBrowserTab } from "./PreviewBrowserTab";
@@ -12,6 +13,7 @@ import { RightInspectorPanel } from "./RightInspectorPanel";
 import { TerminalWorkspace } from "./TerminalWorkspace";
 import { Toolbar } from "./Toolbar";
 import { WorkbenchModals } from "./WorkbenchModals";
+import { useWorkspaceClosePrompt } from "./WorkspaceClosePrompt";
 import { WorkspaceFilesTab } from "./WorkspaceFilesTab";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
@@ -33,7 +35,26 @@ export interface WorkbenchShellProps {
 
 export function WorkbenchShell(props: WorkbenchShellProps) {
   const { state, actions, prefs, theme, layout, aliases, visibleSlots } = props;
+  const approvalAgent = state.approvals[0]?.agent_id;
+  const canReveal =
+    SLOT_IDS.some((id) => id === approvalAgent) ||
+    state.agents.some((slot) => slot.agent_id === approvalAgent);
+  const navigation = useWorkspaceNavigation(
+    state.activeWorkspaceId,
+    actions.focusWorkspace,
+    actions.retainFocus,
+    {
+      agentId: approvalAgent,
+      canReveal,
+      pending: Boolean(
+        state.activeWorkspaceId &&
+          state.workspacesById[state.activeWorkspaceId]?.summary.pending_approvals,
+      ),
+    },
+    prefs.revealAgent,
+  );
   const ctrl = useWorkbenchControllers({
+    navigation,
     state,
     actions,
     prefs,
@@ -43,6 +64,15 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     onSetAlias: props.onSetAlias,
   });
 
+  const close = useWorkspaceClosePrompt(
+    ctrl.codeEditor,
+    actions.closeWorkspace,
+    (id) => state.workspacesById[id]?.summary.repo_root,
+  );
+  const openWorkspace = (root: string) => {
+    navigation.clearArrival();
+    return actions.openWorkspace(root);
+  };
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <Toolbar
@@ -71,14 +101,18 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         onToggleRightPanel={ctrl.toggleRightPanel}
         onSelectPreset={prefs.selectPreset}
         onCustomCmdChange={prefs.setCustomCmd}
-        onPaneCountChange={(next) => prefs.setPaneCount(Math.max(next, props.minPaneCount))}
+        onPaneCountChange={(next) => {
+          navigation.cancel();
+          prefs.setPaneCount(Math.max(next, props.minPaneCount));
+        }}
         onAutoFixChange={prefs.setAutoFix}
-        onFocusWorkspace={(wsId) => void actions.focusWorkspace(wsId)}
-        onOpenWorkspace={(root) => void actions.openWorkspace(root)}
+        onFocusWorkspace={(wsId) => navigation.navigate(wsId)}
+        onFocusApproval={(wsId) => navigation.navigate(wsId, "approval")}
+        onOpenWorkspace={(root) => void openWorkspace(root)}
         onOpenPicker={() => prefs.setPickerOpen(true)}
         onStartAll={() =>
           void actions.startOrchestrator(
-            SLOT_IDS.slice(0, props.effectivePaneCount),
+            SLOT_IDS.slice(0, prefs.paneCount),
             prefs.selectedPreset,
             prefs.customCmd,
             ctrl.effectiveAutoFix,
@@ -107,9 +141,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           busyKeys={actions.busyKeys}
           presetReady={ctrl.presetReady}
           openingWorkspace={actions.isBusy("open-workspace")}
-          onFocusWorkspace={(wsId) => void actions.focusWorkspace(wsId)}
-          onCloseWorkspace={(wsId) => void actions.closeWorkspace(wsId)}
-          onOpenWorkspace={(root) => void actions.openWorkspace(root)}
+          onFocusWorkspace={(wsId) => navigation.navigate(wsId)}
+          onCloseWorkspace={close.request}
+          onOpenWorkspace={(root) => void openWorkspace(root)}
           onOpenPicker={() => prefs.setPickerOpen(true)}
           onFocusAgent={ctrl.focusWorkspaceAgent}
           onStartRename={ctrl.startWorkspaceRename}
@@ -143,8 +177,14 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
           busyKeys={actions.busyKeys}
           canStartManual={ctrl.canStartManual}
           xtermTheme={theme.xtermTheme}
-          onFocusAgent={prefs.setFocusedAgentId}
-          onToggleExpandPane={prefs.toggleExpandPane}
+          onFocusAgent={(id) => {
+            navigation.cancel();
+            prefs.setFocusedAgentId(id);
+          }}
+          onToggleExpandPane={(id) => {
+            navigation.cancel();
+            prefs.toggleExpandPane(id);
+          }}
           onStartRename={(id) => prefs.startRename(id, "terminal")}
           onCommitRename={ctrl.commitRename}
           onCancelRename={prefs.cancelRename}
@@ -193,7 +233,15 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         />
       </main>
 
-      <WorkbenchModals state={state} actions={actions} prefs={prefs} aliases={aliases} />
+      <WorkbenchModals
+        onShowApproval={canReveal ? navigation.showApproval : undefined}
+        approvalSlotVisible={visibleSlots.some((s) => s.agent_id === approvalAgent)}
+        state={state}
+        actions={{ ...actions, openWorkspace }}
+        prefs={prefs}
+        aliases={aliases}
+      />
+      {close.dialog}
     </div>
   );
 }

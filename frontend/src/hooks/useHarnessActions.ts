@@ -11,13 +11,19 @@ import {
   makeBusyKey,
   type WorkspacesSnapshotResponse,
 } from "../types/workspaces";
+import {
+  createOrderedFocus,
+  type FocusUpdate,
+  type WorkspaceFocusOrder,
+} from "./workspaceFocusOrder";
 
 export interface HarnessActionOptions {
+  readonly focusOrder: WorkspaceFocusOrder;
   readonly activeWorkspaceId: string | null;
   readonly onError: (err: unknown) => void;
   readonly onAfterRefresh: () => Promise<void>;
   readonly onHydrateWorkspace: (wsId: string) => Promise<void>;
-  readonly onWorkspacesUpdated: (snapshot: WorkspacesSnapshotResponse) => Promise<void>;
+  readonly onWorkspacesUpdated: (update: FocusUpdate) => Promise<void>;
 }
 
 export function useHarnessActions(options: HarnessActionOptions) {
@@ -85,31 +91,23 @@ export function useHarnessActions(options: HarnessActionOptions) {
     [api, onError],
   );
 
+  const order = options.focusOrder;
+  const ordered = useMemo(
+    () => createOrderedFocus(order, api, onWorkspacesUpdated, runAction),
+    [api, onWorkspacesUpdated, order, runAction],
+  );
+
   const openWorkspace = useCallback(
     async (repoRoot: string): Promise<WorkspacesSnapshotResponse | null> => {
       if (openInFlightRef.current) return null;
       openInFlightRef.current = true;
       try {
-        return await runAction("open-workspace", async () => {
-          const snapshot = await api.openWorkspace(repoRoot);
-          await onWorkspacesUpdated(snapshot);
-          return snapshot;
-        });
+        return await ordered.open(repoRoot);
       } finally {
         openInFlightRef.current = false;
       }
     },
-    [api, onWorkspacesUpdated, runAction],
-  );
-
-  const focusWorkspace = useCallback(
-    (wsId: string): Promise<WorkspacesSnapshotResponse | null> =>
-      runAction(`focus:${wsId}`, async () => {
-        const snapshot = await api.focusWorkspace(wsId);
-        await onWorkspacesUpdated(snapshot);
-        return snapshot;
-      }),
-    [api, onWorkspacesUpdated, runAction],
+    [ordered],
   );
 
   const closeWorkspace = useCallback(
@@ -226,7 +224,8 @@ export function useHarnessActions(options: HarnessActionOptions) {
     },
     browseDirectory,
     openWorkspace,
-    focusWorkspace,
+    focusWorkspace: ordered.focus,
+    retainFocus: () => order.retain(activeWorkspaceId),
     closeWorkspace,
     createTask,
     retryTask,

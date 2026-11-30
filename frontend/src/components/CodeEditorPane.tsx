@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import type { EditorTab } from "../hooks/editorTabsState";
 import { formatAgentWithId } from "../hooks/useAgentAliases";
 import type { CodeEditorHandle } from "../hooks/useCodeEditor";
@@ -27,6 +27,7 @@ export interface CodeEditorPaneProps {
 
 function EditorBody({
   tab,
+  closing,
   isMarkdown,
   mdPreview,
   onChange,
@@ -34,6 +35,7 @@ function EditorBody({
   onSelectionChange,
 }: {
   readonly tab: EditorTab;
+  readonly closing: boolean;
   readonly isMarkdown: boolean;
   readonly mdPreview: boolean;
   readonly onChange: (next: string) => void;
@@ -80,7 +82,7 @@ function EditorBody({
             value={tab.draftContent}
             languageHint={tab.languageHint}
             relPath={tab.relPath}
-            editable={tab.editable}
+            editable={tab.editable && !closing}
             onChange={onChange}
             onSave={onSave}
             onSelectionChange={onSelectionChange}
@@ -91,7 +93,17 @@ function EditorBody({
   );
 }
 
-export function CodeEditorPane({
+export function CodeEditorPane(props: CodeEditorPaneProps) {
+  const tab = props.editor.activeTab;
+  return (
+    <ScopedEditorPane
+      key={JSON.stringify([props.editor.workspaceId, tab?.key, tab?.revision])}
+      {...props}
+    />
+  );
+}
+
+function ScopedEditorPane({
   editor,
   slots,
   aliases,
@@ -102,12 +114,6 @@ export function CodeEditorPane({
   const [mdPreview, setMdPreview] = useState(false);
   const [selection, setSelection] = useState<EditorSelectionInfo | null>(null);
   const tab = editor.activeTab;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reset transient view state when active tab changes
-  useEffect(() => {
-    setMdPreview(false);
-    setSelection(null);
-  }, [tab?.key]);
 
   const runningSlot = tab?.worktreeId
     ? slots.find((s) => s.worktree_id === tab.worktreeId && ACTIVE_WT_STATUSES.has(s.status))
@@ -173,6 +179,7 @@ export function CodeEditorPane({
           />
           <EditorBody
             tab={tab}
+            closing={editor.closing}
             isMarkdown={
               tab.languageHint === "markdown" || tab.relPath.toLowerCase().endsWith(".md")
             }

@@ -8,6 +8,7 @@ import {
   MAX_DESIGN_USER_NOTE_LEN,
   mergeConsoleErrors,
 } from "../types/designMode";
+import type { DesignAssets } from "../types/protocol";
 import { DesignCdpToggle } from "./DesignCdpToggle";
 import { DesignSelectionMeta } from "./DesignSelectionMeta";
 
@@ -24,7 +25,7 @@ export interface DesignSelectionCardProps {
   readonly onClear: () => void;
   readonly onSubmitNote: (userNote: string) => Promise<DesignNoteResponse | null>;
   readonly onInsertSnippetToTerminal?: (text: string) => unknown;
-  readonly onCreateDesignTask?: (title: string, prompt: string) => void;
+  readonly onCreateDesignTask?: (title: string, prompt: string, assets: DesignAssets) => void;
 }
 
 function formatSourceHint(selection: DesignElementSelection): string | null {
@@ -88,7 +89,10 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
     setNoticeState(null);
     const res = await onSubmitNote(note);
     if (!res) return;
-    createTaskRef.current?.(res.task_title, res.task_prompt);
+    createTaskRef.current?.(res.task_title, res.task_prompt, {
+      note: res.rel_path,
+      screenshot: res.screenshot_rel_path,
+    });
     setNote("");
   };
 

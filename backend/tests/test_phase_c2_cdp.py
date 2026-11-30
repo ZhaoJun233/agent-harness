@@ -13,10 +13,10 @@ from typing import cast
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
 from main import create_app
+from PIL import Image
 from tests.preview_test_helpers import init_git_repo, run_mock_upstream, sample_design_note_payload
 
-from api import routes_preview
-from core import cdp_browser
+from core import cdp_browser, design_note_service
 from core.cdp_capture import CdpCaptureOutcome, CdpCaptureRequest, capture_design_context
 from core.cdp_client import CdpSession, write_capture_png_sync
 from models.errors import ErrorCode, HarnessError
@@ -130,16 +130,16 @@ async def test_proxy_rewrite_utf8_query_and_markdown_sanitization(
             network_errors=("[Fetch] http://127.0.0.1/x: `err`\r\nline2",),
         )
 
-    monkeypatch.setattr(routes_preview, "capture_design_context", _fake_capture)
+    monkeypatch.setattr(design_note_service, "capture_design_context", _fake_capture)
     async with run_mock_upstream() as upstream, _api_env(tmp_path) as (repo, api, ws_id):
         sess = await _create_session(api, ws_id, upstream.origin)
         tok = sess["session_token"]
-        page_url = f"{sess['proxy_origin']}/settings?__harness_preview_token={tok}&q=中文"
+        page_url = f"{sess['proxy_origin']}/settings?__harness_preview_token={tok}&q=中文#/settings"
         opts = {"page_url": page_url, "session_id": sess["session_id"]}
         res = await _post_note(api, ws_id, **opts, include_screenshot=True, include_cdp_logs=True)
         assert res.status_code == 200
         body = res.json()
-        assert seen_urls == [f"{upstream.origin}/settings?q=%E4%B8%AD%E6%96%87"]
+        assert seen_urls == [f"{upstream.origin}/settings?q=%E4%B8%AD%E6%96%87#/settings"]
         shot = ".harness/design-captures/cap-123456789abc.png"
         assert shot in body["terminal_prompt"] and shot in body["task_prompt"]
         md = (repo / body["rel_path"]).read_text(encoding="utf-8")
@@ -204,7 +204,7 @@ async def test_real_local_browser_cdp_smoke(
     if cdp_browser.detect_local_browser_sync() is None:
         pytest.skip("No local Edge/Chrome/Chromium binary installed")
     tracked_dirs: list[Path] = []
-    tracked_procs: list[asyncio.subprocess.Process] = []
+    tracked_procs: list[cdp_browser.BrowserProcess] = []
     orig_mkdtemp = cdp_browser.create_temp_user_data_dir
     orig_launch = cdp_browser.launch_headless_browser
 
@@ -212,14 +212,15 @@ async def test_real_local_browser_cdp_smoke(
         tracked_dirs.append(await orig_mkdtemp())
         return tracked_dirs[-1]
 
-    async def _spy_launch(b: cdp_browser.BrowserBinary, d: Path) -> asyncio.subprocess.Process:
+    async def _spy_launch(b: cdp_browser.BrowserBinary, d: Path) -> cdp_browser.BrowserProcess:
         tracked_procs.append(await orig_launch(b, d))
         return tracked_procs[-1]
 
     monkeypatch.setattr(cdp_browser, "create_temp_user_data_dir", _spy_mkdtemp)
     monkeypatch.setattr(cdp_browser, "launch_headless_browser", _spy_launch)
     async with run_mock_upstream() as upstream, _api_env(tmp_path) as (repo, api, ws_id):
-        sess = await _create_session(api, ws_id, f"{upstream.origin}/cdp-smoke")
+        sess = await _create_session(api, ws_id, f"{upstream.origin}/cdp-smoke?x=1#/settings")
+        assert sess["proxy_url"].endswith("#/settings")
         rect = {"x": 24.0, "y": 24.0, "width": 140.0, "height": 44.0}
         res = await _post_note(
             api,
@@ -227,6 +228,7 @@ async def test_real_local_browser_cdp_smoke(
             page_url=f"{sess['proxy_origin']}/cdp-smoke",
             session_id=sess["session_id"],
             bounding_rect=rect,
+            scroll_y=900,
             include_screenshot=True,
             include_cdp_logs=True,
         )
@@ -237,6 +239,8 @@ async def test_real_local_browser_cdp_smoke(
             ".harness/design-captures/cap-"
         ), body
         assert (repo / shot_rel).read_bytes().startswith(PNG_SIG)
+        with Image.open(repo / shot_rel) as image:
+            assert image.convert("RGB").getpixel((30, 30)) == (225, 29, 72)
         assert any("cdp-boom" in item for item in body["cdp_console_errors"])
-    assert len(tracked_procs) == 1 and tracked_procs[0].returncode is not None
+    assert len(tracked_procs) == 1 and tracked_procs[0].process.returncode is not None
     assert len(tracked_dirs) == 1 and not tracked_dirs[0].exists()

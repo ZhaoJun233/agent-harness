@@ -90,6 +90,7 @@ function makeTask(id: string, title: string): TaskSpec {
     title,
     prompt: "do work",
     verify_cmd: null,
+    design_assets: null,
     depends_on: [],
     status: "RUNNING",
     assigned_agent_id: "agent-1",
@@ -406,7 +407,7 @@ describe("Phase A Multi-Workspace Architecture", () => {
     store = applyScopedWsEvent(store, {
       type: "approval_required",
       workspace_id: "ws-b",
-      payload: makeApproval("req-b1", "agent-1", "git push --force"),
+      payload: makeApproval("req-b1", "agent-3", "git push --force"),
     });
 
     const activeApprovals = store.workspacesById["ws-a"]?.approvals ?? [];
@@ -443,7 +444,7 @@ describe("Phase A Multi-Workspace Architecture", () => {
     await act(async () => {
       repoBtn?.click();
     });
-    expect(onFocusWorkspace).toHaveBeenCalledWith("ws-b");
+    expect(onFocusWorkspace).toHaveBeenCalledWith("ws-b", "agent-3");
   });
 
   it("Q4: aggregates active work across multiple open workspaces in CloseConfirmModal", async () => {

@@ -8,11 +8,12 @@ from pathlib import Path
 from typing import Protocol
 
 from core.git_ops import resolve_git_toplevel
-from core.open_workspaces_store import workspace_id_for_resolved
+from core.open_workspaces_store import MAX_OPEN_WORKSPACES, physical_root_key
+from core.preview_proxy import PreviewProxyManager
 from core.recent_store import load_recent_workspaces
 from core.runtime_guard import MAX_RECENT_WORKSPACES, merge_recent_snapshot
 from core.workspace_session import WorkspaceSession
-from models.errors import HTTP_NOT_FOUND, ErrorCode, HarnessError
+from models.errors import HTTP_CONFLICT, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.workspaces import HealthResponse, WorkspacesSnapshotResponse
 
 
@@ -109,14 +110,36 @@ async def resolve_existing_root(candidate: Path) -> Path:
     return await resolve_git_toplevel(resolved) or resolved
 
 
-async def resolve_unique_saved_roots(saved_roots: tuple[str, ...]) -> dict[str, Path]:
-    deduped: dict[str, Path] = {}
+async def resolve_unique_saved_roots(
+    saved_roots: tuple[str, ...],
+) -> dict[tuple[int, int] | str, Path]:
+    deduped: dict[tuple[int, int] | str, Path] = {}
     for raw in saved_roots:
         with suppress(HarnessError, OSError):
             resolved = await resolve_existing_root(Path(raw))
-            deduped.setdefault(workspace_id_for_resolved(resolved), resolved)
+            deduped.setdefault(await asyncio.to_thread(physical_root_key, resolved), resolved)
     return deduped
 
 
 async def shutdown_sessions(sessions: list[WorkspaceSession]) -> None:
     await asyncio.gather(*(s.shutdown() for s in sessions), return_exceptions=True)
+
+
+async def retire_workspace_session(preview: PreviewProxyManager, session: WorkspaceSession) -> None:
+    try:
+        await preview.close_workspace_sessions(session.workspace_id)
+    finally:
+        await session.shutdown()
+
+
+async def saved_roots_to_restore(saved: tuple[str, ...], initial_root: Path) -> list[Path]:
+    roots = await resolve_unique_saved_roots(saved)
+    initial = await asyncio.to_thread(physical_root_key, initial_root)
+    limit = MAX_OPEN_WORKSPACES if initial in roots else MAX_OPEN_WORKSPACES - 1
+    return list(roots.values())[:limit]
+
+
+def ensure_session_idle(session: WorkspaceSession) -> None:
+    if session.has_active_work:
+        msg = "Cannot close workspace while orchestrator or agents are active"
+        raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)

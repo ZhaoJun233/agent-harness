@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef } from "react";
 import { ApiError, type HarnessApiClient } from "../services/apiClient";
 import { readExpectedParentPid } from "../services/apiErrors";
 import type { CliPresetStatus } from "../types/protocol";
-import type { WorkspacesSnapshotResponse } from "../types/workspaces";
+import type {
+  WorkspaceInfo,
+  WorkspaceSummary,
+  WorkspacesSnapshotResponse,
+} from "../types/workspaces";
 import type { AgentSyncTicket, WorkspaceSyncRegistry } from "./snapshotSync";
 import { validateHealthOwnership } from "./useHealthBootstrap";
 import type { WorkspaceHydrationPayload } from "./useMultiWorkspaceState";
@@ -19,8 +23,8 @@ interface AgentSyncEntry {
 export interface UseHarnessSyncOptions {
   readonly api: HarnessApiClient;
   readonly registry: WorkspaceSyncRegistry;
-  readonly lastWorkspacesRevRef: { current: number };
   readonly applySnapshot: (snapshot: WorkspacesSnapshotResponse) => void;
+  readonly applyMetadata: (items: readonly (WorkspaceInfo | WorkspaceSummary)[]) => void;
   readonly applyHydration: (wsId: string, data: WorkspaceHydrationPayload) => void;
   readonly clearAll: () => void;
   readonly failOwnership: (reason: string) => void;
@@ -32,8 +36,8 @@ export function useHarnessSync(options: UseHarnessSyncOptions) {
   const {
     api,
     registry,
-    lastWorkspacesRevRef,
     applySnapshot,
+    applyMetadata,
     applyHydration,
     clearAll,
     failOwnership,
@@ -127,10 +131,16 @@ export function useHarnessSync(options: UseHarnessSyncOptions) {
         failOwnership(mismatch);
         return;
       }
+      const active = health.active_workspace;
+      if (!registry.authority.confirm(active?.metadata_version?.instance, clearAll)) return;
+      if (active) applyMetadata([active]);
       const [presetList, wsSnapshot] = await Promise.all([api.listPresets(), api.listWorkspaces()]);
+      const instance = wsSnapshot.workspaces.find((w) => w.metadata_version)?.metadata_version
+        ?.instance;
+      if (!registry.authority.confirm(instance, clearAll)) return;
       onPresetsRef.current(presetList);
-      if (wsSnapshot.revision < lastWorkspacesRevRef.current) return;
-      lastWorkspacesRevRef.current = wsSnapshot.revision;
+      if (!registry.acceptSnapshot(wsSnapshot.revision, "list"))
+        return applyMetadata(wsSnapshot.workspaces);
       const wsIds = wsSnapshot.workspaces.map((w) => w.workspace_id);
       registry.retainOnly(wsIds);
       pruneSyncEntries(wsIds);
@@ -142,10 +152,10 @@ export function useHarnessSync(options: UseHarnessSyncOptions) {
   }, [
     api,
     applySnapshot,
+    applyMetadata,
     clearAll,
     failOwnership,
     hydrateWorkspace,
-    lastWorkspacesRevRef,
     pruneSyncEntries,
     registry,
     reportError,

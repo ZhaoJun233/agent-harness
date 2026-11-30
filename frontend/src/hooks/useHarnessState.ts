@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, createApiClient } from "../services/apiClient";
 import { isInstanceMismatchError } from "../services/apiErrors";
 import { createEventsSocket, type WsConnectionState } from "../services/wsClient";
@@ -14,7 +14,6 @@ import type {
   ActiveWorkspaceWorkSummary,
   BackgroundApprovalSummary,
   WorkspaceSlice,
-  WorkspacesSnapshotResponse,
 } from "../types/workspaces";
 import { createWorkspaceSyncRegistry } from "./snapshotSync";
 import {
@@ -30,6 +29,7 @@ import {
   useMultiWorkspaceState,
 } from "./useMultiWorkspaceState";
 import { isSlotBusy } from "./useWorkbenchLayout";
+import type { FocusProjection, FocusUpdate } from "./workspaceFocusOrder";
 
 export type { BootPhase };
 export { isSlotBusy };
@@ -64,39 +64,36 @@ export interface HarnessStateResult {
   readonly retryBootstrap: () => void;
   readonly refreshAll: () => Promise<void>;
   readonly hydrateWorkspace: (wsId: string) => Promise<void>;
-  readonly applyWorkspacesUpdate: (snapshot: WorkspacesSnapshotResponse) => Promise<void>;
+  readonly applyWorkspacesUpdate: (update: FocusUpdate) => Promise<void>;
   readonly reportError: (err: unknown) => void;
   readonly dismissError: () => void;
 }
 
-export function useHarnessState(): HarnessStateResult {
+export function useHarnessState(focusOrder?: FocusProjection): HarnessStateResult {
   const api = useMemo(() => createApiClient(), []);
   const [wsStatus, setWsStatus] = useState<WsConnectionState>("closed");
   const [presets, setPresets] = useState<readonly CliPresetStatus[]>([]);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [dirtyTabCount, setDirtyTabCount] = useState(0);
 
-  const multi = useMultiWorkspaceState();
-  const {
-    storeRef,
-    applySnapshot,
-    applyHydration,
-    applyScopedEvent,
-    seedFromHealth,
-    clearAll: clearMulti,
-  } = multi;
-  const registryRef = useRef<ReturnType<typeof createWorkspaceSyncRegistry> | null>(null);
-  if (registryRef.current === null) registryRef.current = createWorkspaceSyncRegistry();
-  const registry = registryRef.current;
-  const lastWorkspacesRevRef = useRef(0);
+  const multi = useMultiWorkspaceState(focusOrder);
+  const { storeRef, applySnapshot, applyMetadata, applyScopedEvent, seedFromHealth } = multi;
+  const clearMulti = multi.clearAll;
+  const [registry] = useState(createWorkspaceSyncRegistry);
 
   const clearAll = useCallback((): void => {
-    lastWorkspacesRevRef.current = 0;
     registry.clear();
     clearMulti();
   }, [clearMulti, registry]);
 
-  const bootstrap = useHealthBootstrap(api, seedFromHealth, clearAll);
+  const bootstrap = useHealthBootstrap(
+    api,
+    (health) => {
+      if (registry.authority.confirm(health.active_workspace?.metadata_version?.instance, clearAll))
+        seedFromHealth(health);
+    },
+    clearAll,
+  );
   const { failOwnership } = bootstrap;
 
   const reportError = useCallback(
@@ -118,9 +115,9 @@ export function useHarnessState(): HarnessStateResult {
   const sync = useHarnessSync({
     api,
     registry,
-    lastWorkspacesRevRef,
     applySnapshot,
-    applyHydration,
+    applyMetadata,
+    applyHydration: multi.applyHydration,
     clearAll,
     failOwnership,
     reportError,
@@ -130,9 +127,11 @@ export function useHarnessState(): HarnessStateResult {
     sync;
 
   const applyWorkspacesUpdate = useCallback(
-    async (snapshot: WorkspacesSnapshotResponse): Promise<void> => {
-      if (snapshot.revision < lastWorkspacesRevRef.current) return;
-      lastWorkspacesRevRef.current = snapshot.revision;
+    async (snapshot: FocusUpdate): Promise<void> => {
+      if ("showWorkspaceId" in snapshot) return applySnapshot(snapshot);
+      if (!registry.authority.acceptsSnapshot(snapshot.workspaces)) return;
+      if (!registry.acceptSnapshot(snapshot.revision, "change"))
+        return applyMetadata(snapshot.workspaces);
       const wsIds = snapshot.workspaces.map((w) => w.workspace_id);
       const needsHydrate = collectWorkspacesNeedingHydrate(
         snapshot,
@@ -145,7 +144,7 @@ export function useHarnessState(): HarnessStateResult {
         await Promise.allSettled(needsHydrate.map((wsId) => hydrateWorkspace(wsId)));
       }
     },
-    [applySnapshot, hydrateWorkspace, pruneSyncEntries, registry, storeRef],
+    [applyMetadata, applySnapshot, hydrateWorkspace, pruneSyncEntries, registry, storeRef],
   );
 
   const triggerAgentResync = useCallback(
@@ -159,15 +158,17 @@ export function useHarnessState(): HarnessStateResult {
 
   const applyEvent = useCallback(
     (event: WsEvent): void => {
+      if (!registry.authority.acceptsEvent(event)) return;
       registry.recordEvent(event);
       if (event.type === "workspaces_changed") {
         void applyWorkspacesUpdate(event.payload);
+        focusOrder?.observeBroadcast(event.payload);
         return;
       }
       applyScopedEvent(event);
       if (event.type === "agent_status") triggerAgentResync(event.workspace_id, event.payload);
     },
-    [applyScopedEvent, applyWorkspacesUpdate, registry, triggerAgentResync],
+    [applyScopedEvent, applyWorkspacesUpdate, focusOrder, registry, triggerAgentResync],
   );
 
   useEffect(() => {

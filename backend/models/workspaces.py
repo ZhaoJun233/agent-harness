@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from models.schemas import NonBlankStr, WorkspaceInfo
+from models.schemas import GitMetadataVersion, NonBlankStr, WorkspaceInfo
 
 MAX_WORKSPACE_PATH_LEN = 4096
 
@@ -17,6 +17,7 @@ class WorkspaceSummary(BaseModel):
     branch: str | None = None
     head_commit: str | None = None
     is_git_repo: bool
+    metadata_version: GitMetadataVersion | None = None
     active_agents: int = 0
     orchestrator_running: bool = False
     pending_approvals: int = 0

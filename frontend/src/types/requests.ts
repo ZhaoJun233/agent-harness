@@ -5,6 +5,8 @@ import {
   type CliPresetId,
   CliPresetIdSchema,
   CliPresetStatusSchema,
+  type DesignAssets,
+  DesignAssetsSchema,
   DiffFileStatSchema,
   DirectoryEntrySchema,
   NonBlankStrSchema,
@@ -31,6 +33,7 @@ export type TaskFormMode =
       readonly kind: "create";
       readonly initialTitle?: string;
       readonly initialPrompt?: string;
+      readonly designAssets?: DesignAssets;
     }
   | { readonly kind: "retry"; readonly task: TaskSpec };
 
@@ -72,6 +75,7 @@ export const CreateTaskRequestSchema = z
   .object({
     title: NonBlankStrSchema,
     prompt: NonBlankStrSchema,
+    design_assets: DesignAssetsSchema.nullish(),
     verify_cmd: z.string().nullish(),
     depends_on: z.array(SafeIdSchema).readonly().optional(),
   })

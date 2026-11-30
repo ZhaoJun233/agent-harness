@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError, createApiClient } from "../services/apiClient";
 import type { WorkspaceFileEntry, WorkspaceFilePreviewResponse } from "../types/requests";
 
@@ -20,9 +20,6 @@ export function useWorkspaceFiles(options: {
   const prevWsRef = useRef<string | null>(workspaceId);
   const prevRootRef = useRef<string | null>(repoRoot);
   const prevWtRef = useRef<string | null>(null);
-  const pendingSourceRef = useRef<{ readonly wsId: string; readonly wtId: string | null } | null>(
-    null,
-  );
   const [sourceWorktreeId, setSourceWorktreeId] = useState<string | null>(null);
   const [rootLabel, setRootLabel] = useState<string>("");
   const [entriesByDir, setEntriesByDir] = useState<
@@ -82,28 +79,19 @@ export function useWorkspaceFiles(options: {
     setError(null);
   }, []);
 
-  const resolveNextWorktreeOnSwitch = useCallback(
-    (nextWsId: string | null): void => {
-      setRootLabel("");
-      const pending = pendingSourceRef.current;
-      const nextWt = pending?.wsId === nextWsId ? pending.wtId : null;
-      pendingSourceRef.current = null;
-      prevWtRef.current = nextWt;
-      if (sourceWorktreeId !== nextWt) setSourceWorktreeId(nextWt);
-    },
-    [sourceWorktreeId],
-  );
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const wsChanged = prevWsRef.current !== workspaceId || prevRootRef.current !== repoRoot;
     const wtChanged = prevWtRef.current !== sourceWorktreeId;
     if (!wsChanged && !wtChanged) return;
     prevWsRef.current = workspaceId;
     prevRootRef.current = repoRoot;
-    if (wsChanged) resolveNextWorktreeOnSwitch(workspaceId);
-    else prevWtRef.current = sourceWorktreeId;
+    if (wsChanged) {
+      setRootLabel("");
+      prevWtRef.current = null;
+      setSourceWorktreeId(null);
+    } else prevWtRef.current = sourceWorktreeId;
     resetTreeState();
-  }, [repoRoot, resetTreeState, resolveNextWorktreeOnSwitch, sourceWorktreeId, workspaceId]);
+  }, [repoRoot, resetTreeState, sourceWorktreeId, workspaceId]);
 
   useEffect(() => {
     if (!active || !workspaceId || !repoRoot || entriesByDir[""] !== undefined) return;
@@ -158,14 +146,9 @@ export function useWorkspaceFiles(options: {
     if (selectedRelPath) void selectFile(selectedRelPath);
   }, [selectFile, selectedRelPath]);
 
-  const setPendingSourceWorktree = useCallback((wsId: string, wtId: string | null): void => {
-    pendingSourceRef.current = { wsId, wtId };
-  }, []);
-
   return {
     sourceWorktreeId,
     setSourceWorktreeId,
-    setPendingSourceWorktree,
     rootLabel,
     entriesByDir,
     expandedDirs,

@@ -157,12 +157,18 @@ class CdpSession:
                         str(msg["method"]), cast(dict[str, object], ev_params), sid_str
                     )
 
-    async def capture_png(
-        self, rect: DesignBoundingRect, viewport: DesignViewport | None = None
-    ) -> bytes:
-        params: dict[str, object] = {"format": "png"}
-        if clip := build_screenshot_clip(rect, viewport):
-            params["clip"] = clip
+    async def capture_png(self, rect: DesignBoundingRect) -> bytes:
+        metrics = (await self.call("Page.getLayoutMetrics")).get("cssVisualViewport")
+        if not isinstance(metrics, dict):
+            raise RuntimeError("Missing browser viewport metrics")
+        vp = cast(dict[str, float], metrics)
+        actual = DesignViewport(width=int(vp["clientWidth"]), height=int(vp["clientHeight"]))
+        clip = build_screenshot_clip(rect, actual)
+        if clip is None:
+            raise ValueError("Selection does not intersect the viewport")
+        clip["x"] += vp["pageX"]
+        clip["y"] += vp["pageY"]
+        params: dict[str, object] = {"format": "png", "clip": clip}
         data = (await self.call("Page.captureScreenshot", params)).get("data")
         if not isinstance(data, str) or not data:
             raise RuntimeError("CDP captureScreenshot returned empty payload")

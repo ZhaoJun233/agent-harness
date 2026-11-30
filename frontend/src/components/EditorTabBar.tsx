@@ -15,16 +15,25 @@ function fileBasename(relPath: string): string {
 }
 
 export function EditorTabBar({ tabs, activeTabKey, onSelectTab, onCloseTab }: EditorTabBarProps) {
-  const [confirmCloseKey, setConfirmCloseKey] = useState<string | null>(null);
-  const pendingTab = confirmCloseKey
-    ? (tabs.find((item) => item.key === confirmCloseKey && isTabDirty(item)) ?? null)
-    : null;
+  const [confirmation, setConfirmation] = useState<{
+    tab: EditorTab;
+    close: EditorTabBarProps["onCloseTab"];
+  } | null>(null);
+  const pendingTab =
+    confirmation?.close === onCloseTab
+      ? (tabs.find(
+          (item) =>
+            item.key === confirmation.tab.key &&
+            item.revision === confirmation.tab.revision &&
+            isTabDirty(item),
+        ) ?? null)
+      : null;
 
   useEffect(() => {
-    if (confirmCloseKey !== null && !pendingTab) {
-      setConfirmCloseKey(null);
+    if (confirmation !== null && !pendingTab) {
+      setConfirmation(null);
     }
-  }, [confirmCloseKey, pendingTab]);
+  }, [confirmation, pendingTab]);
 
   if (tabs.length === 0) return null;
 
@@ -32,9 +41,9 @@ export function EditorTabBar({ tabs, activeTabKey, onSelectTab, onCloseTab }: Ed
     if (tab.saving) return;
     const closed = onCloseTab(tab.key, false);
     if (!closed) {
-      setConfirmCloseKey(tab.key);
-    } else if (confirmCloseKey === tab.key) {
-      setConfirmCloseKey(null);
+      setConfirmation({ tab, close: onCloseTab });
+    } else if (confirmation?.tab.key === tab.key) {
+      setConfirmation(null);
     }
   };
 
@@ -106,7 +115,7 @@ export function EditorTabBar({ tabs, activeTabKey, onSelectTab, onCloseTab }: Ed
               onClick={() => {
                 if (pendingTab.saving) return;
                 onCloseTab(pendingTab.key, true);
-                setConfirmCloseKey(null);
+                setConfirmation(null);
               }}
               className="rounded border border-rose-500/40 bg-[var(--cta-danger-bg)] px-2 py-0.5 text-3xs font-medium text-[var(--state-danger)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -114,7 +123,7 @@ export function EditorTabBar({ tabs, activeTabKey, onSelectTab, onCloseTab }: Ed
             </button>
             <button
               type="button"
-              onClick={() => setConfirmCloseKey(null)}
+              onClick={() => setConfirmation(null)}
               className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
             >
               取消

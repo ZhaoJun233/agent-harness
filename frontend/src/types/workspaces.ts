@@ -6,6 +6,16 @@ const NonBlankWorkspacePathSchema = z
   .min(1)
   .refine((value) => value.trim().length > 0, "Value must not be empty or whitespace-only");
 
+const MetadataCounter = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const MetadataVersion = z
+  .object({
+    instance: z.string().regex(/^[0-9a-f]{32}$/),
+    mount: MetadataCounter,
+    sequence: MetadataCounter,
+  })
+  .readonly()
+  .nullish();
+
 export const WorkspaceInfoSchema = z
   .object({
     workspace_id: z.string(),
@@ -13,6 +23,7 @@ export const WorkspaceInfoSchema = z
     branch: z.string().nullable(),
     head_commit: z.string().nullable(),
     is_git_repo: z.boolean(),
+    metadata_version: MetadataVersion,
     recent_workspaces: z.array(z.string()).readonly(),
   })
   .readonly();
@@ -25,6 +36,7 @@ export const WorkspaceSummarySchema = z
     branch: z.string().nullable(),
     head_commit: z.string().nullable(),
     is_git_repo: z.boolean(),
+    metadata_version: MetadataVersion,
     active_agents: z.number().int().nonnegative(),
     orchestrator_running: z.boolean(),
     pending_approvals: z.number().int().nonnegative(),

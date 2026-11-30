@@ -11,9 +11,22 @@ export interface WorkbenchModalsProps {
   readonly actions: ReturnType<typeof useHarnessActions>;
   readonly prefs: WorkbenchSessionPrefs;
   readonly aliases: Readonly<Record<string, string>>;
+  readonly approvalSlotVisible: boolean;
+  readonly onShowApproval?: () => void;
 }
 
-export function WorkbenchModals({ state, actions, prefs, aliases }: WorkbenchModalsProps) {
+export function WorkbenchModals({
+  state,
+  actions,
+  prefs,
+  aliases,
+  approvalSlotVisible,
+  onShowApproval,
+}: WorkbenchModalsProps) {
+  const approvalPaneReady =
+    approvalSlotVisible &&
+    prefs.focusedAgentId === state.approvals[0]?.agent_id &&
+    (!prefs.expandedAgentId || prefs.expandedAgentId === prefs.focusedAgentId);
   const activeWsPrefix = state.activeWorkspaceId ? `${state.activeWorkspaceId}:` : "";
   const approvalBusy =
     activeWsPrefix.length > 0 &&
@@ -55,7 +68,11 @@ export function WorkbenchModals({ state, actions, prefs, aliases }: WorkbenchMod
         existingTasks={state.tasks}
         submitting={taskSubmitting}
         onSubmitCreate={async (payload) => {
-          const created = await actions.createTask(payload);
+          const mode = prefs.taskFormMode;
+          const created = await actions.createTask({
+            ...payload,
+            design_assets: mode?.kind === "create" ? mode.designAssets : undefined,
+          });
           if (created) prefs.setTaskFormMode(null);
         }}
         onSubmitRetry={async (taskId, payload) => {
@@ -67,7 +84,9 @@ export function WorkbenchModals({ state, actions, prefs, aliases }: WorkbenchMod
 
       <ApprovalModal
         queue={state.approvals}
-        busy={approvalBusy}
+        busy={approvalBusy || !approvalPaneReady}
+        needsContext={!approvalPaneReady}
+        onShowContext={onShowApproval}
         agentAliases={aliases}
         onResolve={async (id, approved, allowSimilar) => {
           await actions.resolveApproval(id, approved, allowSimilar);

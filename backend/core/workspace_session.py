@@ -29,7 +29,7 @@ from core.worktree_service import (
     resolve_effective_root,
 )
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
-from models.schemas import WorkspaceInfo
+from models.schemas import GitMetadataVersion, WorkspaceInfo
 from models.workspaces import WorkspaceSummary
 from models.ws import WorkspaceChangedEvent
 
@@ -150,11 +150,23 @@ class WorkspaceSession:
     ) -> None:
         if self._closing or self._bundle is None or self._bundle.worktrees is not expected_wt:
             return
-        stamped = info.model_copy(update={"workspace_id": self._workspace_id})
-        self._info = stamped
+        stamped = self._write_metadata(info)
         await self._scoped_events.publish(WorkspaceChangedEvent(payload=stamped))
 
-    async def startup(self, recent_snapshot: tuple[str, ...] = ()) -> WorkspaceInfo:
+    def _write_metadata(self, info: WorkspaceInfo) -> WorkspaceInfo:
+        version = self.info.metadata_version
+        assert version is not None
+        stamp = GitMetadataVersion(
+            instance=version.instance, mount=version.mount, sequence=version.sequence + 1
+        )
+        self._info = info.model_copy(
+            update={"workspace_id": self._workspace_id, "metadata_version": stamp}
+        )
+        return self._info
+
+    async def startup(
+        self, version: GitMetadataVersion, recent_snapshot: tuple[str, ...] = ()
+    ) -> WorkspaceInfo:
         async with self._lifecycle_lock:
             root = await resolve_effective_root(self._repo_root)
             if root != self._repo_root:
@@ -178,7 +190,9 @@ class WorkspaceSession:
             )
             bundle = await build_workspace_bundle(spec)
             self._bundle = bundle
-            self._info = bundle.info.model_copy(update={"workspace_id": self._workspace_id})
+            self._info = bundle.info.model_copy(
+                update={"workspace_id": self._workspace_id, "metadata_version": version}
+            )
             return self._info
 
     async def shutdown(self) -> None:
@@ -206,10 +220,11 @@ class WorkspaceSession:
     async def refresh_info(self, recent_workspaces: Sequence[str] = ()) -> WorkspaceInfo:
         if self._closing or self._bundle is None:
             return self.info
-        inspected = await self._bundle.worktrees.inspect_repo(recent_workspaces)
-        stamped = inspected.model_copy(update={"workspace_id": self._workspace_id})
-        self._info = stamped
-        return stamped
+        bundle = self._bundle
+        inspected = await bundle.worktrees.inspect_repo(recent_workspaces)
+        if self._closing or self._bundle is not bundle:
+            return self.info
+        return self._write_metadata(inspected)
 
     def summary(self) -> WorkspaceSummary:
         info = self.info
@@ -224,6 +239,7 @@ class WorkspaceSession:
             branch=info.branch,
             head_commit=info.head_commit,
             is_git_repo=info.is_git_repo,
+            metadata_version=info.metadata_version,
             active_agents=self.active_agent_count,
             orchestrator_running=orch_running,
             pending_approvals=self.pending_approvals_count,

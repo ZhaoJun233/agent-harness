@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { ScopedWsEvent } from "../types/protocol";
-import type { HealthResponse, WorkspacesSnapshotResponse } from "../types/workspaces";
+import type { HealthResponse, WorkspaceInfo, WorkspaceSummary } from "../types/workspaces";
 import {
   applyScopedWsEvent,
   applyWorkspaceHydration,
   applyWorkspacesSnapshot,
   EMPTY_MULTI_WORKSPACE_STORE,
   type MultiWorkspaceStore,
+  showWorkspace,
   type WorkspaceHydrationPayload,
 } from "./multiWorkspaceReducer";
 import {
@@ -17,6 +18,8 @@ import {
   selectWorkspaceInfo,
 } from "./multiWorkspaceSelectors";
 import { isSlotBusy } from "./useWorkbenchLayout";
+import type { FocusProjection, FocusUpdate } from "./workspaceFocusOrder";
+import { applyVersionedMetadata } from "./workspaceGitMetadata";
 
 export {
   applyScopedWsEvent,
@@ -32,18 +35,26 @@ export {
   type WorkspaceHydrationPayload,
 };
 
-export function useMultiWorkspaceState() {
+export function useMultiWorkspaceState(focusOrder?: Pick<FocusProjection, "project" | "reset">) {
   const [store, setStore] = useState<MultiWorkspaceStore>(EMPTY_MULTI_WORKSPACE_STORE);
   const storeRef = useRef<MultiWorkspaceStore>(store);
   storeRef.current = store;
 
-  const applySnapshot = useCallback((snapshot: WorkspacesSnapshotResponse): void => {
-    setStore((prev) => {
-      const next = applyWorkspacesSnapshot(prev, snapshot);
-      storeRef.current = next;
-      return next;
-    });
-  }, []);
+  const applySnapshot = useCallback(
+    (update: FocusUpdate): void => {
+      const projected =
+        "showWorkspaceId" in update ? update : (focusOrder?.project(update) ?? update);
+      setStore((prev) => {
+        const next =
+          "showWorkspaceId" in projected
+            ? showWorkspace(prev, projected.showWorkspaceId)
+            : applyWorkspacesSnapshot(prev, projected);
+        storeRef.current = next;
+        return next;
+      });
+    },
+    [focusOrder],
+  );
 
   const applyHydration = useCallback((wsId: string, data: WorkspaceHydrationPayload): void => {
     setStore((prev) => {
@@ -51,6 +62,12 @@ export function useMultiWorkspaceState() {
       storeRef.current = next;
       return next;
     });
+  }, []);
+
+  const applyMetadata = useCallback((items: readonly (WorkspaceInfo | WorkspaceSummary)[]) => {
+    if (items.some((item) => item.metadata_version)) {
+      setStore((prev) => applyVersionedMetadata(prev, items));
+    }
   }, []);
 
   const applyScopedEvent = useCallback((event: ScopedWsEvent): void => {
@@ -70,9 +87,10 @@ export function useMultiWorkspaceState() {
   }, []);
 
   const clearAll = useCallback((): void => {
+    focusOrder?.reset();
     storeRef.current = EMPTY_MULTI_WORKSPACE_STORE;
     setStore(EMPTY_MULTI_WORKSPACE_STORE);
-  }, []);
+  }, [focusOrder]);
 
   const activeSlice = store.activeWorkspaceId
     ? (store.workspacesById[store.activeWorkspaceId] ?? null)
@@ -104,6 +122,7 @@ export function useMultiWorkspaceState() {
     activeWorkspaceHasWork,
     totalActiveWork,
     applySnapshot,
+    applyMetadata,
     applyHydration,
     applyScopedEvent,
     seedFromHealth,

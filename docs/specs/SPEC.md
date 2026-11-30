@@ -12,7 +12,7 @@
 ```mermaid
 flowchart TB
     subgraph Shell["src-tauri & scripts/ (Zero-Business-Rust Wrapper)"]
-        Scripts["scripts/verify.py, dev.py, dev_probe.py, win_job.py, build_sidecar.py, check_ts_budgets.mjs"]
+        Scripts["scripts/verify.py, dev.py, dev_probe.py, build_sidecar.py, check_ts_budgets.mjs"]
         Tauri["tauri.conf.json + capabilities + lib.rs (ShellExt sidecar only)"]
     end
 
@@ -30,7 +30,7 @@ flowchart TB
         API["api/ (security, deps, listener, watchdog, routes_workspaces, routes_workspace, routes_tasks, routes_agents, routes_preview, ws)"]
         Core["core/ (workspace_registry, workspace_session, slot_registry, board, orchestrator, task_executor, exec_gate, terminal_hub, pty_runner, worktree*, teardown_pointers, policy*, line_guard, fs_browser, workspace_files, workspace_file_write, preview_*, cdp_* 等)"]
         DB["db/ (blackboard.py, schema.py - isolation_level=None + asyncio.Lock + json_each)"]
-        Models["models/ (schemas.py, requests.py, workspaces.py, files.py, preview.py, ws.py, errors.py)"]
+        Models["models/ (schemas.py, requests.py, workspaces.py, files.py, preview.py, design_assets.py, ws.py, errors.py)"]
         API --> Core --> DB --> Models
     end
 
@@ -46,24 +46,25 @@ agent-harness/
 │   ├── verify.py                # 跨阶段一键门禁 + AST/TS 行数(<=250)与公开方法数(<=5)扫描
 │   ├── check_ts_budgets.mjs     # TypeScript AST 预算扫描
 │   ├── dev.py / dev_probe.py    # 注入 ~/.cargo/bin、生成 Sidecar 占位并拉起开发态
-│   ├── win_job.py               # Windows Job Object 进程树托管
 │   └── build_sidecar.py         # 解析 rustc -vV target triple 并调用 PyInstaller 打包
 ├── src-tauri/
 │   ├── tauri.conf.json          # 窗口尺寸与 externalBin Sidecar 声明
 │   ├── capabilities/default.json # 显式授予 core:window:allow-close 与 allow-destroy
 │   └── src/lib.rs               # 仅生产态通过 ShellExt 托管 --parent-pid Python Sidecar
 ├── backend/
+│   ├── core/win_job.py          # 开发启动器与 CDP 共享的 Windows Job Object
 │   ├── pyproject.toml
 │   ├── main.py                  # create_app 工厂 + CORS 白名单 + --parent-pid 看门狗
-│   ├── models/                  # schemas.py, requests.py, workspaces.py, files.py, preview.py, ws.py, errors.py
+│   ├── models/                  # schemas.py, requests.py, workspaces.py, files.py, preview.py, design_assets.py, ws.py, errors.py
 │   ├── db/                      # blackboard.py, schema.py (aiosqlite WAL + BEGIN IMMEDIATE)
-│   ├── core/                    # workspace_registry, workspace_queries, workspace_session, open_workspaces_store,
-│   │                            # runtime, runtime_guard, slot_registry, board, orchestrator, task_executor,
-│   │                            # exec_gate, manual_runner, lifecycle_guard, terminal_hub, pty_runner,
-│   │                            # pty_adapter, pty_stream, worktree*, teardown_pointers, env_manifest,
-│   │                            # git_ops, fs_browser, workspace_files, workspace_file_write, preview_*,
-│   │                            # cdp_*, task_logger, policy*, line_guard, presets, compressor, events,
-│   │                            # recent_store, workspace_lock, local_endpoint
+│   ├── core/                    # workspace_registry, workspace_queries, workspace_session, workspace_metadata,
+│   │                            # open_workspaces_store, runtime, runtime_guard, slot_registry, board, orchestrator,
+│   │                            # task_executor, task_design_assets, exec_gate, manual_runner, lifecycle_guard,
+│   │                            # terminal_hub, pty_runner, pty_adapter, pty_stream, worktree*, teardown_pointers,
+│   │                            # env_manifest, git_ops, fs_browser, workspace_files, workspace_file_write,
+│   │                            # preview_*, design_note_service, design_terminal_prompt, cdp_*, task_logger,
+│   │                            # policy*, line_guard, presets, compressor, events, recent_store, workspace_lock,
+│   │                            # local_endpoint
 │   ├── api/                     # security, deps, listener, watchdog, routes_workspaces, routes_workspace,
 │   │                            # routes_tasks, routes_agents, routes_preview, ws
 │   └── tests/                   # test_architecture*.py 及各子系统单测与安全回归测试
@@ -72,8 +73,8 @@ agent-harness/
     └── src/
         ├── types/               # protocol.ts, requests.ts, workspaces.ts, workspaceFiles.ts, editorThemes.ts, designMode*.ts, diff*.ts, shellPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts
         ├── services/            # apiTransport.ts, apiClient.ts, previewApi.ts, apiErrors.ts, wsClient.ts
-        ├── hooks/               # 29 个多仓状态同步、按仓代码编辑、页面预览、终端保活（terminalFit）、快捷键、主题、Diff 与文件树 Hook/状态模块
-        └── components/          # 43 个纯 UI 组件（WorkbenchShell, Toolbar, WorkspaceSidebar, TerminalWorkspace, RightInspectorPanel, CodeEditorPane, PreviewBrowserTab, DesignSelectionMeta 等）
+        ├── hooks/               # 33 个多仓状态同步、版本化元数据与焦点排序、按仓代码编辑、页面预览、终端保活（terminalFit）、快捷键、主题、Diff 与文件树 Hook/状态模块
+        └── components/          # 44 个纯 UI 组件（WorkbenchShell, Toolbar, WorkspaceSidebar, WorkspaceClosePrompt, TerminalWorkspace, RightInspectorPanel, CodeEditorPane, PreviewBrowserTab, DesignSelectionMeta 等）
 ```
 
 ## 2. 前后端 1:1 共享数据契约 (`backend/models/` ⇄ `frontend/src/types/protocol.ts`)
@@ -85,11 +86,12 @@ agent-harness/
   - `RiskLevel`: `"SAFE" | "REQUIRES_APPROVAL" | "BLOCKED"`
   - `CliPresetId`: `"claude" | "codex" | "gemini" | "shell" | "custom"`
 - **核心实体字段摘要**：
-  - `TaskSpec`: `task_id: str`, `title: str`, `prompt: str`, `verify_cmd: str | None = None`, `depends_on: tuple[str, ...] = ()`, `status: TaskStatus = "PENDING"`, `assigned_agent_id: str | None = None`, `worktree_id: str | None = None`, `worktree_path: str | None = None`, `base_commit: str | None = None`, `snapshot_commit: str | None = None`, `attempt_count: int = 0`, `summary_result: str | None = None`, `created_at: str`, `updated_at: str`
+  - `TaskSpec`: `task_id: str`, `title: str`, `prompt: str`, `design_assets: DesignAssets | None = None`, `verify_cmd: str | None = None`, `depends_on: tuple[str, ...] = ()`, `status: TaskStatus = "PENDING"`, `assigned_agent_id: str | None = None`, `worktree_id: str | None = None`, `worktree_path: str | None = None`, `base_commit: str | None = None`, `snapshot_commit: str | None = None`, `attempt_count: int = 0`, `summary_result: str | None = None`, `created_at: str`, `updated_at: str`
   - `AgentSlotState`: `agent_id: str`, `status: AgentStatus`, `pid: int | None = None`, `current_task_id: str | None = None`, `preset_id: CliPresetId = "shell"`, `worktree_id: str | None = None`, `worktree_path: str | None = None`, `last_error: str | None = None`
   - `ApprovalRequest`: `request_id: str`, `agent_id: str`, `task_id: str | None = None`, `action_type: str`, `command: str`, `cwd: str`, `reason: str`, `approved: bool | None = None`, `allow_task_similar: bool = False`, `created_at: str`
-  - `WorkspaceInfo`: `workspace_id: str`, `repo_root: str`, `branch: str | None = None`, `head_commit: str | None = None`, `is_git_repo: bool`, `recent_workspaces: tuple[str, ...] = ()`
-  - `WorkspaceSummary` & `WorkspacesSnapshotResponse`: 汇总多仓常驻状态（`revision`、`workspaces`、`active_workspace_id`、`recent_workspaces`）
+  - `GitMetadataVersion`: `instance: str`（32 位小写十六进制）, `mount: int`（`1..2^53-1`）, `sequence: int`（`1..2^53-1`）
+  - `WorkspaceInfo`: `workspace_id: str`, `repo_root: str`, `branch: str | None = None`, `head_commit: str | None = None`, `is_git_repo: bool`, `metadata_version: GitMetadataVersion | None = None`, `recent_workspaces: tuple[str, ...] = ()`
+  - `WorkspaceSummary` & `WorkspacesSnapshotResponse`: 汇总多仓常驻状态（`revision`、`workspaces`（每项含可选 `metadata_version`）、`active_workspace_id`、`recent_workspaces`）
   - `CliPresetStatus`: `preset_id: CliPresetId`, `label: str`, `executable: str`, `available: bool`, `resolved_path: str | None`
   - `HealthResponse`: `status: Literal["ok"] = "ok"`, `app: Literal["agent-harness"] = "agent-harness"`, `workspaces_count: int = 0`, `total_active_agents: int = 0`, `active_workspace_id: str | None = None`, `active_workspace: WorkspaceInfo | None = None`, `parent_pid: int | None = None`
   - **受控文件读写与页面预览契约**：
@@ -97,7 +99,7 @@ agent-harness/
     - `WorkspaceFilesResponse`: `root_label: str`, `worktree_id: str | None = None`, `current_rel_path: str = ""`, `entries: tuple[WorkspaceFileEntry, ...] = ()`
     - `WorkspaceFilePreviewResponse`: `rel_path: str`, `worktree_id: str | None = None`, `size: int`, `line_count: int`, `is_binary: bool = False`, `redacted: bool = False`, `truncated: bool = False`, `language_hint: str`, `content: str | None = None`, `etag: str | None = None`, `mtime_ns: int | None = None`, `editable: bool = False`, `readonly_reason: str | None = None`
     - `WriteWorkspaceFileRequest` / `WriteWorkspaceFileResponse`: 安全乐观锁写盘契约（`path`, `worktree_id`, `content`, `expected_etag`, `force_overwrite` -> `rel_path`, `worktree_id`, `size`, `line_count`, `etag`, `mtime_ns`）
-    - `PreviewSessionInfo` / `PreviewPortsResponse` / `CdpStatusResponse` / `CreateDesignNoteRequest` / `DesignNoteResponse`：本机回环预览代理会话、端口探测、按需本机 Edge/Chrome CDP 状态与 Design Mode 批注落盘契约（逐字段定义见 [API.md](./API.md)）
+    - `DesignAssets` / `PreviewSessionInfo` / `PreviewPortsResponse` / `CdpStatusResponse` / `CreateDesignNoteRequest` / `DesignNoteResponse`：显式任务设计附件、本机回环预览代理会话、端口探测、按需本机 Edge/Chrome CDP 状态与 Design Mode 批注落盘契约（逐字段定义见 [API.md](./API.md)）
 - **WebSocket 协议**：
   - `WS /ws/terminal/{workspace_id}/{agent_id}`：按仓库与槽位双键路由，服务端推送 UTF-8 终端输出文本流（含 ANSI 序列）；前端发送 JSON 控制帧 `{"type": "input", "data": str}` 或 `{"type": "resize", "cols": int, "rows": int}`。
   - `WS /ws/events`（7 类判别联合事件，6 类业务事件均携带 `workspace_id: str`）：

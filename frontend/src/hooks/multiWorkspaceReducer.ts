@@ -11,6 +11,7 @@ import type {
   WorkspacesSnapshotResponse,
 } from "../types/workspaces";
 import { isSlotBusy, upsertAgent, upsertApproval, upsertTask } from "./useWorkbenchLayout";
+import { applyVersionedMetadata, gitFields, mergeGit } from "./workspaceGitMetadata";
 
 export interface MultiWorkspaceStore {
   readonly lastRevision: number;
@@ -56,15 +57,14 @@ function mergeExistingSlice(
   summary: WorkspaceSummary,
   recentWorkspaces: readonly string[],
 ): WorkspaceSlice {
+  const fields = mergeGit(prev.summary, summary);
   return {
     ...prev,
-    summary,
+    summary: { ...summary, ...fields },
     info: prev.info
       ? {
           ...prev.info,
-          branch: summary.branch,
-          head_commit: summary.head_commit,
-          is_git_repo: summary.is_git_repo,
+          ...fields,
           recent_workspaces: recentWorkspaces,
         }
       : null,
@@ -72,12 +72,17 @@ function mergeExistingSlice(
   };
 }
 
+export function showWorkspace(state: MultiWorkspaceStore, id: string | null): MultiWorkspaceStore {
+  if (state.activeWorkspaceId === id || (id !== null && !state.workspacesById[id])) return state;
+  return { ...state, activeWorkspaceId: id };
+}
+
 export function applyWorkspacesSnapshot(
   state: MultiWorkspaceStore,
   snapshot: WorkspacesSnapshotResponse,
 ): MultiWorkspaceStore {
   if (snapshot.revision < state.lastRevision) {
-    return state;
+    return applyVersionedMetadata(state, snapshot.workspaces);
   }
   const nextById: Record<string, WorkspaceSlice> = {};
   const nextOrder: string[] = [];
@@ -107,9 +112,7 @@ function computeHydratedSummary(
 ): WorkspaceSummary {
   return {
     ...prev,
-    branch: nextInfo ? nextInfo.branch : prev.branch,
-    head_commit: nextInfo ? nextInfo.head_commit : prev.head_commit,
-    is_git_repo: nextInfo ? nextInfo.is_git_repo : prev.is_git_repo,
+    ...gitFields(nextInfo ?? prev),
     active_agents: opts.loaded ? nextAgents.filter(isSlotBusy).length : prev.active_agents,
     orchestrator_running: opts.orchestratorRunning,
     pending_approvals: opts.loaded ? nextApprovals.length : prev.pending_approvals,
@@ -126,7 +129,7 @@ export function applyWorkspaceHydration(
   const nextAgents = data.agents ?? prev.agents;
   const nextApprovals = data.approvals ?? prev.approvals;
   const nextOrch = data.orchestratorRunning ?? prev.orchestratorRunning;
-  const nextInfo = data.info ?? prev.info;
+  const nextInfo = data.info ? { ...data.info, ...mergeGit(prev.summary, data.info) } : prev.info;
   const nextLoaded = data.loaded ?? prev.loaded;
   const nextSummary = computeHydratedSummary(prev.summary, nextInfo, nextAgents, nextApprovals, {
     orchestratorRunning: nextOrch,
@@ -190,18 +193,18 @@ function reduceScopedSlice(slice: WorkspaceSlice, event: ScopedWsEvent): Workspa
         summary: { ...slice.summary, pending_approvals: pendingApprovals },
       };
     }
-    case "workspace_changed":
+    case "workspace_changed": {
+      const fields = mergeGit(slice.summary, event.payload);
       return {
         ...slice,
-        info: event.payload,
+        info: { ...event.payload, ...fields },
         summary: {
           ...slice.summary,
           repo_root: event.payload.repo_root,
-          branch: event.payload.branch,
-          head_commit: event.payload.head_commit,
-          is_git_repo: event.payload.is_git_repo,
+          ...fields,
         },
       };
+    }
   }
 }
 

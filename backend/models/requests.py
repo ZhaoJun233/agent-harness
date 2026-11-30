@@ -4,6 +4,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from models.design_assets import DesignAssets
 from models.files import (
     OptionalSafeId as OptionalSafeId,
 )
@@ -70,6 +71,8 @@ class DirectoryBrowseResponse(BaseModel):
 
 class CreateTaskRequest(BaseModel):
     model_config = ConfigDict(frozen=True)
+
+    design_assets: DesignAssets | None = None
 
     title: Annotated[NonBlankStr, Field(max_length=MAX_TITLE_LEN)]
     prompt: Annotated[NonBlankStr, Field(max_length=MAX_PROMPT_LEN)]

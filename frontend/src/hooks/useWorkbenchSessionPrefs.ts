@@ -1,20 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CliPresetId, CliPresetStatus } from "../types/protocol";
 import type { TaskFormMode } from "../types/requests";
 import { ensureSingleLineTerminalText, formatSafeTerminalPathToken } from "../types/shellPath";
 import { makeTerminalKey } from "../types/workspaces";
-import type { InspectorRef } from "./useWorkbenchLayout";
+import { type InspectorRef, SLOT_IDS } from "./useWorkbenchLayout";
 
 export interface RenameTarget {
   readonly agentId: string;
   readonly surface: "sidebar" | "terminal";
-}
-
-export interface PendingWorkspaceTransition {
-  readonly targetWsId: string;
-  readonly agentId?: string;
-  readonly inspectorRef?: InspectorRef;
-  readonly renameTarget?: RenameTarget;
 }
 
 export function useWorkbenchSessionPrefs(
@@ -25,7 +18,8 @@ export function useWorkbenchSessionPrefs(
   const [selectedPreset, setSelectedPreset] = useState<CliPresetId>("shell");
   const userPickedPresetRef = useRef(false);
   const [customCmd, setCustomCmd] = useState("");
-  const [paneCount, setPaneCount] = useState(2);
+  const [paneCount, setLaunchPaneCount] = useState(2);
+  const [previewPaneCount, setPreviewPaneCount] = useState(0);
   const [autoFix, setAutoFix] = useState(true);
   const [focusedAgentId, setFocusedAgentIdRaw] = useState<string>("agent-1");
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
@@ -34,7 +28,6 @@ export function useWorkbenchSessionPrefs(
   const [taskFormMode, setTaskFormMode] = useState<TaskFormMode | null>(null);
   const [inspectorRef, setInspectorRef] = useState<InspectorRef | null>(null);
   const writersRef = useRef<Map<string, (text: string) => void>>(new Map());
-  const pendingTransitionRef = useRef<PendingWorkspaceTransition | null>(null);
   const activeWsIdRef = useRef<string | null>(activeWorkspaceId);
   activeWsIdRef.current = activeWorkspaceId;
   const focusedAgentIdRef = useRef<string>(focusedAgentId);
@@ -47,6 +40,20 @@ export function useWorkbenchSessionPrefs(
     setFocusedAgentIdRaw(nextAgentId);
     setExpandedAgentId((prev) => (prev !== null && prev !== nextAgentId ? null : prev));
   }, []);
+
+  const revealAgent = useCallback(
+    (agentId: string) => {
+      const ids: readonly string[] = SLOT_IDS;
+      setPreviewPaneCount(ids.indexOf(agentId) + 1);
+      setFocusedAgentId(agentId);
+    },
+    [setFocusedAgentId],
+  );
+
+  const setPaneCount = (count: number): void => {
+    setPreviewPaneCount(0);
+    setLaunchPaneCount(count);
+  };
 
   const registerWriter = useCallback(
     (terminalKey: string, writer: ((text: string) => void) | null): void => {
@@ -90,25 +97,17 @@ export function useWorkbenchSessionPrefs(
   }, [presets]);
 
   const prevWsIdRef = useRef<string | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevWsIdRef.current !== null && prevWsIdRef.current !== activeWorkspaceId) {
-      const pending = pendingTransitionRef.current;
-      const matched = pending && pending.targetWsId === activeWorkspaceId ? pending : null;
-      pendingTransitionRef.current = null;
-      const nextFocused = matched?.agentId ?? "agent-1";
-      focusedAgentIdRef.current = nextFocused;
+      setPreviewPaneCount(0);
       setTaskFormMode(null);
       setExpandedAgentId(null);
-      setInspectorRef(matched?.inspectorRef ?? null);
-      setRenameTarget(matched?.renameTarget ?? null);
-      setFocusedAgentIdRaw(nextFocused);
+      setInspectorRef(null);
+      setRenameTarget(null);
+      setFocusedAgentId("agent-1");
     }
     prevWsIdRef.current = activeWorkspaceId;
-  }, [activeWorkspaceId]);
-
-  const queueWorkspaceTransition = useCallback((next: PendingWorkspaceTransition): void => {
-    pendingTransitionRef.current = next;
-  }, []);
+  }, [activeWorkspaceId, setFocusedAgentId]);
 
   const startRename = useCallback((agentId: string, surface: "sidebar" | "terminal"): void => {
     setRenameTarget({ agentId, surface });
@@ -135,12 +134,13 @@ export function useWorkbenchSessionPrefs(
     customCmd,
     setCustomCmd,
     paneCount,
+    previewPaneCount,
     setPaneCount,
     autoFix,
     setAutoFix,
     focusedAgentId,
     setFocusedAgentId,
-    queueWorkspaceTransition,
+    revealAgent,
     expandedAgentId,
     toggleExpandPane,
     renameTarget,

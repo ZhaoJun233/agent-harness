@@ -15,6 +15,7 @@ function makeTask(overrides: Partial<TaskSpec>): TaskSpec {
     title: "Demo",
     prompt: "Do work",
     verify_cmd: null,
+    design_assets: null,
     depends_on: [],
     status: "COMPLETED",
     assigned_agent_id: "agent-1",

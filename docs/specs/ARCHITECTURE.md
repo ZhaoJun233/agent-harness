@@ -60,17 +60,17 @@ flowchart TB
 | 层级 | 目录 / 文件 | 核心职责与关键交互对象 |
 | :--- | :--- | :--- |
 | **Rust 外壳** | `src-tauri/src/lib.rs`, `main.rs`, `tauri.conf.json` | 生产态拉起 Sidecar、监听 `Stderr/Error/Terminated` 事件、通过 `tauri::plugin::Builder::js_init_script` 在页面脚本前同步注入 `window.__HARNESS_EXPECTED_PARENT_PID__` 并在 `PageLoadEvent::Finished` 补发失败状态；零业务逻辑 |
-| **工程脚本** | `scripts/{verify,dev,dev_probe,win_job,build_sidecar}.py`, `check_ts_budgets.mjs` | 一键体量与静态测试门禁、开发态双服并行与 Windows Job Object/POSIX 进程树清理、PyInstaller 单文件 Sidecar 打包 |
-| **后端模型层** | `backend/models/{schemas,requests,workspaces,files,preview,ws,errors}.py` | 不可变 Pydantic 模型（`frozen=True`）、4 个 `StrEnum`、7 个 `ErrorCode` 与 `HarnessError`、多仓/文件读写/预览代理契约、7 类 WS 事件与终端控制帧 |
+| **工程脚本** | `scripts/{verify,dev,dev_probe,build_sidecar}.py`, `check_ts_budgets.mjs` | 一键体量与静态测试门禁、开发态双服并行、与 CDP 共用 `backend/core/win_job.py` 管理 Windows 进程树、PyInstaller 单文件 Sidecar 打包 |
+| **后端模型层** | `backend/models/{schemas,requests,workspaces,files,preview,design_assets,ws,errors}.py` | 不可变 Pydantic 模型（`frozen=True`）、4 个 `StrEnum`、7 个 `ErrorCode` 与 `HarnessError`、多仓/版本化 Git 元数据/文件读写/预览代理/设计附件契约、7 类 WS 事件与终端控制帧 |
 | **后端数据层** | `backend/db/{blackboard,schema}.py` | `aiosqlite` WAL 模式异步 SQLite 封装，`BEGIN IMMEDIATE` + `json_each` 原子抢单、任务 CRUD、Patch 校验 |
-| **后端运行时与调度** | `backend/core/{workspace_registry,workspace_queries,workspace_session,open_workspaces_store,runtime,runtime_guard,slot_registry,board,orchestrator,task_executor,exec_gate,manual_runner,lifecycle_guard,presets,compressor,task_logger,events,recent_store,workspace_lock,local_endpoint}.py` | `WorkspaceRegistry` 管理最多 `8` 个独立 `WorkspaceSession` 与 `PreviewProxyManager`、1–4 槽位注册、DAG 看板服务、并发抢单、Verify-on-Stop、1 轮回炉与 CLI 体检 |
+| **后端运行时与调度** | `backend/core/{workspace_registry,workspace_queries,workspace_session,workspace_metadata,open_workspaces_store,runtime,runtime_guard,slot_registry,board,orchestrator,task_executor,task_design_assets,exec_gate,manual_runner,lifecycle_guard,presets,compressor,task_logger,events,recent_store,workspace_lock,local_endpoint}.py` | `WorkspaceRegistry` 管理最多 `8` 个独立 `WorkspaceSession` 与 `PreviewProxyManager`、后端进程实例/挂载/序列 `GitMetadataVersion` 时钟、1–4 槽位注册、DAG 看板服务、并发抢单、工位设计附件物化、Verify-on-Stop、1 轮回炉与 CLI 体检 |
 | **后端终端与策略** | `backend/core/{terminal_hub,pty_runner,pty_adapter,pty_stream,line_guard,policy,policy_rules,policy_helpers,policy_parsers,policy_shell}.py` | 跨平台伪终端（`pywinpty`/`ptyprocess`）、`128 KB (131_072 字符)` 输出环形历史回放、输入/Resize 帧、行缓冲级指令拦截与三级安全策略代理 |
-| **后端隔离区、文件与预览** | `backend/core/{worktree,worktree_create,worktree_commits,worktree_diff,worktree_env,env_manifest,worktree_guards,worktree_ownership,worktree_registration,worktree_service,teardown_pointers,git_ops,fs_browser,workspace_files,workspace_file_write,preview_proxy,preview_server,preview_forwarder,preview_ws_forwarder,preview_security,preview_headers,preview_bridge_js,preview_notes,cdp_browser,cdp_helpers,cdp_client,cdp_capture}.py` | `git worktree` 全生命周期、目录浏览与乐观锁安全文件写入，以及独立临时端口本机回环反向代理（HTTP + HMR WS + Design Mode 脚本注入 + 批注落盘 + 按需本机 Edge/Chrome CDP 局部截图与深度日志） |
+| **后端隔离区、文件与预览** | `backend/core/{worktree,worktree_create,worktree_commits,worktree_diff,worktree_env,env_manifest,worktree_guards,worktree_ownership,worktree_registration,worktree_service,teardown_pointers,git_ops,fs_browser,workspace_files,workspace_file_write,preview_proxy,preview_server,preview_forwarder,preview_ws_forwarder,preview_security,preview_headers,preview_bridge_js,preview_notes,design_note_service,design_terminal_prompt,cdp_browser,cdp_helpers,cdp_client,cdp_capture}.py` | `git worktree` 全生命周期、目录浏览与乐观锁安全文件写入，以及独立临时端口本机回环反向代理（HTTP + HMR WS + Design Mode 脚本注入 + 单行绝对路径终端引用 + 按需本机 Edge/Chrome CDP 局部截图与深度日志） |
 | **后端路由层** | `backend/{main,api/{deps,security,listener,watchdog,routes_workspaces,routes_workspace,routes_tasks,routes_agents,routes_preview,ws}}.py` | `create_app` 工厂、CORS 与三档鉴权（公开 `/health`、`desktop-ui`、`cli-hook`）、父 PID 冲突校验与看门狗、33 个 REST 端点与 2 条 WS 通道 |
-| **前端契约层** | `frontend/src/types/{protocol,requests,workspaces,workspaceFiles,editorThemes,designMode,designModeSchemas,diff,diffPath,shellPath,statusMeta,terminalThemes,markdownPreview}.ts` | 与 `backend/models/` 1:1 对齐的只读 Zod Schema、CodeMirror 6 双主题与懒加载语言映射、Design Mode `postMessage` 强校验与 CDP 契约、Unified Diff 与终端单行安全转义纯函数 |
+| **前端契约层** | `frontend/src/types/{protocol,requests,workspaces,workspaceFiles,editorThemes,designMode,designModeSchemas,diff,diffPath,shellPath,statusMeta,terminalThemes,markdownPreview}.ts` | 与 `backend/models/` 1:1 对齐的只读 Zod Schema（含 `DesignAssets` 与 `metadata_version`）、CodeMirror 6 双主题与懒加载语言映射、Design Mode `postMessage` 强校验与 CDP 契约、Unified Diff 与终端单行安全转义纯函数 |
 | **前端服务层** | `frontend/src/services/{apiTransport,apiClient,previewApi,apiErrors,wsClient}.ts` | 唯一 HTTP/WS 客户端出口：自动注入 `X-Harness-Client` 与 `X-Harness-Parent-Pid`、按 `ws_id` 路由 REST（含 `PUT /file` 与 `/preview/*`）与 `/ws/terminal/{ws_id}/{agent_id}` |
-| **前端 Hook 层** | `frontend/src/hooks/{useMultiWorkspaceState,multiWorkspaceReducer,multiWorkspaceSelectors,useHarnessState,useHarnessSync,snapshotSync,useHarnessActions,useHealthBootstrap,useCloseGuard,useWorkbenchControllers,useCodeEditor,editorTabsState,editorWorkspaceStore,usePreviewSession,previewSessionHelpers,previewSessionState,usePreviewBridge,useThemePreference,useLayoutPreferences,useAgentAliases,useWorkbenchSessionPrefs,useWorkbenchLayout,useWorkbenchShortcuts,useAgentTerminal,terminalFit,terminalKeepAlive,useWorktreeDiff,useWorktreeMutations,useWorkspaceFiles}.ts` | 按 `workspace_id` 隔离的分片状态机与游标、按仓保活多 Tab 编辑器与 409 乐观锁状态、带单调序号互斥的预览会话/CDP 探测与双向 `postMessage` 桥接、跨仓终端保活与多仓关窗汇总 |
-| **前端组件层** | `frontend/src/App.tsx`, `index.css`, `main.tsx`, `components/{WorkbenchShell,WorkbenchModals,Toolbar,BackgroundApprovalBanner,WorkspaceSwitcher,RunControlGroup,WorkspaceSidebar,WorkspaceTree,WorkspaceTreeNode,AgentTreeRow,AgentContextMenu,InlineRenameInput,TaskBoard,TaskCard,TerminalWorkspace,SlotTabBar,TerminalPane,TerminalEmptyOverlay,RightInspectorPanel,InspectorHeader,InspectorTabBar,WorkspaceFilesTab,WorkspaceFileTree,CodeEditorPane,CodeEditorChrome,CodeMirrorSurface,EditorTabBar,MarkdownPreviewView,FilePreviewPane,PreviewBrowserTab,PreviewViewportStage,DesignSelectionCard,DesignSelectionMeta,DesignCdpToggle,DiffFileSidebar,DiffFileViewer,StartupGuard,ApprovalModal,CloseConfirmModal,TaskFormModal,WorkspacePickerModal,StatusDot,Icons}.tsx` | 双主题语义 CSS 变量、多仓常驻左栏树、后台仓待审顶栏提示条、跨仓隐式保活分屏终端、右侧统一四标签工作面板（代码编辑、变更 Diff、运行日志、页面预览与 Design Mode/CDP 截图）及多仓关窗确认模态框 |
+| **前端 Hook 层** | `frontend/src/hooks/{useMultiWorkspaceState,multiWorkspaceReducer,multiWorkspaceSelectors,workspaceGitMetadata,workspaceFocusOrder,workspaceFocusReceipts,useWorkspaceNavigation,useHarnessState,useHarnessSync,snapshotSync,useHarnessActions,useHealthBootstrap,useCloseGuard,useWorkbenchControllers,useCodeEditor,editorTabsState,editorWorkspaceStore,usePreviewSession,previewSessionHelpers,previewSessionState,usePreviewBridge,useThemePreference,useLayoutPreferences,useAgentAliases,useWorkbenchSessionPrefs,useWorkbenchLayout,useWorkbenchShortcuts,useAgentTerminal,terminalFit,terminalKeepAlive,useWorktreeDiff,useWorktreeMutations,useWorkspaceFiles}.ts` | 按 `workspace_id` 隔离的分片状态机与游标、基于 `metadata_version` 的版本化 Git 元数据合并（含后端重启 `instance` 权威切换；无版本旧载荷保持兼容覆盖）、焦点选仓/选槽顺序协调、按仓保活多 Tab 编辑器与 409 乐观锁状态、带单调序号互斥的预览会话/CDP 探测与双向 `postMessage` 桥接、跨仓终端保活与多仓关窗汇总 |
+| **前端组件层** | `frontend/src/App.tsx`, `index.css`, `main.tsx`, `components/{WorkbenchShell,WorkbenchModals,Toolbar,BackgroundApprovalBanner,WorkspaceSwitcher,RunControlGroup,WorkspaceSidebar,WorkspaceTree,WorkspaceTreeNode,WorkspaceClosePrompt,AgentTreeRow,AgentContextMenu,InlineRenameInput,TaskBoard,TaskCard,TerminalWorkspace,SlotTabBar,TerminalPane,TerminalEmptyOverlay,RightInspectorPanel,InspectorHeader,InspectorTabBar,WorkspaceFilesTab,WorkspaceFileTree,CodeEditorPane,CodeEditorChrome,CodeMirrorSurface,EditorTabBar,MarkdownPreviewView,FilePreviewPane,PreviewBrowserTab,PreviewViewportStage,DesignSelectionCard,DesignSelectionMeta,DesignCdpToggle,DiffFileSidebar,DiffFileViewer,StartupGuard,ApprovalModal,CloseConfirmModal,TaskFormModal,WorkspacePickerModal,StatusDot,Icons}.tsx` | 双主题语义 CSS 变量、多仓常驻左栏树、切仓前未保存编辑提示对话框（`WorkspaceClosePrompt`）、后台仓待审顶栏提示条、跨仓隐式保活分屏终端、右侧统一四标签工作面板（代码编辑、变更 Diff、运行日志、页面预览与 Design Mode/CDP 截图）及多仓关窗确认模态框 |
 
 ---
 
@@ -80,7 +80,7 @@ flowchart TB
 
 | 路径 | 职责与持久化方式 |
 | :--- | :--- |
-| `.harness/blackboard.db` (+ `-wal` / `-shm`) | SQLite WAL 数据库；仅包含 `tasks` 表（`task_id`, `title`, `prompt`, `verify_cmd`, `depends_on` JSON 字符串, `status`, `assigned_agent_id`, `worktree_id`, `worktree_path`, `base_commit`, `snapshot_commit`, `attempt_count`, `summary_result`, `created_at`, `updated_at`） |
+| `.harness/blackboard.db` (+ `-wal` / `-shm`) | SQLite WAL 数据库；仅包含 `tasks` 表（`task_id`, `title`, `prompt`, `design_assets`, `verify_cmd`, `depends_on` JSON 字符串, `status`, `assigned_agent_id`, `worktree_id`, `worktree_path`, `base_commit`, `snapshot_commit`, `attempt_count`, `summary_result`, `created_at`, `updated_at`） |
 | `.harness/worktrees/<worktree_id>/` | `git worktree` 物理目录，对应分支 `harness/<worktree_id>`；挂载嫁接的 `node_modules` 与 `.env*` |
 | `.harness/env-links/<worktree_id>.json` | 隔离区环境嫁接清单 JSON（记录链接与复制文件，供 Diff 过滤、合并剥离与清理拆解使用） |
 | `.harness/prompts/<task_id>.md` | 落地保存的多行任务 Prompt 及 `Auto-Fix` 轮次失败上下文 |
@@ -91,6 +91,8 @@ flowchart TB
 | `.harness/workspace.owner.json` | 当前活跃工作区所属后端 `pid` 与端口租约记录 |
 
 ### 4.2 本机用户目录与浏览器存储
+
+批注转任务时，SQLite `tasks.design_assets` 以可空 JSON 记录明确授权的批注和截图。旧库添加可空列，不改已有任务。仅在任务执行器创建工位后物化这些文件，不批量嫁接主仓 `.harness`。
 
 - **用户级数据目录**（Windows `%LOCALAPPDATA%\AgentHarness\`，POSIX `~/.agent-harness/`）：
   - `open_workspaces.json`（配 `.lock` 文件锁）：跨重启持久化已打开常驻仓库列表（`open_roots`）与当前聚焦路径（`active_root`），上限 `MAX_OPEN_WORKSPACES = 8`；
@@ -105,7 +107,7 @@ flowchart TB
 
 ### 5.1 核心架构与安全不变量
 
-1. **REST 快照与 WS 事件防乱序（`snapshotSync.ts`）**：工作区切换或首屏拉取快照期间缓存飞行中 WS 事件，待 `GET /api/workspaces/{ws_id}/tasks` / `GET /api/workspaces/{ws_id}/agents` / `GET /api/workspaces/{ws_id}/approvals` 快照落地后，按版本游标过滤旧工作区残留并重放有效增量。
+1. **REST 快照与 WS 事件防乱序（`snapshotSync.ts` / `workspaceGitMetadata.ts` / `workspaceFocusOrder.ts`）**：工作区切换或首屏拉取快照期间缓存飞行中 WS 事件，待 `GET /api/workspaces/{ws_id}/tasks` / `GET /api/workspaces/{ws_id}/agents` / `GET /api/workspaces/{ws_id}/approvals` 快照落地后，按版本游标过滤旧工作区残留并重放有效增量；顶栏 Git 元数据在携带 `metadata_version` 时按 `(instance, mount, sequence)` 单调更新并过滤旧 `revision` 或过期 `instance` 帧（省略/为 `null` 的无版本旧载荷仍保持直接覆盖兼容，属已知边界）；多仓选仓、选槽与审批切仓由 `workspaceFocusOrder` / `workspaceFocusReceipts` 按会话 `revision` 与 HTTP/WS 回执协调，防止乱序回包覆盖用户最新选择。
 2. **Worktree 拆解防误删主仓与防篡改（`teardown_pointers.py` / `worktree_ownership.py` / `env_manifest.py`）**：
    - 删除前先通过 `verify_teardown_pointers` 只读核对，确认不存在指向隔离区外且未登记在 Manifest 或已提交 Git 树中的异常 symlink/junction；
    - `prepare_teardown_pointers` 先自深向浅安全 `unlink_pointer_sync` 已验证内部指针与已提交外部 symlink，再执行 `git worktree remove --force`；
@@ -116,7 +118,7 @@ flowchart TB
 6. **本机回环预览反向代理与按需 CDP 安全边界（`preview_*` / `cdp_*`）**：
    - 仅放行回环 `http://127.0.0.1|localhost|[::1]:<port>` 且实时拦截 `api_port`、代理自身端口与无头浏览器 DevTools 端口；入口直返 `200` + `Referrer-Policy: same-origin` + `Set-Cookie (Max-Age=1800)`，严格隔离 `auth_token` 与 `bridge_token`，上游 `Referer` 剥离令牌；
    - CSP 改写保留 `'unsafe-inline'` 语义并同步处理 `<meta CSP>`，HTML 注入跳过注释/`<script>` 且支持 `<meta charset>`/BOM 嗅探；前端 `usePreviewBridge` 同时校验 `event.origin`、`event.source === iframe.contentWindow` 与 `bridge_token`；
-   - Windows 浏览器探测先查受信任安装目录、过滤 CWD 与 `.bat`/`.cmd` 防劫持；Linux 优先探测 `.deb` 版 Chrome/Edge 再回退 Chromium，POSIX `PATH` 同样过滤 `.`/CWD 并保留符号链接 `argv[0]` 原名，Linux 启动自动附加 `--disable-dev-shm-usage` 且不禁用 Chromium 沙箱；CDP 通过动态 `blocked_ports` + `Target.setAutoAttach` + `Fetch.requestPaused` 阻断重定向与子目标 SSRF（禁用 `blob:`），`Page.navigate` 前复位 `_loaded` 防白屏并按 `scroll_x`/`scroll_y` 滚动后钳位裁剪；批注落盘使用动态反引号围栏与全字段 ANSI/换行净化；销毁时跨平台连带清理浏览器子进程树与临时目录。
+   - Windows 浏览器探测先查受信任安装目录、过滤 CWD 与 `.bat`/`.cmd` 防劫持，并通过 shared `win_job.py`（`JobObject`）托管无头浏览器进程树；Linux 优先探测 `.deb` 版 Chrome/Edge 再回退 Chromium，POSIX `PATH` 同样过滤 `.`/CWD 并保留符号链接 `argv[0]` 原名，Linux 启动自动附加 `--disable-dev-shm-usage` 且不禁用 Chromium 沙箱；CDP 通过动态 `blocked_ports` + `Target.setAutoAttach` + `Fetch.requestPaused` 阻断重定向与子目标 SSRF（禁用 `blob:`），`Page.navigate` 前复位 `_loaded` 防白屏并结合 `Page.getLayoutMetrics` 与 `scroll_x`/`scroll_y` 视口坐标钳位裁剪；批注落盘使用动态反引号围栏与全字段 ANSI/换行净化；销毁时跨平台连带清理浏览器子进程树与临时目录。
 
 ### 5.2 信任与副作用边界
 
@@ -128,6 +130,8 @@ flowchart TB
 | **内置页面预览与按需 CDP** | 同机受信任桌面壳（`desktop-ui`）与本地开发服 | 代理回环 HTTP/HMR WS、落盘 `.harness/design-notes/` 与 `.harness/design-captures/` | 仅放行回环地址、全局上限 `4` 代理会话、双密钥 `auth_token`/`bridge_token` 隔离、CDP `Fetch.requestPaused` + `Target.setAutoAttach` SSRF 阻断与单 PNG `8 MB` 上限 |
 
 ### 5.3 关键选择与既有兼容义务
+
+仓库短 ID 是已解析路径的哈希，不是物理身份。挂载、恢复与清单去重按文件系统目录身份判断；不同目录哈希碰撞返回冲突，不能复用另一仓会话。
 
 - **关键取舍**：通过 `WorkspaceRegistry` 管理每仓完全独立的 `WorkspaceSession`（每仓各自拥有独立的 `BlackboardDB` SQLite WAL、`WorkspaceLock`、`RequestDrainGate`、`TerminalHub` 与 `PolicyProxy`），既实现最多 `8` 仓同屏常驻并发，又彻底杜绝跨仓表锁竞争与资源泄漏；卸载单仓仅排空该仓请求，零影响其他常驻仓。前端代码编辑器按需引入轻量模块化的 CodeMirror 6（`@codemirror/*`），Markdown 预览与 Unified Diff 则保持轻量纯函数解析、零新增重型 npm 依赖。
 - **既有兼容义务**：

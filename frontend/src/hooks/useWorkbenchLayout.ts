@@ -77,10 +77,12 @@ export function buildVisibleSlots(
   agents: readonly AgentSlotState[],
   paneCount: number,
   defaultPreset: CliPresetId,
+  approvalAgent?: string,
+  focusedAgent?: string,
 ): readonly AgentSlotState[] {
   const byId = new Map<string, AgentSlotState>(agents.map((item) => [item.agent_id, item]));
-  const primaryIds = new Set<string>(SLOT_IDS.slice(0, paneCount));
-  const primary: readonly AgentSlotState[] = SLOT_IDS.slice(0, paneCount).map(
+  const primaryIds = SLOT_IDS.slice(0, paneCount);
+  const primary: readonly AgentSlotState[] = primaryIds.map(
     (id): AgentSlotState =>
       byId.get(id) ?? {
         agent_id: id,
@@ -93,8 +95,22 @@ export function buildVisibleSlots(
         last_error: null,
       },
   );
-  const extras = agents.filter((item) => !primaryIds.has(item.agent_id) && isSlotBusy(item));
-  return [...primary, ...extras];
+  const extras = agents.filter(
+    (item) =>
+      !primaryIds.some((id) => id === item.agent_id) &&
+      (isSlotBusy(item) ||
+        (item.agent_id === approvalAgent && !SLOT_IDS.some((id) => id === approvalAgent))),
+  );
+  const slots = [...primary, ...extras];
+  if (slots.length <= SLOT_IDS.length) return slots;
+  const priority = (slot: AgentSlotState) =>
+    slot.agent_id === approvalAgent || slot.agent_id === focusedAgent
+      ? 2
+      : Number(isSlotBusy(slot));
+  const selected = new Set(
+    [...slots].sort((a, b) => priority(b) - priority(a)).slice(0, SLOT_IDS.length),
+  );
+  return slots.filter((slot) => selected.has(slot));
 }
 
 export function resolveInspectorTarget(

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import AbstractAsyncContextManager, contextmanager, nullcontext
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -18,7 +20,38 @@ from core.worktree_commits import (
     is_protected_commit_path as is_protected_commit_path,
 )
 from models.errors import HTTP_CONFLICT, HTTP_FORBIDDEN, ErrorCode, HarnessError
-from models.schemas import MergeResult, TaskSpec, TaskStatus
+from models.schemas import MergeResult, TaskSpec, TaskStatus, normalize_id_key
+
+WorktreeGuard = Callable[[str, Literal["merge", "remove"]], AbstractAsyncContextManager[None]]
+
+
+class WorktreeAccess:
+    def __init__(self, guard: WorktreeGuard | None) -> None:
+        self._guard = guard
+        self._preparing: set[str] = set()
+
+    def _available_key(self, worktree_id: str) -> str:
+        key = normalize_id_key(worktree_id)
+        if key in self._preparing:
+            raise HarnessError(
+                ErrorCode.CONFLICT, f"Worktree is in use: {worktree_id}", HTTP_CONFLICT
+            )
+        return key
+
+    @contextmanager
+    def preparing(self, worktree_id: str) -> Generator[None]:
+        key = self._available_key(worktree_id)
+        self._preparing.add(key)
+        try:
+            yield
+        finally:
+            self._preparing.remove(key)
+
+    def guard(
+        self, worktree_id: str, action: Literal["merge", "remove"]
+    ) -> AbstractAsyncContextManager[None]:
+        self._available_key(worktree_id)
+        return self._guard(worktree_id, action) if self._guard else nullcontext()
 
 
 class ParentSnapshotRef(BaseModel):

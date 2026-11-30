@@ -5,6 +5,8 @@ import type { ApprovalRequest } from "../types/protocol";
 interface ApprovalModalProps {
   readonly queue: readonly ApprovalRequest[];
   readonly busy: boolean;
+  readonly needsContext?: boolean;
+  readonly onShowContext?: () => void;
   readonly agentAliases?: Readonly<Record<string, string>>;
   readonly onResolve: (
     requestId: string,
@@ -13,7 +15,14 @@ interface ApprovalModalProps {
   ) => Promise<void>;
 }
 
-export function ApprovalModal({ queue, busy, agentAliases, onResolve }: ApprovalModalProps) {
+export function ApprovalModal({
+  queue,
+  busy,
+  agentAliases,
+  onResolve,
+  needsContext,
+  onShowContext,
+}: ApprovalModalProps) {
   const current = queue[0];
   const [similarChoice, setSimilarChoice] = useState<{
     readonly requestId: string;
@@ -96,6 +105,16 @@ export function ApprovalModal({ queue, busy, agentAliases, onResolve }: Approval
         </label>
 
         <div className="mt-5 flex shrink-0 justify-end gap-2.5">
+          {needsContext && (
+            <button
+              type="button"
+              disabled={!onShowContext}
+              onClick={onShowContext}
+              className="mr-auto text-xs text-[var(--text-secondary)] disabled:opacity-50"
+            >
+              {onShowContext ? "查看审批终端" : "等待审批终端就绪"}
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}

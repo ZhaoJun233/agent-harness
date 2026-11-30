@@ -244,6 +244,7 @@ describe("Review R4 regression fixes (H4-1 .. H4-11)", () => {
           onPaneCountChange: () => {},
           onAutoFixChange: () => {},
           onFocusWorkspace: () => {},
+          onFocusApproval: () => {},
           onOpenWorkspace: () => {},
           onOpenPicker: () => {},
           onStartAll: () => {},

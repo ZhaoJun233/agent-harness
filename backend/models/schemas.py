@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from models.design_assets import DesignAssets
+
 SAFE_ID_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"
 MAX_TIMEOUT_SEC = 86_400.0
 WIN_RESERVED_DEVICE_NAMES = frozenset(
@@ -75,6 +77,8 @@ class CliPresetId(StrEnum):
 
 class TaskSpec(BaseModel):
     model_config = ConfigDict(frozen=True)
+
+    design_assets: DesignAssets | None = None
 
     task_id: str
     title: str
@@ -150,6 +154,17 @@ class ApprovalRequest(BaseModel):
     created_at: str
 
 
+MetadataCounter = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
+
+
+class GitMetadataVersion(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    instance: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+    mount: MetadataCounter
+    sequence: MetadataCounter
+
+
 class WorkspaceInfo(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -158,6 +173,7 @@ class WorkspaceInfo(BaseModel):
     branch: str | None = None
     head_commit: str | None = None
     is_git_repo: bool
+    metadata_version: GitMetadataVersion | None = None
     recent_workspaces: tuple[str, ...] = ()
 
 

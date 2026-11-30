@@ -35,6 +35,9 @@ class _FakeCdpWs:
         method = cmd.get("method")
         if method == "Page.captureScreenshot":
             self._queue.append({"id": cmd["id"], "result": {"data": TINY_PNG_B64}})
+        elif method == "Page.getLayoutMetrics":
+            vp = {"pageX": 100, "pageY": 880, "clientWidth": 800, "clientHeight": 600}
+            self._queue.append({"id": cmd["id"], "result": {"cssVisualViewport": vp}})
         elif method not in {
             "Fetch.continueRequest",
             "Fetch.failRequest",
@@ -65,6 +68,9 @@ def _patch_fake_cdp(
     async def _noop(*_a: object) -> None:
         return None
 
+    async def _browser(*_a: object) -> cdp_browser.BrowserProcess:
+        return cdp_browser.BrowserProcess(cast(asyncio.subprocess.Process, object()))
+
     @asynccontextmanager
     async def _connect(*_a: object, **_k: object) -> AsyncGenerator[_FakeCdpWs, None]:
         yield ws
@@ -72,7 +78,7 @@ def _patch_fake_cdp(
     patches: tuple[tuple[object, str, object], ...] = (
         (cdp_browser, "detect_local_browser_sync", lambda: fake_bin),
         (cdp_browser, "create_temp_user_data_dir", _dir),
-        (cdp_browser, "launch_headless_browser", _noop),
+        (cdp_browser, "launch_headless_browser", _browser),
         (cdp_browser, "read_devtools_port", _port),
         (cdp_capture, "discover_page_ws_url", _ws_url),
         (cdp_browser, "terminate_browser_tree", _noop),
@@ -206,33 +212,12 @@ async def test_h3_7_h3_8_load_state_reset_scroll_and_clip_clamping(
     assert any(m.get("method") == "Target.setAutoAttach" for m in ws.sent)
     shot_cmd = next(m for m in ws.sent if m.get("method") == "Page.captureScreenshot")
     clip = cast(dict[str, float], cast(dict[str, object], shot_cmd["params"])["clip"])
-    assert clip["x"] + clip["width"] <= 800 and clip["y"] + clip["height"] <= 600
+    assert clip == {"x": 834, "y": 1414, "width": 66, "height": 66, "scale": 1}
 
 
-async def test_h3_12_windows_terminate_calls_taskkill_even_after_exit(
+async def test_h3_12_cleanup_retries_locked_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls: list[tuple[object, ...]] = []
-
-    def _ret_none(*_a: object) -> None:
-        return None
-
-    async def _fake_exec(*args: object, **_kwargs: object) -> _ExitedProc:
-        calls.append(args)
-        return _ExitedProc()
-
-    class _ExitedProc:
-        pid, returncode = 43210, 0
-        kill = staticmethod(_ret_none)
-
-        async def wait(self) -> int:
-            return 0
-
-    monkeypatch.setattr(cdp_browser.os, "name", "nt")
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
-    await cdp_browser.terminate_browser_tree(cast(asyncio.subprocess.Process, _ExitedProc()))
-    assert calls == [("taskkill", "/F", "/T", "/PID", "43210")]
-
     d = tmp_path / "harness-cdp-retry"
     d.mkdir()
     (d / "lock").write_text("x", encoding="utf-8")

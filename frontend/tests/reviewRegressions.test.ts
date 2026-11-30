@@ -16,6 +16,7 @@ function makeTask(id: string): TaskSpec {
     title: `Task ${id}`,
     prompt: "run",
     verify_cmd: null,
+    design_assets: null,
     status: "PENDING",
     depends_on: [],
     assigned_agent_id: null,

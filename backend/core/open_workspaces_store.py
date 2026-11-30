@@ -30,9 +30,12 @@ class OpenWorkspacesState(BaseModel):
 
 def workspace_id_for_resolved(resolved: Path) -> str:
     norm = str(resolved)
-    if sys.platform in {"win32", "darwin"}:
-        norm = norm.casefold()
     return f"ws-{hashlib.sha256(norm.encode('utf-8')).hexdigest()[:12]}"
+
+
+def physical_root_key(path: Path) -> tuple[int, int] | str:
+    st = path.stat()
+    return (st.st_dev, st.st_ino) if st.st_ino else str(path.resolve(strict=True))
 
 
 def compute_workspace_id(path: Path) -> str:
@@ -49,12 +52,15 @@ def _normalize_open_roots(raw_roots: object, limit: int) -> tuple[str, ...]:
     if not isinstance(raw_roots, list):
         return ()
     seen: list[str] = []
-    seen_keys: set[str] = set()
+    seen_keys: set[tuple[int, int] | str] = set()
     for item in cast(list[object], raw_roots):
         if not isinstance(item, str) or not item.strip():
             continue
         cleaned = item.strip()
-        key = cleaned.casefold() if sys.platform in {"win32", "darwin"} else cleaned
+        key: tuple[int, int] | str = cleaned
+        if Path(cleaned).is_absolute() and not cleaned.startswith(("\\\\", "//", "\\/", "/\\")):
+            with suppress(OSError, ValueError):
+                key = physical_root_key(Path(cleaned))
         if key in seen_keys:
             continue
         seen_keys.add(key)
@@ -151,18 +157,18 @@ async def load_open_workspaces(
 
 async def save_open_workspaces(
     store_path: Path | None, state: OpenWorkspacesState, limit: int = MAX_OPEN_WORKSPACES
-) -> None:
+) -> bool:
     if store_path is None:
-        return
+        return True
     last_err: OSError | None = None
     for _ in range(LOCK_MAX_ATTEMPTS):
         try:
             if await asyncio.to_thread(_try_save_sync, store_path, state, limit):
-                return
+                return True
         except OSError as exc:
             last_err = exc
             if await asyncio.to_thread(store_path.is_dir):
-                return
+                break
         await asyncio.sleep(LOCK_RETRY_SEC)
     logging.getLogger(__name__).warning(
         "Failed to persist open workspaces to %s after %d attempts: %s",
@@ -170,3 +176,4 @@ async def save_open_workspaces(
         LOCK_MAX_ATTEMPTS,
         last_err or "lock contention",
     )
+    return False

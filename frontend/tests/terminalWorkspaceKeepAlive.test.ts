@@ -92,7 +92,9 @@ const demoSlots: readonly AgentSlotState[] = [
 function WorkspaceHarness({
   expandedAgentId,
   themeKind,
+  slots = demoSlots,
 }: {
+  readonly slots?: readonly AgentSlotState[];
   readonly expandedAgentId: string | null;
   readonly themeKind: "dark" | "light";
 }) {
@@ -121,7 +123,7 @@ function WorkspaceHarness({
         loaded: true,
       },
     },
-    slots: demoSlots,
+    slots,
     aliases: { "agent-1": "前端助手" },
     layout,
     focusedAgentId: "agent-1",
@@ -191,6 +193,36 @@ describe("terminalWorkspaceKeepAlive", () => {
         forceTabs: false,
       }),
     ).toBe(true);
+  });
+
+  it("hides surplus grid slots without disposing or remounting them", async () => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
+    try {
+      const base = demoSlots[0];
+      if (!base) throw new Error("Missing demo slot");
+      const four = ["agent-1", "agent-2", "agent-3", "agent-4"].map((agent_id) => ({
+        ...base,
+        agent_id,
+      }));
+      const render = (slots: readonly AgentSlotState[]) =>
+        act(async () =>
+          root.render(
+            createElement(WorkspaceHarness, { expandedAgentId: null, themeKind: "dark", slots }),
+          ),
+        );
+      await render(four);
+      const third = container.querySelector<HTMLElement>('[data-slot-id="agent-3"]');
+      expect(third?.inert).toBe(false);
+      await render(four.slice(0, 2));
+      expect(third?.inert).toBe(true);
+      expect(container.querySelectorAll("[data-slot-id].hidden")).toHaveLength(2);
+      await render(four);
+      expect(container.querySelector('[data-slot-id="agent-3"]')).toBe(third);
+      expect(termMocks.socketCtor).toHaveBeenCalledTimes(4);
+      expect(termMocks.socketDispose).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("keeps PTY/WS alive across grid/tabs switch, pane zoom, font resize, and theme switch", async () => {

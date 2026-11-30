@@ -13,14 +13,17 @@ from core.open_workspaces_store import MAX_OPEN_WORKSPACES, workspace_id_for_res
 from core.preview_proxy import PreviewProxyManager
 from core.recent_store import load_recent_workspaces, record_recent_workspace
 from core.runtime_guard import MAX_RECENT_WORKSPACES, await_uninterruptible
+from core.workspace_metadata import WorkspaceMountClock
 from core.workspace_queries import (
     build_health_response,
     build_workspaces_snapshot,
     clear_all_session_policies,
+    ensure_session_idle,
     get_session_or_404,
     resolve_existing_root,
     resolve_hook_session,
-    resolve_unique_saved_roots,
+    retire_workspace_session,
+    saved_roots_to_restore,
     shutdown_sessions,
 )
 from core.workspace_session import WorkspaceSession
@@ -51,10 +54,13 @@ class WorkspaceRegistry:
         self._parent_pid, self._recent_store_path = parent_pid, recent_store_path
         self._open_store_path = open_store.open_store_path_for(recent_store_path)
         self._events, self._lock = EventBus(), asyncio.Lock()
+        self._retiring: set[asyncio.Task[None]] = set()
         self._preview = PreviewProxyManager(api_port=api_port)
         self._sessions: dict[str, WorkspaceSession] = {}
+        self._root_ids: dict[tuple[int, int] | str, str] = {}
         self._active_id: str | None = None
         self._recent: list[str] = []
+        self._mount_clock = WorkspaceMountClock()
         self._revision, self._closed = 0, False
 
     @property
@@ -89,13 +95,17 @@ class WorkspaceRegistry:
     def revision(self) -> int:
         return self._revision
 
-    async def _persist_open_state(self) -> None:
-        active_sess = self._sessions.get(self._active_id) if self._active_id else None
+    async def _persist_open_state(self, skip: str | None = None) -> str | None:
+        roots = {k: str(s.repo_root) for k, s in self._sessions.items() if k != skip}
+        active = self._active_id if self._active_id in roots else next(iter(roots), None)
         state = open_store.OpenWorkspacesState(
-            open_roots=tuple(str(s.repo_root) for s in self._sessions.values()),
-            active_root=str(active_sess.repo_root) if active_sess is not None else None,
+            open_roots=tuple(roots.values()), active_root=roots.get(active) if active else None
         )
-        await open_store.save_open_workspaces(self._open_store_path, state, MAX_OPEN_WORKSPACES)
+        if not await open_store.save_open_workspaces(self._open_store_path, state) and skip:
+            raise HarnessError(
+                ErrorCode.CONFLICT, "Unable to persist workspace close", HTTP_CONFLICT
+            )
+        return active
 
     async def _record_recent(self, repo_root: Path) -> None:
         self._recent = await record_recent_workspace(
@@ -103,9 +113,16 @@ class WorkspaceRegistry:
         )
 
     async def _open_session_unlocked(self, root: Path) -> WorkspaceSession:
+        key = await asyncio.to_thread(open_store.physical_root_key, root)
+        if (ws_id := self._root_ids.get(key)) is not None:
+            return self._require_session(ws_id)
+        at_limit = len(self._sessions) + len(self._retiring) >= MAX_OPEN_WORKSPACES
+        if at_limit or workspace_id_for_resolved(root) in self._sessions:
+            raise HarnessError(ErrorCode.CONFLICT, "Workspace limit or ID collision", HTTP_CONFLICT)
         session = WorkspaceSession(root, self._events, self._api_port, lambda: list(self._recent))
-        await session.startup(tuple(self._recent))
+        await session.startup(self._mount_clock.next_mount(), tuple(self._recent))
         self._sessions[session.workspace_id] = session
+        self._root_ids[key] = session.workspace_id
         return session
 
     def _ensure_open(self) -> None:
@@ -113,20 +130,17 @@ class WorkspaceRegistry:
             msg = "Workspace registry is shutting down"
             raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
 
-    async def _restore_saved_roots(self, saved_roots: tuple[str, ...], initial_id: str) -> None:
-        deduped = await resolve_unique_saved_roots(saved_roots)
-        limit = MAX_OPEN_WORKSPACES if initial_id in deduped else MAX_OPEN_WORKSPACES - 1
-        for ws_id, root in list(deduped.items())[:limit]:
-            if ws_id not in self._sessions:
-                with suppress(HarnessError, OSError):
-                    await self._open_session_unlocked(root)
+    async def _restore_saved_roots(self, saved_roots: tuple[str, ...], initial_root: Path) -> None:
+        for root in await saved_roots_to_restore(saved_roots, initial_root):
+            with suppress(HarnessError, OSError):
+                await self._open_session_unlocked(root)
 
-    async def _cleanup_sessions_unlocked(self) -> None:
+    def _detach_sessions(self) -> list[WorkspaceSession]:
         sessions = list(self._sessions.values())
         self._sessions.clear()
+        self._root_ids.clear()
         self._active_id = None
-        if sessions:
-            await await_uninterruptible(shutdown_sessions(sessions))
+        return sessions
 
     async def startup(
         self, preview_parent_origins: tuple[str, ...] | None = None
@@ -135,52 +149,43 @@ class WorkspaceRegistry:
             try:
                 if preview_parent_origins is not None:
                     self._preview = PreviewProxyManager(self._api_port, preview_parent_origins)
-                if self._recent_store_path is not None:
-                    self._recent = await load_recent_workspaces(
-                        self._recent_store_path, MAX_RECENT_WORKSPACES
-                    )
+                self._recent = await load_recent_workspaces(
+                    self._recent_store_path, MAX_RECENT_WORKSPACES
+                )
                 saved = await open_store.load_open_workspaces(
                     self._open_store_path, MAX_OPEN_WORKSPACES
                 )
                 initial_root = await resolve_effective_root(self._initial_workspace)
-                initial_id = workspace_id_for_resolved(initial_root)
-                await self._restore_saved_roots(saved.open_roots, initial_id)
-                session = self._sessions.get(initial_id)
-                if session is None:
-                    session = await self._open_session_unlocked(initial_root)
+                await self._restore_saved_roots(saved.open_roots, initial_root)
+                session = await self._open_session_unlocked(initial_root)
                 self._active_id = session.workspace_id
                 self._revision += 1
                 await self._record_recent(session.repo_root)
                 await self._persist_open_state()
                 return build_workspaces_snapshot(self)
             except BaseException:
-                await self._cleanup_sessions_unlocked()
+                await await_uninterruptible(shutdown_sessions(self._detach_sessions()))
                 raise
 
     async def shutdown(self) -> None:
         async with self._lock:
             self._closed = True
-            sessions = list(self._sessions.values())
-            self._sessions.clear()
-            self._active_id = None
+            sessions = self._detach_sessions()
+        await await_uninterruptible(self._finish_shutdown(sessions))
+
+    async def _finish_shutdown(self, sessions: list[WorkspaceSession]) -> None:
         try:
+            await asyncio.gather(*self._retiring, return_exceptions=True)
             await await_uninterruptible(self._preview.shutdown())
         finally:
-            if sessions:
-                await await_uninterruptible(shutdown_sessions(sessions))
+            await await_uninterruptible(shutdown_sessions(sessions))
 
     async def open_workspace(self, repo_root: Path) -> WorkspacesSnapshotResponse:
         self._ensure_open()
         root = await resolve_existing_root(repo_root)
-        ws_id = workspace_id_for_resolved(root)
         async with self._lock:
             self._ensure_open()
-            session = self._sessions.get(ws_id)
-            if session is None:
-                if len(self._sessions) >= MAX_OPEN_WORKSPACES:
-                    msg = f"Maximum open workspaces ({MAX_OPEN_WORKSPACES}) reached"
-                    raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
-                session = await self._open_session_unlocked(root)
+            session = await self._open_session_unlocked(root)
             self._active_id = session.workspace_id
             self._revision += 1
             await self._record_recent(session.repo_root)
@@ -193,19 +198,9 @@ class WorkspaceRegistry:
         session = self._sessions.get(ws_id)
         if session is None:
             raise HarnessError(ErrorCode.NOT_FOUND, f"Workspace not found: {ws_id}", HTTP_NOT_FOUND)
+        if session.drain_gate.is_draining:
+            raise HarnessError(ErrorCode.CONFLICT, "Workspace is closing", HTTP_CONFLICT)
         return session
-
-    def _ensure_session_idle(self, session: WorkspaceSession, ws_id: str) -> None:
-        if session.has_active_work:
-            msg = f"Cannot close workspace '{ws_id}' while orchestrator or agents are active"
-            raise HarnessError(ErrorCode.CONFLICT, msg, HTTP_CONFLICT)
-
-    async def _teardown_and_persist(self, ws_id: str, session: WorkspaceSession) -> None:
-        try:
-            await self._preview.close_workspace_sessions(ws_id)
-            await session.shutdown()
-        finally:
-            await self._persist_open_state()
 
     async def focus_workspace(self, ws_id: str) -> WorkspacesSnapshotResponse:
         async with self._lock:
@@ -220,31 +215,36 @@ class WorkspaceRegistry:
         return snapshot
 
     async def close_workspace(self, ws_id: str) -> CloseWorkspaceResponse:
-        snapshot: WorkspacesSnapshotResponse | None = None
-        next_active: str | None = None
+        async with self._lock:
+            self._ensure_open()
+            session = self._require_session(ws_id)
+            ensure_session_idle(session)
+            session.drain_gate.begin_drain()
         try:
-            async with self._lock:
-                self._ensure_open()
-                session = self._require_session(ws_id)
-                self._ensure_session_idle(session, ws_id)
-                session.drain_gate.begin_drain()
-                try:
-                    await session.drain_gate.wait_drained()
-                    self._ensure_session_idle(session, ws_id)
-                except BaseException:
-                    session.drain_gate.end_drain()
-                    raise
-                self._sessions.pop(ws_id, None)
-                if self._active_id == ws_id:
-                    self._active_id = next(iter(self._sessions), None)
-                self._revision += 1
-                next_active, snapshot = self._active_id, build_workspaces_snapshot(self)
-                await await_uninterruptible(self._teardown_and_persist(ws_id, session))
-        finally:
-            if snapshot is not None:
-                await await_uninterruptible(
-                    self._events.publish(WorkspacesChangedEvent(payload=snapshot))
+            if not await session.drain_gate.wait_drained():
+                raise HarnessError(
+                    ErrorCode.CONFLICT, "Workspace has active requests", HTTP_CONFLICT
                 )
+            return await await_uninterruptible(self._finish_close(ws_id, session))
+        except BaseException:
+            if not self._closed and self._sessions.get(ws_id) is session:
+                session.drain_gate.end_drain()
+            raise
+
+    async def _finish_close(self, ws_id: str, session: WorkspaceSession) -> CloseWorkspaceResponse:
+        async with self._lock:
+            self._ensure_open()
+            ensure_session_idle(session)
+            self._active_id = await self._persist_open_state(skip=ws_id)
+            del self._sessions[ws_id]
+            self._root_ids = {k: v for k, v in self._root_ids.items() if v != ws_id}
+            cleanup = asyncio.create_task(retire_workspace_session(self._preview, session))
+            self._retiring.add(cleanup)
+            cleanup.add_done_callback(self._retiring.discard)
+            self._revision += 1
+            snapshot = build_workspaces_snapshot(self)
+        await self._events.publish(WorkspacesChangedEvent(payload=snapshot))
+        await cleanup
         return CloseWorkspaceResponse(
-            workspace_id=ws_id, closed=True, active_workspace_id=next_active
+            workspace_id=ws_id, active_workspace_id=snapshot.active_workspace_id
         )

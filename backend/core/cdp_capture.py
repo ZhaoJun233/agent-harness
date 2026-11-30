@@ -109,7 +109,7 @@ async def _run_cdp_session(
         await cdp.pump_events(SETTLE_WAIT_SEC, False)
         rel_path: str | None = None
         if req.include_screenshot:
-            png_bytes = await cdp.capture_png(req.bounding_rect, emulated_vp)
+            png_bytes = await cdp.capture_png(req.bounding_rect)
             await ensure_harness_excluded(req.repo_root)
             cap_id = f"cap-{uuid4().hex[:12]}"
             await asyncio.to_thread(write_capture_png_sync, req.repo_root, cap_id, png_bytes)
@@ -123,7 +123,7 @@ async def _run_cdp_session(
 
 
 async def _cleanup_resources(
-    proc: asyncio.subprocess.Process | None, user_data_dir: Path | None
+    proc: cdp_browser.BrowserProcess | None, user_data_dir: Path | None
 ) -> None:
     try:
         with suppress(OSError):
@@ -137,11 +137,11 @@ async def _run_with_browser(
     binary: cdp_browser.BrowserBinary, req: CdpCaptureRequest
 ) -> CdpCaptureOutcome:
     user_data_dir: Path | None = None
-    proc: asyncio.subprocess.Process | None = None
+    proc: cdp_browser.BrowserProcess | None = None
     try:
         user_data_dir = await cdp_browser.create_temp_user_data_dir()
         proc = await cdp_browser.launch_headless_browser(binary, user_data_dir)
-        port = await cdp_browser.read_devtools_port(user_data_dir, proc)
+        port = await cdp_browser.read_devtools_port(user_data_dir, proc.process)
         dynamic: frozenset[int] = (
             req.get_blocked_ports() if req.get_blocked_ports is not None else frozenset()
         )

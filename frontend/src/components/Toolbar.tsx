@@ -42,6 +42,7 @@ interface ToolbarProps {
   readonly onPaneCountChange: (count: number) => void;
   readonly onAutoFixChange: (enabled: boolean) => void;
   readonly onFocusWorkspace: (workspaceId: string) => void;
+  readonly onFocusApproval: (workspaceId: string) => void;
   readonly onOpenWorkspace: (repoRoot: string) => void;
   readonly onOpenPicker: () => void;
   readonly onStartAll: () => void;
@@ -183,7 +184,7 @@ export function Toolbar(props: ToolbarProps) {
 
       <BackgroundApprovalBanner
         items={props.backgroundApprovals}
-        onFocusWorkspace={props.onFocusWorkspace}
+        onFocusWorkspace={props.onFocusApproval}
       />
     </div>
   );

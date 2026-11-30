@@ -174,11 +174,12 @@ class RequestDrainGate:
             if self._active == 0:
                 self._idle_event.set()
 
-    async def wait_drained(self, timeout_sec: float = 2.0) -> None:
+    async def wait_drained(self, timeout_sec: float = 2.0) -> bool:
         if self._active <= 0:
-            return
+            return True
         try:
             async with asyncio.timeout(timeout_sec):
                 await self._idle_event.wait()
+            return True
         except TimeoutError:
-            return
+            return False

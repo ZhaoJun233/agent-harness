@@ -48,17 +48,23 @@
 
 ### 3.1 系统探测、全局与多仓库生命周期（`routes_workspaces.py`）
 
+`WorkspaceInfo` 与 `WorkspaceSummary` 可选携带 `metadata_version`（`GitMetadataVersion | null`），用于对同一 `workspace_id` 的 Git 元数据（`branch`、`head_commit`、`is_git_repo`）定序：每个后端 `WorkspaceRegistry` 进程生成唯一 32 位小写十六进制 `instance` 与单调递增 `mount`，会话启动时 `sequence = 1`，每次刷新或广播 `workspace_changed` 递增 `sequence`。前端按 `(instance, mount, sequence)` 仅接受同实例内严格递增的版本（后端重启切换 `instance` 时由 `GET /api/health` 或 `GET /api/workspaces` 确认替换并作废旧实例帧），即使 `WorkspacesSnapshotResponse` 的 `revision` 乱序也防止旧响应回退顶栏分支/HEAD 显示。**无版本兼容边界**：为兼容省略或为 `null` 的旧载荷，`metadata_version` 缺失时前端仍沿用直接覆盖语义，无法在并发乱序的多个无版本快照间区分先后（已知限制）。
+
 | 方法与路径 | 鉴权 | Query / Request Body | Response (`200`) | 关键错误码与约束 |
 | :--- | :---: | :--- | :--- | :--- |
-| `GET /api/health` | 公开 | 无 | `HealthResponse` | 返回 `status: "ok"`、`app: "agent-harness"`、`workspaces_count`、`total_active_agents`、`active_workspace_id`、`active_workspace`、`parent_pid` |
+| `GET /api/health` | 公开 | 无 | `HealthResponse` | 返回 `status: "ok"`、`app: "agent-harness"`、`workspaces_count`、`total_active_agents`、`active_workspace_id`、`active_workspace`（含 `metadata_version`）、`parent_pid` |
 | `GET /api/workspace/browse` | `desktop-ui` | Query: `path?: string` | `DirectoryBrowseResponse` | 枚举目录子文件夹并标注 `.git` 仓库与系统盘符；非法 UNC（含混合斜杠 `\/`/`/\`）或 `\x00` 路径返 `400`，目录不存在返 `404` |
 | `GET /api/presets` | `desktop-ui` | 无 | `list[CliPresetStatus]` | 清洗 `CLAUDECODE` 环境变量后探测本机 `claude`、`codex`、`gemini`、`shell` 与 `custom` 可用性 |
-| `GET /api/workspaces` | `desktop-ui` | 无 | `WorkspacesSnapshotResponse` | 返回全部常驻仓库摘要（含 `revision`、`active_workspace_id`、`recent_workspaces`） |
-| `POST /api/workspaces` | `desktop-ui` | `OpenWorkspaceRequest` | `WorkspacesSnapshotResponse` | 挂载新仓库（已打开则幂等聚焦）；超 `MAX_OPEN_WORKSPACES=8` 或目录锁冲突返 `409`，路径不存在返 `404`；广播 `workspaces_changed` |
-| `POST /api/workspaces/{ws_id}/focus` | `desktop-ui` | Path: `ws_id: SafeIdStr` | `WorkspacesSnapshotResponse` | 切换默认聚焦仓库（其他仓有活跃 Agent 时亦允许自由切换）；未知 `ws_id` 返 `404`；广播 `workspaces_changed` |
-| `DELETE /api/workspaces/{ws_id}` | `desktop-ui` | Path: `ws_id: SafeIdStr` | `CloseWorkspaceResponse` | 仅当该仓自身存在活跃 Agent 或编排运行中返 `409`；独立排空该仓 `drain_gate` 并释放资源，零影响其他常驻仓；广播 `workspaces_changed` |
+| `GET /api/workspaces` | `desktop-ui` | 无 | `WorkspacesSnapshotResponse` | 返回全部常驻仓库摘要（含 `revision`、`active_workspace_id`、`recent_workspaces` 及每仓 `metadata_version`） |
+| `POST /api/workspaces` | `desktop-ui` | `OpenWorkspaceRequest` | `WorkspacesSnapshotResponse` | 挂载新仓库（按文件系统物理目录身份去重，已打开则幂等聚焦）；超 `MAX_OPEN_WORKSPACES=8`、不同目录短 ID 哈希碰撞或目录锁冲突返 `409`，路径不存在返 `404`；广播 `workspaces_changed` |
+| `POST /api/workspaces/{ws_id}/focus` | `desktop-ui` | Path: `ws_id: SafeIdStr` | `WorkspacesSnapshotResponse` | 切换默认聚焦仓库（其他仓有活跃 Agent 或排空关仓期间亦允许对其他仓自由切换）；未知 `ws_id` 返 `404`；广播 `workspaces_changed` |
+| `DELETE /api/workspaces/{ws_id}` | `desktop-ui` | Path: `ws_id: SafeIdStr` | `CloseWorkspaceResponse` | 仅当该仓自身存在活跃 Agent 或编排运行中、排空超时或常驻清单持久化失败返 `409`；独立排空该仓 `drain_gate` 并释放资源，零影响其他常驻仓；广播 `workspaces_changed` |
 
 ### 3.2 文件读写与隔离区操作（`routes_workspace.py`，作用域 `/api/workspaces/{ws_id}`）
+
+普通关仓在排空超时、或已配置的常驻清单写入失败时返回 `409`，恢复该仓请求准入，不释放会话或锁。确认关闭前先持久化剩余仓库；服务退出等待已接手的关仓清理，不会使已确认关闭的仓库在重启时重新出现。不同仓可在排空期间独立切焦点。
+
+文件保存会在临时文件刷盘后、每次替换尝试前重新读取目标并校验 ETag。原子替换保证整文件可见，不等同于对不协作外部写方的原子比较交换：最后一次检查与系统替换之间仍有极短竞态。
 
 | 方法与路径 | 鉴权 | Params / Query / Body | Response (`200`) | 关键错误码与约束 |
 | :--- | :---: | :--- | :--- | :--- |
@@ -71,6 +77,8 @@
 | `DELETE /api/workspaces/{ws_id}/worktrees/{worktree_id}` | `desktop-ui` | Path: `ws_id`, `worktree_id: SafeIdStr` | `RemoveWorktreeResponse` | 不存在返 `404`；活跃或被未完成子任务依赖返 `409`；校验指针、卸载内部指针并带退避清理目录后置空任务 `worktree_id` |
 
 ### 3.3 任务看板与 DAG 队列（`routes_tasks.py`，作用域 `/api/workspaces/{ws_id}`）
+
+`CreateTaskRequest` 可选 `design_assets`，`TaskSpec` 返回该字段（普通任务为 `null`）。值为 `{note, screenshot}`：服务生成的 `.harness/design-notes/dn-<12位小写十六进制>.md` 与可空的 `.harness/design-captures/cap-<12位小写十六进制>.png`。只将显式指定的文件复制到本任务工位的相同相对路径，不解析 Prompt 提取授权。
 
 | 方法与路径 | 鉴权 | Query / Request Body | Response (`200`) | 关键错误码与约束 |
 | :--- | :---: | :--- | :--- | :--- |
@@ -94,6 +102,8 @@
 | `POST /api/policy/check` | `cli-hook` / `desktop-ui` | `PolicyCheckRequest` | `PolicyCheckResponse` | 全局 Hook 端点：按可选 `workspace_id` 定位会话（缺省回退聚焦仓）；未知仓或未注册/非活跃 `agent_id` 返 `403`；`REQUIRES_APPROVAL` 挂起长轮询并每 `0.25s` 检测客户端断开 |
 
 ### 3.5 内置页面预览代理与 Design Mode 批注（`routes_preview.py`，作用域 `/api/workspaces/{ws_id}/preview`）
+
+`terminal_prompt` 是不自动执行的单行文本，仅引用本次批注和可选截图的本机绝对路径，不依赖终端当前目录；`rel_path`、`screenshot_rel_path` 和 `task_prompt` 仍使用仓内相对路径。转为任务时只在该任务工位复制显式附件，POSIX 副本创建权限不宽于源文件且仅限所有者。
 
 | 方法与路径 | 鉴权 | Query / Request Body | Response (`200`) | 关键安全护栏与约束 |
 | :--- | :---: | :--- | :--- | :--- |
@@ -153,8 +163,10 @@
   - `task_timeout_sec`: `number`（默认 `900.0`，范围 `(0, 86400]`）
   - `verify_timeout_sec`: `number`（默认 `300.0`，范围 `(0, 86400]`）
 - **`OpenWorkspaceRequest`**：`{ repo_root: NonBlankStr(<=4096) }`
+- **`GitMetadataVersion`**：`{ instance: str (^[0-9a-f]{32}$), mount: int (1..2^53-1), sequence: int (1..2^53-1) }`（作为可选字段 `metadata_version?: GitMetadataVersion | null` 附带于 `WorkspaceInfo` 与 `WorkspaceSummary`）
 - **`WorkspacesSnapshotResponse`**：`{ revision: int, workspaces: WorkspaceSummary[], active_workspace_id: string | null, recent_workspaces: string[] }`
-- **`CreateTaskRequest`**：`{ title: NonBlankStr(<=200), prompt: NonBlankStr(<=100000), verify_cmd?: string | null (<=32768), depends_on?: SafeIdStr[] (<=32) }`
+- **`DesignAssets`**：`{ note: str (^\.harness/design-notes/dn-[0-9a-f]{12}\.md$), screenshot?: str (^\.harness/design-captures/cap-[0-9a-f]{12}\.png$) | null }`（禁止额外字段 `extra="forbid"`）
+- **`CreateTaskRequest`**：`{ title: NonBlankStr(<=200), prompt: NonBlankStr(<=100000), design_assets?: DesignAssets | null, verify_cmd?: string | null (<=32768), depends_on?: SafeIdStr[] (<=32) }`
 - **`RetryTaskRequest`**：`{ prompt?: NonBlankStr(<=100000) | null, verify_cmd?: string | null (<=32768) }`
 - **`StartAgentRequest`**：`{ preset_id?: CliPresetId = "shell", custom_cmd?: string | null, use_worktree?: boolean = true, verify_cmd?: string | null }`（`preset_id == "custom"` 时必传非空 `custom_cmd`）
 - **`ResolveApprovalRequest`**：`{ approved: boolean, allow_task_similar?: boolean = false }`

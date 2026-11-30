@@ -43,7 +43,8 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
   const [loadingKey, setLoadingKey] = useState<string | null>(null);
 
   const bucketsRef = useRef<EditorBuckets>(buckets);
-  bucketsRef.current = buckets;
+  const closing = useRef(new Set<string>());
+  const [closingIds, setClosingIds] = useState<ReadonlySet<string>>(new Set());
   const activeWsIdRef = useRef<string | null>(workspaceId);
   activeWsIdRef.current = workspaceId;
   const openSeqRef = useRef(0);
@@ -54,11 +55,9 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
 
   const mutateWorkspace = useCallback(
     (wsId: string, updater: (prev: EditorWorkspaceState) => EditorWorkspaceState): void => {
-      setBuckets((prev) => {
-        const next = updateWorkspaceEditorBucket(prev, wsId, updater);
-        bucketsRef.current = next;
-        return next;
-      });
+      const next = updateWorkspaceEditorBucket(bucketsRef.current, wsId, updater);
+      bucketsRef.current = next;
+      setBuckets(next);
     },
     [],
   );
@@ -72,13 +71,11 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
 
   useEffect(() => {
     if (openWorkspaceIds === undefined) return;
-    setBuckets((prev) => {
-      const pruned = pruneClosedWorkspaceBuckets(prev, openWorkspaceIds, workspaceId);
-      if (pruned.removedIds.length === 0) return prev;
-      for (const removedWsId of pruned.removedIds) tracker.pruneWorkspace(removedWsId);
-      bucketsRef.current = pruned.buckets;
-      return pruned.buckets;
-    });
+    const pruned = pruneClosedWorkspaceBuckets(bucketsRef.current, openWorkspaceIds, workspaceId);
+    if (pruned.removedIds.length === 0) return;
+    for (const removedWsId of pruned.removedIds) tracker.pruneWorkspace(removedWsId);
+    bucketsRef.current = pruned.buckets;
+    setBuckets(pruned.buckets);
   }, [openWorkspaceIds, tracker, workspaceId]);
 
   const openFile = useCallback(
@@ -131,9 +128,8 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
   );
 
   const saveTab = useCallback(
-    async (key: string, forceOverwrite = false): Promise<boolean> => {
-      if (!workspaceId) return false;
-      const wsId = workspaceId;
+    async (key: string, forceOverwrite = false, wsId = workspaceId): Promise<boolean> => {
+      if (!wsId || closing.current.has(wsId)) return false;
       const scopedKey = makeScopedTabKey(wsId, key);
       if (tracker.savingKeys.has(scopedKey)) return false;
       const target = findTabByKey(getWorkspaceEditorState(bucketsRef.current, wsId).tabs, key);
@@ -218,6 +214,22 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
   const totalDirtyCount = useMemo(() => countTotalDirtyTabs(buckets), [buckets]);
 
   return {
+    workspaceId,
+    closing: workspaceId !== null && closingIds.has(workspaceId),
+    tabsFor: (wsId: string) => getWorkspaceEditorState(bucketsRef.current, wsId).tabs,
+    guardClose: async (wsId: string, discard: boolean, close: () => Promise<unknown>) => {
+      const tabs = getWorkspaceEditorState(bucketsRef.current, wsId).tabs;
+      if (closing.current.has(wsId) || tabs.some((t) => t.saving || (!discard && isTabDirty(t))))
+        return;
+      closing.current.add(wsId);
+      setClosingIds(new Set(closing.current));
+      try {
+        await close();
+      } finally {
+        closing.current.delete(wsId);
+        setClosingIds(new Set(closing.current));
+      }
+    },
     tabs: state.tabs,
     activeTab,
     activeTabKey: state.activeTabKey,

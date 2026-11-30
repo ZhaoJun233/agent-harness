@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from core.board import TaskBoardService
+from core.design_note_service import DesignNoteService
 from core.events import EventBus
 from core.orchestrator import Orchestrator
 from core.policy import PolicyProxy
@@ -36,6 +37,13 @@ async def get_tracked_session(
 
 
 SessionDep = Annotated[WorkspaceSession, Depends(get_tracked_session)]
+
+
+def get_design_notes(session: SessionDep, registry: RegistryDep) -> DesignNoteService:
+    return DesignNoteService(session.repo_root, session.workspace_id, registry.preview)
+
+
+DesignNotesDep = Annotated[DesignNoteService, Depends(get_design_notes)]
 
 
 def get_board(session: SessionDep) -> TaskBoardService:
