@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 import signal
 import sys
 from collections.abc import Sequence
@@ -13,12 +12,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from core.cdp_helpers import (
-    cleanup_temp_dir as cleanup_temp_dir,
-)
-from core.cdp_helpers import (
-    create_temp_user_data_dir as create_temp_user_data_dir,
-)
+from core.cdp_helpers import cleanup_temp_dir as cleanup_temp_dir
+from core.cdp_helpers import create_temp_user_data_dir as create_temp_user_data_dir
 from models.preview import CdpStatusResponse
 
 WIN_NEW_PROCESS_GROUP, WIN_CREATE_NO_WINDOW = 0x00000200, 0x08000000
@@ -38,10 +33,10 @@ MAC_BROWSER_CANDIDATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Chromium", ("chromium",)),
 )
 LINUX_BROWSER_CANDIDATES: tuple[tuple[str, str], ...] = (
-    ("Microsoft Edge", "microsoft-edge"),
-    ("Microsoft Edge", "microsoft-edge-stable"),
     ("Google Chrome", "google-chrome"),
     ("Google Chrome", "google-chrome-stable"),
+    ("Microsoft Edge", "microsoft-edge"),
+    ("Microsoft Edge", "microsoft-edge-stable"),
     ("Chromium", "chromium"),
     ("Chromium", "chromium-browser"),
 )
@@ -67,15 +62,7 @@ class BrowserBinary(BaseModel):
     path: str
 
 
-def _first_which(commands: Sequence[str]) -> str | None:
-    for cmd in commands:
-        found = shutil.which(cmd)
-        if found and Path(found).is_file():
-            return str(Path(found).resolve())
-    return None
-
-
-def _iter_safe_windows_path_dirs() -> list[Path]:
+def _iter_safe_path_dirs() -> list[Path]:
     cwd_norm = os.path.normcase(str(Path.cwd().resolve()))
     dirs: list[Path] = []
     for raw_entry in os.environ.get("PATH", "").split(os.pathsep):
@@ -89,9 +76,19 @@ def _iter_safe_windows_path_dirs() -> list[Path]:
     return dirs
 
 
+def _first_posix_exec(commands: Sequence[str]) -> str | None:
+    for cmd in commands:
+        for dir_path in _iter_safe_path_dirs():
+            candidate = dir_path / cmd
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                # Keep symlink basename so snap/wrapper argv[0] dispatch remains intact.
+                return os.path.abspath(candidate)
+    return None
+
+
 def _first_windows_path_exe(commands: Sequence[str]) -> str | None:
     exe_names = [cmd if cmd.lower().endswith(".exe") else f"{cmd}.exe" for cmd in commands]
-    for dir_path in _iter_safe_windows_path_dirs():
+    for dir_path in _iter_safe_path_dirs():
         for exe_name in exe_names:
             candidate = dir_path / exe_name
             if candidate.is_file() and candidate.suffix.lower() == ".exe":
@@ -117,14 +114,14 @@ def _detect_macos_browser_sync() -> BrowserBinary | None:
         candidate = Path(f"/Applications/{name}.app/Contents/MacOS/{name}")
         if candidate.is_file():
             return BrowserBinary(name=name, path=str(candidate))
-        if found := _first_which(cmds):
+        if found := _first_posix_exec(cmds):
             return BrowserBinary(name=name, path=found)
     return None
 
 
 def _detect_linux_browser_sync() -> BrowserBinary | None:
     for name, cmd in LINUX_BROWSER_CANDIDATES:
-        if found := _first_which((cmd,)):
+        if found := _first_posix_exec((cmd,)):
             return BrowserBinary(name=name, path=found)
     return None
 
@@ -147,7 +144,8 @@ async def probe_cdp_status() -> CdpStatusResponse:
 async def launch_headless_browser(
     binary: BrowserBinary, user_data_dir: Path
 ) -> asyncio.subprocess.Process:
-    args = (*HEADLESS_BASE_ARGS, f"--user-data-dir={user_data_dir}", "about:blank")
+    linux_args = ("--disable-dev-shm-usage",) if sys.platform.startswith("linux") else ()
+    args = (*HEADLESS_BASE_ARGS, *linux_args, f"--user-data-dir={user_data_dir}", "about:blank")
     devnull = asyncio.subprocess.DEVNULL
     if os.name == "nt":
         return await asyncio.create_subprocess_exec(

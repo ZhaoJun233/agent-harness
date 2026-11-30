@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from tests.worktree_fixtures import init_repo
@@ -26,6 +27,7 @@ from core.workspace_queries import resolve_existing_root
 from core.workspace_registry import WorkspaceRegistry
 from core.worktree import WorktreeManager
 from db.blackboard import BlackboardDB
+from models import schemas as schemas_mod
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
 from models.requests import CreateTaskRequest, RetryTaskRequest, TaskPatch
 from models.schemas import RiskLevel, TaskStatus
@@ -172,52 +174,54 @@ async def test_h1_5_unc_rejection_restore_dedup_and_store_warning(
     assert any("Failed to persist open workspaces" in rec.message for rec in caplog.records)
 
 
-async def test_h1_7_case_normalized_busy_and_retry_remove_mutex(tmp_path: Path) -> None:
+async def _assert_mutex_conflict(
+    board: TaskBoardService, lifecycle: TaskLifecycleMutex, task_id: str, conflict_id: str
+) -> None:
+    with pytest.raises(HarnessError) as busy_retry:
+        await board.retry_task(
+            task_id, RetryTaskRequest(), active_worktree_ids=frozenset({conflict_id})
+        )
+    assert busy_retry.value.status_code == HTTP_CONFLICT
+    with pytest.raises(HarnessError) as busy_del:
+        await board.delete_task(task_id, active_worktree_ids=frozenset({conflict_id}))
+    assert busy_del.value.status_code == HTTP_CONFLICT
+    async with lifecycle.worktree_scope("Task-Case", retrying=True):
+
+        async def _other_remove() -> None:
+            async with lifecycle.guard_scope(conflict_id, "remove"):
+                pass
+
+        with pytest.raises(HarnessError) as cross_guard:
+            await asyncio.create_task(_other_remove())
+        assert cross_guard.value.status_code == HTTP_CONFLICT
+        with pytest.raises(HarnessError) as cross_scope:
+            async with lifecycle.worktree_scope(conflict_id):
+                pass
+        assert cross_scope.value.status_code == HTTP_CONFLICT
+
+
+async def test_h1_7_case_normalized_busy_and_retry_remove_mutex(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo = tmp_path / "repo"
     await init_repo(repo)
     async with BlackboardDB(repo / ".harness" / "blackboard.db") as db:
         lifecycle = TaskLifecycleMutex(db, lambda: repo)
         worktrees = WorktreeManager(repo, guard=lifecycle.guard_scope)
         board = TaskBoardService(db, worktrees, EventBus(), lifecycle)
-
         parent = await board.create_task(CreateTaskRequest(title="Parent", prompt="p"))
         await board.create_task(
             CreateTaskRequest(title="Child", prompt="c", depends_on=(parent.task_id,))
         )
         wt = await worktrees.create_worktree("Task-Case")
-        await db.update_task(
-            parent.task_id,
-            TaskPatch(
-                status=TaskStatus.FAILED,
-                worktree_id="Task-Case",
-                worktree_path=wt.worktree_path,
-            ),
+        patch = TaskPatch(
+            status=TaskStatus.FAILED, worktree_id="Task-Case", worktree_path=wt.worktree_path
         )
-        with pytest.raises(HarnessError) as busy_retry:
-            await board.retry_task(
-                parent.task_id, RetryTaskRequest(), active_worktree_ids=frozenset({"task-case"})
-            )
-        assert busy_retry.value.status_code == HTTP_CONFLICT
-
-        with pytest.raises(HarnessError) as busy_del:
-            await board.delete_task(parent.task_id, active_worktree_ids=frozenset({"task-case"}))
-        assert busy_del.value.status_code == HTTP_CONFLICT
-
-        async with lifecycle.worktree_scope("Task-Case", retrying=True):
-
-            async def _other_remove() -> None:
-                async with lifecycle.guard_scope("task-case", "remove"):
-                    pass
-
-            with pytest.raises(HarnessError) as cross_guard:
-                await asyncio.create_task(_other_remove())
-            assert cross_guard.value.status_code == HTTP_CONFLICT
-
-            with pytest.raises(HarnessError) as cross_scope:
-                async with lifecycle.worktree_scope("task-case"):
-                    pass
-            assert cross_scope.value.status_code == HTTP_CONFLICT
-
+        await db.update_task(parent.task_id, patch)
+        await _assert_mutex_conflict(board, lifecycle, parent.task_id, "Task-Case")
+        for plat in ("win32", "darwin"):
+            monkeypatch.setattr(schemas_mod, "sys", SimpleNamespace(platform=plat))
+            await _assert_mutex_conflict(board, lifecycle, parent.task_id, "task-case")
         code, _, _ = await run_git(repo, ("rev-parse", "--verify", "refs/heads/harness/Task-Case"))
         assert code == 0
 

@@ -235,7 +235,7 @@ async def test_real_local_browser_cdp_smoke(
         shot_rel = str(body["screenshot_rel_path"])
         assert body["capture_status"] == "captured" and shot_rel.startswith(
             ".harness/design-captures/cap-"
-        )
+        ), body
         assert (repo / shot_rel).read_bytes().startswith(PNG_SIG)
         assert any("cdp-boom" in item for item in body["cdp_console_errors"])
     assert len(tracked_procs) == 1 and tracked_procs[0].returncode is not None
