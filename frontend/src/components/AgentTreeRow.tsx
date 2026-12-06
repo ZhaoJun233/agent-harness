@@ -15,6 +15,7 @@ export interface AgentTreeRowProps {
   readonly editing: boolean;
   readonly busy: boolean;
   readonly canStart: boolean;
+  readonly backgroundRunning?: boolean;
   readonly onFocus: (agentId: string) => void;
   readonly onToggleExpand: (agentId: string) => void;
   readonly onStartRename: (agentId: string) => void;
@@ -158,6 +159,15 @@ export function AgentTreeRow(props: AgentTreeRowProps) {
             <span className="shrink-0 font-mono text-3xs text-[var(--text-muted)]">
               {hasAlias ? slot.agent_id : slot.preset_id}
             </span>
+            {props.backgroundRunning && (
+              <span
+                data-background-running="true"
+                title="终端在后台运行，点击唤回画布"
+                className="shrink-0 rounded bg-amber-500/15 px-1 py-0.5 text-3xs font-medium text-[var(--state-warning)]"
+              >
+                后台运行
+              </span>
+            )}
           </div>
         )}
 

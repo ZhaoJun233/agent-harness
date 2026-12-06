@@ -52,18 +52,18 @@ export function WorkspaceSwitcher({
         type="button"
         title={workspace?.repo_root ?? "选择工作区"}
         onClick={() => setOpen((prev) => !prev)}
-        className="flex max-w-[168px] items-center gap-1.5 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs transition hover:border-[var(--state-running)] xl:max-w-64 xl:gap-2 xl:px-2.5"
+        className="ui-transition flex max-w-[196px] items-center gap-1.5 overflow-hidden rounded-md bg-[var(--bg-canvas)]/75 px-2 py-1 text-xs hover:bg-[var(--bg-elevated)] xl:max-w-64 xl:gap-2 xl:px-2.5"
       >
         <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--state-running)]" />
         <span className="min-w-0 truncate font-semibold text-[var(--text-primary)]">
           {workspace ? repoDisplayName(workspace.repo_root) : "未选择工作区"}
         </span>
         {workspace?.is_git_repo ? (
-          <span className="max-w-24 shrink-0 truncate rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-3xs font-medium text-[var(--state-completed)]">
+          <span className="max-w-16 shrink-0 truncate rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-2xs font-medium text-[var(--state-completed)] xl:max-w-24">
             {workspace.branch ?? "HEAD"} · {workspace.head_commit?.slice(0, 7) ?? "init"}
           </span>
         ) : workspace ? (
-          <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-3xs text-[var(--state-warning)]">
+          <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-2xs text-[var(--state-warning)]">
             非 Git 仓库
           </span>
         ) : null}
@@ -94,7 +94,7 @@ export function WorkspaceSwitcher({
                         setOpen(false);
                         if (!active) onFocusWorkspace(item.workspace_id);
                       }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
+                      className={`ui-transition flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs ${
                         active
                           ? "bg-[var(--bg-card)] font-medium text-[var(--state-running)]"
                           : "text-[var(--text-primary)] hover:bg-[var(--bg-card)]"
@@ -139,7 +139,7 @@ export function WorkspaceSwitcher({
                       setOpen(false);
                       onOpenWorkspace(item);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs text-[var(--text-primary)] transition hover:bg-[var(--bg-card)] disabled:opacity-50"
+                    className="ui-transition flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs text-[var(--text-primary)] hover:bg-[var(--bg-card)] disabled:opacity-50"
                   >
                     <span className="truncate">{repoDisplayName(item)}</span>
                     <span className="ml-2 max-w-28 truncate font-mono text-3xs text-[var(--text-muted)]">

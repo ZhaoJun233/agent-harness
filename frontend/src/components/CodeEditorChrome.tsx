@@ -1,75 +1,15 @@
-import { type EditorTab, isTabDirty } from "../hooks/editorTabsState";
+import type { EditorTab } from "../hooks/editorTabsState";
 import type { EditorSelectionInfo } from "./CodeMirrorSurface";
-import { CopyIcon, TerminalIcon } from "./Icons";
+import { CopyIcon, PanelIcon, RefreshIcon, TerminalIcon } from "./Icons";
 
-function readonlyReasonText(tab: EditorTab): string {
-  if (tab.truncated || tab.readonlyReason === "truncated") {
-    return "文件超出 512 KB 可编辑上限，已截断为只读视图。";
-  }
-  if (tab.readonlyReason === "symlink") {
-    return "符号链接文件处于只读保护状态，禁止直接覆盖写入。";
-  }
-  if (tab.readonlyReason === "protected" || tab.readonlyReason === "protected_dir") {
-    return "受保护目录文件处于只读状态，禁止直接写入。";
-  }
-  return `当前文件为只读状态（${tab.readonlyReason ?? "受保护"}）。`;
-}
-
-export function EditorBanners({
-  tab,
-  runningAgentLabel,
-  onReload,
-  onForceSave,
-}: {
-  readonly tab: EditorTab;
-  readonly runningAgentLabel: string | null;
-  readonly onReload: () => void;
-  readonly onForceSave: () => void;
-}) {
-  const showReadonly = !tab.editable && !tab.redacted && !tab.isBinary;
-  return (
-    <>
-      {runningAgentLabel && (
-        <div
-          role="status"
-          className="border-b border-amber-500/40 bg-amber-500/15 px-3 py-1 text-2xs text-[var(--state-warning)]"
-        >
-          {`该隔离区正由 ${runningAgentLabel} 运行中，保存时将校验冲突`}
-        </div>
-      )}
-      {tab.conflictMessage && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/40 bg-[var(--cta-danger-bg)] px-3 py-1.5 text-2xs text-[var(--state-danger)]"
-        >
-          <span className="min-w-0 flex-1">{tab.conflictMessage}</span>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              disabled={tab.saving}
-              onClick={onReload}
-              className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-3xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-45"
-            >
-              重新加载磁盘版本
-            </button>
-            <button
-              type="button"
-              disabled={tab.saving}
-              onClick={onForceSave}
-              className="rounded border border-rose-500/40 bg-rose-600 px-2 py-0.5 text-3xs font-medium text-white hover:bg-rose-500 disabled:opacity-45"
-            >
-              保留本地强制保存
-            </button>
-          </div>
-        </div>
-      )}
-      {showReadonly && (
-        <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-1 text-3xs text-[var(--state-warning)]">
-          {readonlyReasonText(tab)}
-        </div>
-      )}
-    </>
-  );
+export interface EditorScopeControl {
+  readonly treeOpen: boolean;
+  readonly sourceWorktreeId: string | null;
+  readonly rootLabel: string;
+  readonly worktreeOptions: ReadonlyArray<{ readonly id: string; readonly label: string }>;
+  readonly onToggleTree: () => void;
+  readonly onChangeSourceWorktreeId: (id: string | null) => void;
+  readonly onRefreshTree: () => void;
 }
 
 function formatSelectionRange(selection: EditorSelectionInfo | null): string {
@@ -77,6 +17,50 @@ function formatSelectionRange(selection: EditorSelectionInfo | null): string {
   return selection.startLine === selection.endLine
     ? `L${selection.startLine}`
     : `L${selection.startLine}-L${selection.endLine}`;
+}
+
+function EditorScopeSegment({ scope }: { readonly scope: EditorScopeControl }) {
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <button
+        type="button"
+        data-testid="toggle-file-tree"
+        aria-label={scope.treeOpen ? "折叠文件树" : "展开文件树"}
+        aria-pressed={scope.treeOpen}
+        title={scope.treeOpen ? "折叠文件树" : "展开文件树"}
+        onClick={scope.onToggleTree}
+        className={`ui-transition shrink-0 rounded p-1 ${
+          scope.treeOpen
+            ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+            : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+        }`}
+      >
+        <PanelIcon className="h-3.5 w-3.5" />
+      </button>
+      <select
+        aria-label="切换文件预览源"
+        value={scope.sourceWorktreeId ?? ""}
+        onChange={(e) => scope.onChangeSourceWorktreeId(e.target.value || null)}
+        className="ui-transition w-28 shrink-0 truncate rounded bg-[var(--bg-canvas)]/80 px-2 py-0.5 font-mono text-2xs text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] @[520px]:w-36"
+      >
+        <option value="">主仓库（{scope.rootLabel || "HEAD"}）</option>
+        {scope.worktreeOptions.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.label}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        title="刷新文件树"
+        aria-label="刷新文件树"
+        onClick={scope.onRefreshTree}
+        className="ui-transition shrink-0 rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+      >
+        <RefreshIcon className="h-3 w-3" />
+      </button>
+    </div>
+  );
 }
 
 function EditorHeaderActions(opts: {
@@ -94,6 +78,8 @@ function EditorHeaderActions(opts: {
 }) {
   const { tab, dirty, isMarkdown, copied, mdPreview, rangeLabel } = opts;
   const showMdToggle = isMarkdown && !tab.redacted && !tab.isBinary;
+  const ghostCls =
+    "ui-transition inline-flex items-center gap-1 rounded px-2 py-0.5 text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]";
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-1">
       {tab.editable && (
@@ -101,34 +87,22 @@ function EditorHeaderActions(opts: {
           type="button"
           disabled={!dirty || tab.saving}
           onClick={opts.onSave}
-          className="rounded bg-emerald-600 px-2 py-0.5 text-3xs font-medium text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45"
+          className="ui-transition rounded bg-emerald-600 px-2 py-0.5 text-2xs font-medium text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-45"
         >
           {tab.saving ? "保存中..." : "保存 (Ctrl+S)"}
         </button>
       )}
       {showMdToggle && (
-        <button
-          type="button"
-          onClick={opts.onToggleMd}
-          className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
-        >
+        <button type="button" onClick={opts.onToggleMd} className={ghostCls}>
           {mdPreview ? "编辑" : "排版"}
         </button>
       )}
-      <button
-        type="button"
-        onClick={opts.onCopy}
-        className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
-      >
+      <button type="button" onClick={opts.onCopy} className={ghostCls}>
         <CopyIcon className="h-3 w-3" />
         {copied ? "已复制" : "复制路径"}
       </button>
       {opts.onInsertPath && (
-        <button
-          type="button"
-          onClick={opts.onInsertPath}
-          className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
-        >
+        <button type="button" onClick={opts.onInsertPath} className={ghostCls}>
           <TerminalIcon className="h-3 w-3" />
           插入路径
         </button>
@@ -137,7 +111,7 @@ function EditorHeaderActions(opts: {
         <button
           type="button"
           onClick={opts.onSendSelection}
-          className="inline-flex items-center gap-1 rounded bg-[var(--cta-primary-bg)] px-2 py-0.5 text-3xs font-medium text-[var(--cta-primary-fg)] hover:opacity-90"
+          className="ui-transition inline-flex items-center gap-1 rounded bg-[var(--cta-primary-bg)] px-2 py-0.5 text-2xs font-medium text-[var(--cta-primary-fg)] hover:opacity-90"
         >
           <TerminalIcon className="h-3 w-3" />
           {`发选区到终端 (${rangeLabel})`}
@@ -148,7 +122,8 @@ function EditorHeaderActions(opts: {
 }
 
 export function EditorHeaderBar(opts: {
-  readonly tab: EditorTab;
+  readonly tab: EditorTab | null;
+  readonly scopeControl?: EditorScopeControl;
   readonly copied: boolean;
   readonly mdPreview: boolean;
   readonly selection: EditorSelectionInfo | null;
@@ -158,43 +133,62 @@ export function EditorHeaderBar(opts: {
   readonly onInsertPath?: () => void;
   readonly onSendSelection?: () => void;
 }) {
-  const { tab, copied, mdPreview, selection } = opts;
-  const dirty = isTabDirty(tab);
-  const isMarkdown = tab.languageHint === "markdown" || tab.relPath.toLowerCase().endsWith(".md");
+  const { tab, scopeControl, copied, mdPreview, selection } = opts;
+  if (!tab && !scopeControl) return null;
+  const dirty = tab !== null && tab.draftContent !== tab.savedContent;
+  const isMarkdown =
+    tab !== null && (tab.languageHint === "markdown" || tab.relPath.toLowerCase().endsWith(".md"));
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5">
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate font-mono text-2xs font-medium text-[var(--text-primary)]">
-          {tab.relPath}
-        </span>
-        <span className="shrink-0 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-3xs text-[var(--text-muted)]">
-          {tab.languageHint} · {tab.lineCount} 行
-        </span>
-        {tab.saveFeedback && (
-          <span
-            className={`shrink-0 text-3xs ${
-              tab.saveFeedback.ok ? "text-[var(--state-completed)]" : "text-[var(--state-danger)]"
-            }`}
-          >
-            {tab.saveFeedback.text}
+    <div
+      data-editor-toolbar="true"
+      className="@container flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-2.5 py-1"
+    >
+      <div className="flex min-w-56 flex-1 items-center gap-1.5 overflow-hidden">
+        {scopeControl && <EditorScopeSegment scope={scopeControl} />}
+        {scopeControl && tab && (
+          <span aria-hidden="true" className="shrink-0 text-xs text-[var(--text-muted)]">
+            /
           </span>
+        )}
+        {tab && (
+          <>
+            <span className="min-w-0 flex-1 truncate font-mono text-xs font-medium text-[var(--text-primary)]">
+              {tab.relPath}
+            </span>
+            <span className="hidden shrink-0 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-2xs text-[var(--text-muted)] @[580px]:inline-block">
+              {tab.languageHint} · {tab.lineCount} 行
+            </span>
+            {tab.saveFeedback && (
+              <span
+                className={`shrink-0 text-2xs ${
+                  tab.saveFeedback.ok
+                    ? "text-[var(--state-completed)]"
+                    : "text-[var(--state-danger)]"
+                }`}
+              >
+                {tab.saveFeedback.text}
+              </span>
+            )}
+          </>
         )}
       </div>
 
-      <EditorHeaderActions
-        tab={tab}
-        dirty={dirty}
-        isMarkdown={isMarkdown}
-        copied={copied}
-        mdPreview={mdPreview}
-        rangeLabel={formatSelectionRange(selection)}
-        onCopy={opts.onCopy}
-        onToggleMd={opts.onToggleMd}
-        onSave={opts.onSave}
-        onInsertPath={opts.onInsertPath}
-        onSendSelection={opts.onSendSelection}
-      />
+      {tab && (
+        <EditorHeaderActions
+          tab={tab}
+          dirty={dirty}
+          isMarkdown={isMarkdown}
+          copied={copied}
+          mdPreview={mdPreview}
+          rangeLabel={formatSelectionRange(selection)}
+          onCopy={opts.onCopy}
+          onToggleMd={opts.onToggleMd}
+          onSave={opts.onSave}
+          onInsertPath={opts.onInsertPath}
+          onSendSelection={opts.onSendSelection}
+        />
+      )}
     </div>
   );
 }

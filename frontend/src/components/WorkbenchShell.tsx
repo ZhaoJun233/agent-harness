@@ -1,3 +1,4 @@
+import { resolveStartAllSlotIds } from "../hooks/terminalSplitLayout";
 import type { useHarnessActions } from "../hooks/useHarnessActions";
 import type { HarnessStateResult } from "../hooks/useHarnessState";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
@@ -8,14 +9,10 @@ import type { WorkbenchSessionPrefs } from "../hooks/useWorkbenchSessionPrefs";
 import { useWorkspaceNavigation } from "../hooks/useWorkspaceNavigation";
 import type { DiffDrawerTarget } from "../hooks/useWorktreeDiff";
 import type { AgentSlotState } from "../types/protocol";
-import { PreviewBrowserTab } from "./PreviewBrowserTab";
-import { RightInspectorPanel } from "./RightInspectorPanel";
-import { TerminalWorkspace } from "./TerminalWorkspace";
 import { Toolbar } from "./Toolbar";
+import { WorkbenchMainArea } from "./WorkbenchMainArea";
 import { WorkbenchModals } from "./WorkbenchModals";
 import { useWorkspaceClosePrompt } from "./WorkspaceClosePrompt";
-import { WorkspaceFilesTab } from "./WorkspaceFilesTab";
-import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
 export interface WorkbenchShellProps {
   readonly state: HarnessStateResult;
@@ -28,6 +25,7 @@ export interface WorkbenchShellProps {
   readonly onSetAlias: (agentId: string, name: string, targetRepoRoot?: string | null) => void;
   readonly onClearAlias: (agentId: string, targetRepoRoot?: string | null) => void;
   readonly visibleSlots: readonly AgentSlotState[];
+  readonly openSlotIds?: readonly string[];
   readonly minPaneCount: number;
   readonly effectivePaneCount: number;
   readonly diffTarget: DiffDrawerTarget | null;
@@ -53,6 +51,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     },
     prefs.revealAgent,
   );
+  const openSlotIds = props.openSlotIds ?? visibleSlots.map((slot) => slot.agent_id);
   const ctrl = useWorkbenchControllers({
     navigation,
     state,
@@ -61,6 +60,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     theme,
     layout,
     visibleSlots,
+    openSlotIds,
     onSetAlias: props.onSetAlias,
   });
 
@@ -95,24 +95,32 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         openingWorkspace={actions.isBusy("open-workspace")}
         stoppingOrchestrator={actions.isScopedBusy("orchestrator-stop")}
         sidebarOpen={ctrl.effectiveSidebarOpen}
+        terminalOpen={layout.prefs.terminalOpen}
         rightPanelOpen={layout.prefs.rightPanelOpen}
         theme={theme}
+        onResetLayout={ctrl.pane.resetLayout}
         onToggleSidebar={ctrl.toggleSidebar}
+        onToggleTerminal={ctrl.toggleTerminal}
         onToggleRightPanel={ctrl.toggleRightPanel}
         onSelectPreset={prefs.selectPreset}
         onCustomCmdChange={prefs.setCustomCmd}
         onPaneCountChange={(next) => {
           navigation.cancel();
-          prefs.setPaneCount(Math.max(next, props.minPaneCount));
+          const bounded = Math.max(next, props.minPaneCount);
+          prefs.setPaneCount(bounded);
+          ctrl.pane.setRepoPaneCount(state.workspace?.repo_root ?? null, bounded);
         }}
         onAutoFixChange={prefs.setAutoFix}
         onFocusWorkspace={(wsId) => navigation.navigate(wsId)}
-        onFocusApproval={(wsId) => navigation.navigate(wsId, "approval")}
+        onFocusApproval={(wsId) => {
+          ctrl.pane.openTerminalCanvas();
+          navigation.navigate(wsId, "approval");
+        }}
         onOpenWorkspace={(root) => void openWorkspace(root)}
         onOpenPicker={() => prefs.setPickerOpen(true)}
         onStartAll={() =>
           void actions.startOrchestrator(
-            SLOT_IDS.slice(0, prefs.paneCount),
+            resolveStartAllSlotIds(openSlotIds),
             prefs.selectedPreset,
             prefs.customCmd,
             ctrl.effectiveAutoFix,
@@ -121,120 +129,33 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         onStopAll={() => void actions.stopOrchestrator()}
       />
 
-      <main className="flex min-h-0 flex-1 overflow-hidden">
-        <WorkspaceSidebar
-          layout={layout}
-          forceCollapsed={ctrl.wideInspector}
-          workspaceOrder={state.workspaceOrder}
-          workspacesById={state.workspacesById}
-          activeWorkspaceId={state.activeWorkspaceId}
-          recentWorkspaces={state.recentWorkspaces}
-          defaultPreset={prefs.selectedPreset}
-          slots={visibleSlots}
-          tasks={state.tasks}
-          aliases={aliases}
-          aliasesByRepo={props.aliasesByRepo}
-          focusedAgentId={prefs.focusedAgentId}
-          renamingAgentId={
-            prefs.renameTarget?.surface === "sidebar" ? prefs.renameTarget.agentId : null
-          }
-          busyKeys={actions.busyKeys}
-          presetReady={ctrl.presetReady}
-          openingWorkspace={actions.isBusy("open-workspace")}
-          onFocusWorkspace={(wsId) => navigation.navigate(wsId)}
-          onCloseWorkspace={close.request}
-          onOpenWorkspace={(root) => void openWorkspace(root)}
-          onOpenPicker={() => prefs.setPickerOpen(true)}
-          onFocusAgent={ctrl.focusWorkspaceAgent}
-          onStartRename={ctrl.startWorkspaceRename}
-          onCommitRename={ctrl.commitRename}
-          onCancelRename={prefs.cancelRename}
-          onResetAlias={props.onClearAlias}
-          onBrowseFiles={(wsId, slot) => ctrl.openAgentTab("files", slot, wsId)}
-          onInspectDiff={(wsId, slot) => ctrl.openAgentTab("diff", slot, wsId)}
-          onStartAgent={ctrl.startWorkspaceAgent}
-          onKillAgent={(wsId, id) => void actions.killAgent(id, wsId)}
-          onNewTask={() => prefs.setTaskFormMode({ kind: "create" })}
-          onDeleteTask={(id) => void actions.deleteTask(id)}
-          onRetryTask={(task) => prefs.setTaskFormMode({ kind: "retry", task })}
-          onInspectTask={ctrl.openTaskTab}
-          onMenuOpenChange={ctrl.setContextMenuOpen}
-        />
-
-        <TerminalWorkspace
-          activeWorkspaceId={state.activeWorkspaceId}
-          workspaceOrder={state.workspaceOrder}
-          workspacesById={state.workspacesById}
-          slots={visibleSlots}
-          aliases={aliases}
-          aliasesByRepo={props.aliasesByRepo}
-          layout={layout}
-          focusedAgentId={prefs.focusedAgentId}
-          expandedAgentId={prefs.expandedAgentId}
-          renamingAgentId={
-            prefs.renameTarget?.surface === "terminal" ? prefs.renameTarget.agentId : null
-          }
-          busyKeys={actions.busyKeys}
-          canStartManual={ctrl.canStartManual}
-          xtermTheme={theme.xtermTheme}
-          onFocusAgent={(id) => {
-            navigation.cancel();
-            prefs.setFocusedAgentId(id);
-          }}
-          onToggleExpandPane={(id) => {
-            navigation.cancel();
-            prefs.toggleExpandPane(id);
-          }}
-          onStartRename={(id) => prefs.startRename(id, "terminal")}
-          onCommitRename={ctrl.commitRename}
-          onCancelRename={prefs.cancelRename}
-          onRegisterWriter={prefs.registerWriter}
-          onStartManual={ctrl.startManual}
-          onKill={(id) => void actions.killAgent(id)}
-          onInspect={(slot) => ctrl.openAgentTab("diff", slot)}
-        />
-
-        <RightInspectorPanel
-          open={layout.prefs.rightPanelOpen}
-          width={ctrl.effectiveRightPanelWidth}
-          activeTab={layout.prefs.activeInspectorTab}
-          workspaceId={state.activeWorkspaceId}
-          target={props.diffTarget}
-          targetBranch={state.workspace?.branch ?? null}
-          aliases={aliases}
-          wideView={ctrl.wideInspector}
-          filesTabContent={
-            <WorkspaceFilesTab
-              files={ctrl.workspaceFiles}
-              editor={ctrl.codeEditor}
-              slots={visibleSlots}
-              tasks={state.tasks}
-              aliases={aliases}
-              compact={ctrl.effectiveRightPanelWidth < 520}
-              onInsertToTerminal={prefs.insertPathToTerminal}
-              onInsertSnippetToTerminal={prefs.insertSnippetToTerminal}
-            />
-          }
-          previewTabContent={
-            <PreviewBrowserTab
-              preview={ctrl.previewSession}
-              hasWorkspace={state.activeWorkspaceId !== null}
-              focusedTerminalRunning={ctrl.focusedTerminalRunning}
-              onInsertSnippetToTerminal={prefs.insertSnippetToTerminal}
-              onCreateDesignTask={ctrl.openDesignTask}
-            />
-          }
-          onChangeWidth={ctrl.changeRightPanelWidth}
-          onChangeTab={(tab) => layout.patchPrefs((prev) => ({ ...prev, activeInspectorTab: tab }))}
-          onToggleWideView={ctrl.toggleWideInspector}
-          onInsertSnippetToTerminal={prefs.insertSnippetToTerminal}
-          onClose={ctrl.closeRightPanel}
-          onMutated={state.refreshAll}
-        />
-      </main>
+      <WorkbenchMainArea
+        state={state}
+        actions={actions}
+        prefs={prefs}
+        theme={theme}
+        layout={layout}
+        ctrl={ctrl}
+        navigation={navigation}
+        aliases={aliases}
+        aliasesByRepo={props.aliasesByRepo}
+        visibleSlots={visibleSlots}
+        openSlotIds={openSlotIds}
+        diffTarget={props.diffTarget}
+        onClearAlias={props.onClearAlias}
+        onOpenWorkspace={openWorkspace}
+        onRequestCloseWorkspace={close.request}
+      />
 
       <WorkbenchModals
-        onShowApproval={canReveal ? navigation.showApproval : undefined}
+        onShowApproval={
+          canReveal
+            ? () => {
+                ctrl.pane.openTerminalCanvas();
+                navigation.showApproval();
+              }
+            : undefined
+        }
         approvalSlotVisible={visibleSlots.some((s) => s.agent_id === approvalAgent)}
         state={state}
         actions={{ ...actions, openWorkspace }}

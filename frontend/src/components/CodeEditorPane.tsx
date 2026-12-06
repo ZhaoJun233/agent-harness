@@ -4,8 +4,9 @@ import { formatAgentWithId } from "../hooks/useAgentAliases";
 import type { CodeEditorHandle } from "../hooks/useCodeEditor";
 import type { AgentSlotState } from "../types/protocol";
 import { formatCodeSelectionRef } from "../types/shellPath";
-import { EditorBanners, EditorHeaderBar } from "./CodeEditorChrome";
+import { EditorHeaderBar, type EditorScopeControl } from "./CodeEditorChrome";
 import type { EditorSelectionInfo } from "./CodeMirrorSurface";
+import { EditorBanners } from "./EditorBanners";
 import { EditorTabBar } from "./EditorTabBar";
 import { LockIcon } from "./Icons";
 import { MarkdownPreviewView } from "./MarkdownPreviewView";
@@ -21,6 +22,8 @@ export interface CodeEditorPaneProps {
   readonly editor: CodeEditorHandle;
   readonly slots: readonly AgentSlotState[];
   readonly aliases: Readonly<Record<string, string>>;
+  readonly scopeControl?: EditorScopeControl;
+  readonly closeActiveSignal?: number;
   readonly onInsertToTerminal?: (relPath: string) => void;
   readonly onInsertSnippetToTerminal?: (token: string) => void;
 }
@@ -103,10 +106,24 @@ export function CodeEditorPane(props: CodeEditorPaneProps) {
   );
 }
 
+function resolveRunningAgentLabel(
+  tab: EditorTab | null,
+  slots: readonly AgentSlotState[],
+  aliases: Readonly<Record<string, string>>,
+): string | null {
+  if (!tab?.worktreeId) return null;
+  const slot = slots.find(
+    (s) => s.worktree_id === tab.worktreeId && ACTIVE_WT_STATUSES.has(s.status),
+  );
+  return slot ? formatAgentWithId(slot.agent_id, aliases) : null;
+}
+
 function ScopedEditorPane({
   editor,
   slots,
   aliases,
+  scopeControl,
+  closeActiveSignal,
   onInsertToTerminal,
   onInsertSnippetToTerminal,
 }: CodeEditorPaneProps) {
@@ -114,11 +131,18 @@ function ScopedEditorPane({
   const [mdPreview, setMdPreview] = useState(false);
   const [selection, setSelection] = useState<EditorSelectionInfo | null>(null);
   const tab = editor.activeTab;
+  const runningAgentLabel = resolveRunningAgentLabel(tab, slots, aliases);
 
-  const runningSlot = tab?.worktreeId
-    ? slots.find((s) => s.worktree_id === tab.worktreeId && ACTIVE_WT_STATUSES.has(s.status))
-    : undefined;
-  const runningAgentLabel = runningSlot ? formatAgentWithId(runningSlot.agent_id, aliases) : null;
+  const copyRelPath = (): void => {
+    if (!tab) return;
+    void navigator.clipboard
+      ?.writeText(tab.relPath)
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1200);
+      })
+      .catch(() => {});
+  };
 
   const sendSelection = (): void => {
     if (!tab || !selection || !onInsertSnippetToTerminal) return;
@@ -131,14 +155,37 @@ function ScopedEditorPane({
     if (token) onInsertSnippetToTerminal(token);
   };
 
+  const isMarkdown = Boolean(
+    tab && (tab.languageHint === "markdown" || tab.relPath.toLowerCase().endsWith(".md")),
+  );
+  const onInsertPath =
+    tab && onInsertToTerminal ? () => onInsertToTerminal(tab.relPath) : undefined;
+  const onSendSelection = selection && onInsertSnippetToTerminal ? sendSelection : undefined;
+
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
       <EditorTabBar
         tabs={editor.tabs}
         activeTabKey={editor.activeTabKey}
+        closeActiveSignal={closeActiveSignal}
         onSelectTab={editor.selectTab}
         onCloseTab={editor.closeTab}
+        onCloseTabs={editor.closeTabs}
       />
+      {(tab !== null || scopeControl !== undefined) && (
+        <EditorHeaderBar
+          tab={tab}
+          scopeControl={scopeControl}
+          copied={copied}
+          mdPreview={mdPreview}
+          selection={selection}
+          onCopy={copyRelPath}
+          onToggleMd={() => setMdPreview((prev) => !prev)}
+          onSave={() => tab && void editor.saveTab(tab.key, false)}
+          onInsertPath={onInsertPath}
+          onSendSelection={onSendSelection}
+        />
+      )}
       {editor.error && (
         <div className="border-b border-rose-500/30 bg-[var(--cta-danger-bg)] px-3 py-1 text-2xs text-[var(--state-danger)]">
           {editor.error}
@@ -158,31 +205,10 @@ function ScopedEditorPane({
             onReload={() => void editor.reloadTab(tab.key)}
             onForceSave={() => void editor.saveTab(tab.key, true)}
           />
-          <EditorHeaderBar
-            tab={tab}
-            copied={copied}
-            mdPreview={mdPreview}
-            selection={selection}
-            onCopy={() => {
-              void navigator.clipboard
-                ?.writeText(tab.relPath)
-                .then(() => {
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1200);
-                })
-                .catch(() => {});
-            }}
-            onToggleMd={() => setMdPreview((prev) => !prev)}
-            onSave={() => void editor.saveTab(tab.key, false)}
-            onInsertPath={onInsertToTerminal ? () => onInsertToTerminal(tab.relPath) : undefined}
-            onSendSelection={selection && onInsertSnippetToTerminal ? sendSelection : undefined}
-          />
           <EditorBody
             tab={tab}
             closing={editor.closing}
-            isMarkdown={
-              tab.languageHint === "markdown" || tab.relPath.toLowerCase().endsWith(".md")
-            }
+            isMarkdown={isMarkdown}
             mdPreview={mdPreview}
             onChange={(next) => editor.updateDraft(tab.key, next)}
             onSave={() => void editor.saveTab(tab.key, false)}

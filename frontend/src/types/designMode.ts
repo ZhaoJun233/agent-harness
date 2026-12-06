@@ -39,7 +39,7 @@ export function parseBridgeMessage(
   return null;
 }
 
-export type PreviewViewportPreset = "desktop" | "tablet" | "mobile";
+export type PreviewViewportPreset = "desktop" | "tablet" | "mobile" | "free";
 
 export interface PreviewViewportPresetMeta {
   readonly id: PreviewViewportPreset;
@@ -52,6 +52,7 @@ export const PREVIEW_VIEWPORT_PRESETS: readonly PreviewViewportPresetMeta[] = [
   { id: "desktop", label: "桌面", width: null, height: null },
   { id: "tablet", label: "平板", width: 768, height: 1024 },
   { id: "mobile", label: "手机", width: 390, height: 844 },
+  { id: "free", label: "自由", width: 1024, height: 720 },
 ];
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);

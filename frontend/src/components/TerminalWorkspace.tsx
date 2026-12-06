@@ -1,18 +1,22 @@
 import type { ITheme } from "@xterm/xterm";
 import { useEffect, useState } from "react";
 import {
-  type MountedTerminalEntry,
   reconcileMountedTerminalKeys,
   resolveMountedEntries,
   sameTerminalKeyList,
 } from "../hooks/terminalKeepAlive";
-import { resolveAgentDisplayName } from "../hooks/useAgentAliases";
+import { resolveRepoLayoutPrefs, SPLIT_RATIO_DEFAULT } from "../hooks/terminalSplitLayout";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
-import { clampTerminalFontSize, isSlotVisibleInWorkspace } from "../hooks/useWorkbenchLayout";
+import {
+  clampTerminalFontSize,
+  isSlotBusy,
+  isSlotVisibleInWorkspace,
+  SLOT_IDS,
+} from "../hooks/useWorkbenchLayout";
 import type { AgentSlotState } from "../types/protocol";
-import { makeBusyKey, type WorkspaceSlice } from "../types/workspaces";
+import type { WorkspaceSlice } from "../types/workspaces";
 import { SlotTabBar } from "./SlotTabBar";
-import { TerminalPane } from "./TerminalPane";
+import { TerminalSplitGrid } from "./TerminalSplitGrid";
 
 export { reconcileMountedTerminalKeys };
 
@@ -20,6 +24,8 @@ const NARROW_WIDTH_BREAKPOINT = 1120;
 
 export interface TerminalWorkspaceProps {
   readonly activeWorkspaceId: string | null;
+  readonly activeRepoRoot?: string | null;
+  readonly openSlotIds?: readonly string[];
   readonly workspaceOrder?: readonly string[];
   readonly workspacesById?: Readonly<Record<string, WorkspaceSlice>>;
   readonly slots: readonly AgentSlotState[];
@@ -41,93 +47,9 @@ export interface TerminalWorkspaceProps {
   readonly onStartManual: (agentId: string) => void;
   readonly onKill: (agentId: string) => void;
   readonly onInspect: (slot: AgentSlotState) => void;
-}
-
-function resolveEntryAliases(
-  inActiveWorkspace: boolean,
-  workspaceId: string,
-  activeAliases: Readonly<Record<string, string>>,
-  workspacesById: Readonly<Record<string, WorkspaceSlice>>,
-  aliasesByRepo: Readonly<Record<string, Readonly<Record<string, string>>>>,
-): Readonly<Record<string, string>> {
-  if (inActiveWorkspace) return activeAliases;
-  const repo = workspacesById[workspaceId]?.summary.repo_root;
-  if (!repo || !Object.hasOwn(aliasesByRepo, repo)) return {};
-  return aliasesByRepo[repo] ?? {};
-}
-
-function MountedPaneWrapper(opts: {
-  readonly entry: MountedTerminalEntry;
-  readonly props: TerminalWorkspaceProps;
-  readonly isNarrow: boolean;
-}) {
-  const { entry, props, isNarrow } = opts;
-  const { workspaceId, slot } = entry;
-  const {
-    activeWorkspaceId,
-    workspacesById = {},
-    aliases,
-    aliasesByRepo = {},
-    layout,
-    focusedAgentId,
-    expandedAgentId,
-  } = props;
-  const inActive = workspaceId === activeWorkspaceId;
-  const isVisible =
-    inActive &&
-    props.slots.some((visible) => visible.agent_id === slot.agent_id) &&
-    isSlotVisibleInWorkspace(slot.agent_id, {
-      viewMode: layout.prefs.viewMode,
-      expandedAgentId,
-      focusedAgentId,
-      forceTabs: isNarrow,
-    });
-  const slotAliases = resolveEntryAliases(
-    inActive,
-    workspaceId,
-    aliases,
-    workspacesById,
-    aliasesByRepo,
-  );
-  const hasAlias = Boolean(slotAliases[slot.agent_id]);
-  const displayName = resolveAgentDisplayName(slot.agent_id, slotAliases);
-  const busy =
-    props.busyKeys.has(makeBusyKey(workspaceId, `start-${slot.agent_id}`)) ||
-    props.busyKeys.has(makeBusyKey(workspaceId, `kill-${slot.agent_id}`));
-
-  return (
-    <div
-      data-workspace-id={workspaceId}
-      data-slot-id={slot.agent_id}
-      ref={(el) => {
-        if (el) el.inert = !isVisible;
-      }}
-      className={isVisible ? "flex h-full min-h-0 w-full flex-col" : "hidden"}
-    >
-      <TerminalPane
-        workspaceId={workspaceId}
-        slot={slot}
-        displayName={displayName}
-        isAlias={hasAlias}
-        isFocused={inActive && focusedAgentId === slot.agent_id}
-        isExpanded={inActive && expandedAgentId === slot.agent_id}
-        editing={inActive && props.renamingAgentId === slot.agent_id}
-        busy={busy}
-        canStart={props.canStartManual}
-        xtermTheme={props.xtermTheme}
-        fontSize={layout.prefs.terminalFontSize}
-        onFocus={props.onFocusAgent}
-        onToggleExpand={props.onToggleExpandPane}
-        onStartRename={props.onStartRename}
-        onCommitRename={props.onCommitRename}
-        onCancelRename={props.onCancelRename}
-        onRegisterWriter={props.onRegisterWriter}
-        onStartManual={props.onStartManual}
-        onKill={props.onKill}
-        onInspect={props.onInspect}
-      />
-    </div>
-  );
+  readonly onAddSlot?: (agentId?: string) => void;
+  readonly onHideSlot?: (agentId: string) => void;
+  readonly onKillAndCloseSlot?: (agentId: string) => void;
 }
 
 export function TerminalWorkspace(props: TerminalWorkspaceProps) {
@@ -137,14 +59,16 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
     workspacesById = {},
     slots,
     aliases,
+    aliasesByRepo = {},
     layout,
     focusedAgentId,
     expandedAgentId,
   } = props;
-  const { prefs, patchPrefs } = layout;
+  const { prefs, patchPrefs, patchRepoPrefs } = layout;
   const [isNarrow, setIsNarrow] = useState(
     () => typeof window !== "undefined" && window.innerWidth < NARROW_WIDTH_BREAKPOINT,
   );
+  const [closePromptAgentId, setClosePromptAgentId] = useState<string | null>(null);
   const [mountedKeys, setMountedKeys] = useState<readonly string[]>(() =>
     reconcileMountedTerminalKeys([], workspaceOrder, activeWorkspaceId, slots, workspacesById),
   );
@@ -162,17 +86,59 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
     slots,
     workspacesById,
   );
-
   useEffect(() => {
-    if (!sameTerminalKeyList(mountedKeys, effectiveKeys)) {
-      setMountedKeys(effectiveKeys);
-    }
+    if (!sameTerminalKeyList(mountedKeys, effectiveKeys)) setMountedKeys(effectiveKeys);
   }, [effectiveKeys, mountedKeys]);
 
+  const activeRepoRoot =
+    props.activeRepoRoot ??
+    (activeWorkspaceId ? (workspacesById[activeWorkspaceId]?.summary.repo_root ?? null) : null);
+  const targetRepo = activeRepoRoot ?? activeWorkspaceId ?? "__default__";
+  const repoPrefs = resolveRepoLayoutPrefs(prefs.byRepo, activeRepoRoot, slots.length || 2);
+  const openSlotSet = new Set(props.openSlotIds ?? repoPrefs.openSlotIds);
+  const closedSlotIds = SLOT_IDS.filter((id) => !openSlotSet.has(id));
+
+  const visibleSlotIds = slots
+    .filter((slot) =>
+      isSlotVisibleInWorkspace(slot.agent_id, {
+        viewMode: prefs.viewMode,
+        expandedAgentId,
+        focusedAgentId,
+        forceTabs: isNarrow,
+      }),
+    )
+    .map((slot) => slot.agent_id);
+
+  useEffect(() => {
+    if (!closePromptAgentId) return;
+    const match = slots.find((s) => s.agent_id === closePromptAgentId);
+    if (!match || !isSlotBusy(match) || !visibleSlotIds.includes(closePromptAgentId)) {
+      setClosePromptAgentId(null);
+    }
+  }, [closePromptAgentId, slots, visibleSlotIds]);
+
+  const hideSlotDirect = (agentId: string): void => {
+    if (props.onHideSlot) {
+      props.onHideSlot(agentId);
+      return;
+    }
+    const next = repoPrefs.openSlotIds.filter((id) => id !== agentId);
+    if (next.length === 0) patchPrefs((prev) => ({ ...prev, terminalOpen: false }));
+    else patchRepoPrefs(targetRepo, { openSlotIds: next });
+  };
+
+  const handleRequestCloseSlot = (agentId: string): void => {
+    const slot = slots.find((s) => s.agent_id === agentId);
+    if (slot && isSlotBusy(slot)) {
+      props.onFocusAgent(agentId);
+      setClosePromptAgentId(agentId);
+      return;
+    }
+    setClosePromptAgentId(null);
+    hideSlotDirect(agentId);
+  };
+
   const entries = resolveMountedEntries(effectiveKeys, activeWorkspaceId, slots, workspacesById);
-  const isSingleVisible =
-    isNarrow || prefs.viewMode === "tabs" || expandedAgentId !== null || slots.length <= 1;
-  const gridClass = isSingleVisible ? "grid-cols-1 grid-rows-1" : "grid-cols-2 auto-rows-fr";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
@@ -183,12 +149,31 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
         viewMode={prefs.viewMode}
         isNarrow={isNarrow}
         fontSize={prefs.terminalFontSize}
+        closedSlotIds={closedSlotIds}
+        splitDirection={repoPrefs.splitDirection}
+        threePaneLayout={repoPrefs.threePaneLayout}
+        visiblePaneCount={visibleSlotIds.length}
         onSelectSlot={props.onFocusAgent}
+        onAddSlot={
+          props.onAddSlot ??
+          (() => {
+            const candidate = closedSlotIds[0];
+            if (candidate) patchRepoPrefs(targetRepo, { openSlotIds: [...openSlotSet, candidate] });
+          })
+        }
+        onCloseSlot={handleRequestCloseSlot}
+        onToggleSplitDirection={() =>
+          patchRepoPrefs(targetRepo, {
+            splitDirection: repoPrefs.splitDirection === "vertical" ? "horizontal" : "vertical",
+          })
+        }
+        onToggleThreePaneLayout={() =>
+          patchRepoPrefs(targetRepo, {
+            threePaneLayout: repoPrefs.threePaneLayout === "top-main" ? "left-main" : "top-main",
+          })
+        }
         onToggleViewMode={() =>
-          patchPrefs((prev) => ({
-            ...prev,
-            viewMode: prev.viewMode === "tabs" ? "grid" : "tabs",
-          }))
+          patchPrefs((prev) => ({ ...prev, viewMode: prev.viewMode === "tabs" ? "grid" : "tabs" }))
         }
         onFontSizeDelta={(delta) =>
           patchPrefs((prev) => ({
@@ -198,11 +183,55 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
         }
       />
 
-      <div className={`grid min-h-0 flex-1 gap-2 p-2 ${gridClass}`}>
-        {entries.map((entry) => (
-          <MountedPaneWrapper key={entry.key} entry={entry} props={props} isNarrow={isNarrow} />
-        ))}
-      </div>
+      <TerminalSplitGrid
+        entries={entries}
+        visibleSlotIds={visibleSlotIds}
+        activeWorkspaceId={activeWorkspaceId}
+        workspacesById={workspacesById}
+        aliases={aliases}
+        aliasesByRepo={aliasesByRepo}
+        repoPrefs={repoPrefs}
+        focusedAgentId={focusedAgentId}
+        expandedAgentId={expandedAgentId}
+        renamingAgentId={props.renamingAgentId}
+        busyKeys={props.busyKeys}
+        canStartManual={props.canStartManual}
+        xtermTheme={props.xtermTheme}
+        fontSize={prefs.terminalFontSize}
+        closePromptAgentId={closePromptAgentId}
+        onFocusAgent={props.onFocusAgent}
+        onToggleExpandPane={props.onToggleExpandPane}
+        onStartRename={props.onStartRename}
+        onCommitRename={props.onCommitRename}
+        onCancelRename={props.onCancelRename}
+        onRegisterWriter={props.onRegisterWriter}
+        onStartManual={props.onStartManual}
+        onKill={props.onKill}
+        onInspect={props.onInspect}
+        onRequestCloseSlot={handleRequestCloseSlot}
+        onConfirmHideSlot={(id) => {
+          setClosePromptAgentId(null);
+          hideSlotDirect(id);
+        }}
+        onConfirmKillSlot={(id) => {
+          setClosePromptAgentId(null);
+          if (props.onKillAndCloseSlot) props.onKillAndCloseSlot(id);
+          else {
+            props.onKill(id);
+            hideSlotDirect(id);
+          }
+        }}
+        onCancelClosePrompt={() => setClosePromptAgentId(null)}
+        onCommitRatio={(axis, ratio) =>
+          patchRepoPrefs(targetRepo, axis === "col" ? { colRatio: ratio } : { rowRatio: ratio })
+        }
+        onResetRatio={(axis) =>
+          patchRepoPrefs(
+            targetRepo,
+            axis === "col" ? { colRatio: SPLIT_RATIO_DEFAULT } : { rowRatio: SPLIT_RATIO_DEFAULT },
+          )
+        }
+      />
     </div>
   );
 }

@@ -1,9 +1,18 @@
+import { useState } from "react";
+import { FILE_TREE_SNAP_COLLAPSE_PX } from "../hooks/inspectorTabLayout";
+import {
+  FILE_TREE_DEFAULT_WIDTH,
+  FILE_TREE_MAX_WIDTH,
+  FILE_TREE_MIN_WIDTH,
+} from "../hooks/layoutPrefsSchema";
 import { formatAgentWithId } from "../hooks/useAgentAliases";
 import type { CodeEditorHandle } from "../hooks/useCodeEditor";
+import { useSplitResize } from "../hooks/useSplitResize";
 import type { WorkspaceFilesHandle } from "../hooks/useWorkspaceFiles";
 import type { AgentSlotState, TaskSpec } from "../types/protocol";
+import type { EditorScopeControl } from "./CodeEditorChrome";
 import { CodeEditorPane } from "./CodeEditorPane";
-import { RefreshIcon } from "./Icons";
+import { SplitSash } from "./SplitSash";
 import { WorkspaceFileTree } from "./WorkspaceFileTree";
 
 export interface WorkspaceFilesTabProps {
@@ -13,6 +22,13 @@ export interface WorkspaceFilesTabProps {
   readonly tasks?: readonly TaskSpec[];
   readonly aliases: Readonly<Record<string, string>>;
   readonly compact?: boolean;
+  readonly fileTreeOpen?: boolean;
+  readonly fileTreeWidth?: number;
+  readonly closeActiveEditorTabSeq?: number;
+  readonly onToggleFileTree?: () => void;
+  readonly onCommitFileTreeWidth?: (width: number) => void;
+  readonly onCollapseFileTree?: () => void;
+  readonly onResetFileTreeWidth?: () => void;
   readonly onInsertToTerminal: (relPath: string) => void;
   readonly onInsertSnippetToTerminal?: (token: string) => void;
 }
@@ -35,82 +51,116 @@ function buildWorktreeOptions(
   for (const task of tasks) {
     if (!task.worktree_id || seen.has(task.worktree_id)) continue;
     seen.add(task.worktree_id);
-    items.push({
-      id: task.worktree_id,
-      label: `${task.title} · harness/${task.worktree_id}`,
-    });
+    items.push({ id: task.worktree_id, label: `${task.title} · harness/${task.worktree_id}` });
   }
   return items;
 }
 
-export function WorkspaceFilesTab({
+function FilesTreeSection({
   files,
   editor,
-  slots,
-  tasks = [],
-  aliases,
-  compact = false,
-  onInsertToTerminal,
-  onInsertSnippetToTerminal,
-}: WorkspaceFilesTabProps) {
-  const worktreeOptions = buildWorktreeOptions(slots, tasks, aliases);
+  compact,
+  activeTreeWidth,
+  selectedTreePath,
+  treeResize,
+}: {
+  readonly files: WorkspaceFilesHandle;
+  readonly editor: CodeEditorHandle;
+  readonly compact: boolean;
+  readonly activeTreeWidth: number;
+  readonly selectedTreePath: string | null;
+  readonly treeResize: ReturnType<typeof useSplitResize>;
+}) {
+  return (
+    <>
+      <WorkspaceFileTree
+        entriesByDir={files.entriesByDir}
+        expandedDirs={files.expandedDirs}
+        selectedRelPath={selectedTreePath}
+        loading={files.treeLoading}
+        compact={compact}
+        width={activeTreeWidth}
+        hasExternalSash={!compact}
+        onToggleDir={files.toggleDir}
+        onSelectFile={(rel) => void editor.openFile(rel, files.sourceWorktreeId)}
+      />
+      {!compact && (
+        <SplitSash
+          axis="col"
+          label="调整文件树宽度"
+          valueNow={activeTreeWidth}
+          valueMin={FILE_TREE_MIN_WIDTH}
+          valueMax={FILE_TREE_MAX_WIDTH}
+          valueText={`${activeTreeWidth} px`}
+          dragging={treeResize.dragging}
+          snappedCollapsed={treeResize.snappedCollapsed}
+          badgeText={treeResize.snappedCollapsed ? "松手折叠" : `${activeTreeWidth} px`}
+          onPointerDown={treeResize.handlePointerDown}
+          onDoubleClick={treeResize.handleDoubleClick}
+          onKeyDown={treeResize.handleKeyDown}
+        />
+      )}
+    </>
+  );
+}
+
+export function WorkspaceFilesTab(props: WorkspaceFilesTabProps) {
+  const { files, editor, slots, tasks = [], aliases, compact = false } = props;
+  const [localOpen, setLocalOpen] = useState(true);
+  const [localWidth, setLocalWidth] = useState(FILE_TREE_DEFAULT_WIDTH);
+  const effectiveOpen = props.fileTreeOpen ?? localOpen;
+  const width = props.fileTreeWidth ?? localWidth;
+
+  const treeResize = useSplitResize({
+    axis: "col",
+    value: width,
+    min: FILE_TREE_MIN_WIDTH,
+    max: FILE_TREE_MAX_WIDTH,
+    snapCollapseThreshold: FILE_TREE_SNAP_COLLAPSE_PX,
+    onCommit: props.onCommitFileTreeWidth ?? ((w: number) => setLocalWidth(w)),
+    onSnapCollapse: props.onCollapseFileTree ?? (() => setLocalOpen(false)),
+    onReset: props.onResetFileTreeWidth ?? (() => setLocalWidth(FILE_TREE_DEFAULT_WIDTH)),
+  });
+  const activeTreeWidth = treeResize.liveValue ?? width;
   const selectedTreePath =
-    editor.activeTab && editor.activeTab.worktreeId === files.sourceWorktreeId
-      ? editor.activeTab.relPath
-      : null;
+    editor.activeTab?.worktreeId === files.sourceWorktreeId ? editor.activeTab.relPath : null;
+
+  const scopeControl: EditorScopeControl = {
+    treeOpen: effectiveOpen,
+    sourceWorktreeId: files.sourceWorktreeId,
+    rootLabel: files.rootLabel,
+    worktreeOptions: buildWorktreeOptions(slots, tasks, aliases),
+    onToggleTree: props.onToggleFileTree ?? (() => setLocalOpen((v) => !v)),
+    onChangeSourceWorktreeId: files.setSourceWorktreeId,
+    onRefreshTree: files.refreshRoot,
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5">
-        <div className="flex min-w-0 items-center gap-2 text-2xs">
-          <span className="shrink-0 text-[var(--text-muted)]">查看范围</span>
-          <select
-            aria-label="切换文件预览源"
-            value={files.sourceWorktreeId ?? ""}
-            onChange={(e) => files.setSourceWorktreeId(e.target.value || null)}
-            className="max-w-52 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-2xs text-[var(--text-primary)]"
-          >
-            <option value="">主仓库（{files.rootLabel || "HEAD"}）</option>
-            {worktreeOptions.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <button
-          type="button"
-          title="刷新文件树"
-          onClick={files.refreshRoot}
-          className="rounded-md border border-[var(--border-subtle)] p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-        >
-          <RefreshIcon className="h-3 w-3" />
-        </button>
-      </div>
-
       {files.error && (
         <div className="border-b border-rose-500/30 bg-[var(--cta-danger-bg)] px-3 py-1 text-2xs text-[var(--state-danger)]">
           {files.error}
         </div>
       )}
-
       <div className={`flex min-h-0 flex-1 overflow-hidden ${compact ? "flex-col" : "flex-row"}`}>
-        <WorkspaceFileTree
-          entriesByDir={files.entriesByDir}
-          expandedDirs={files.expandedDirs}
-          selectedRelPath={selectedTreePath}
-          loading={files.treeLoading}
-          compact={compact}
-          onToggleDir={files.toggleDir}
-          onSelectFile={(rel) => void editor.openFile(rel, files.sourceWorktreeId)}
-        />
+        {effectiveOpen && (
+          <FilesTreeSection
+            files={files}
+            editor={editor}
+            compact={compact}
+            activeTreeWidth={activeTreeWidth}
+            selectedTreePath={selectedTreePath}
+            treeResize={treeResize}
+          />
+        )}
         <CodeEditorPane
           editor={editor}
           slots={slots}
           aliases={aliases}
-          onInsertToTerminal={onInsertToTerminal}
-          onInsertSnippetToTerminal={onInsertSnippetToTerminal}
+          scopeControl={scopeControl}
+          closeActiveSignal={props.closeActiveEditorTabSeq}
+          onInsertToTerminal={props.onInsertToTerminal}
+          onInsertSnippetToTerminal={props.onInsertSnippetToTerminal}
         />
       </div>
     </div>

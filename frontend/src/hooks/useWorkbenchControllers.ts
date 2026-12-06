@@ -1,23 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { AgentSlotState, DesignAssets, TaskSpec } from "../types/protocol";
+import type { AgentSlotState, DesignAssets } from "../types/protocol";
 import type { WorkspaceSummary } from "../types/workspaces";
 import { useCodeEditor } from "./useCodeEditor";
 import type { useHarnessActions } from "./useHarnessActions";
 import type { HarnessStateResult } from "./useHarnessState";
-import {
-  clampNumber,
-  computeEffectiveRightPanelMax,
-  type LayoutPreferencesHandle,
-  resolveEffectiveRightPanelWidth,
-  useViewportWidth,
-} from "./useLayoutPreferences";
+import { useInspectorPanelPrefs } from "./useInspectorPanelPrefs";
+import type { LayoutPreferencesHandle } from "./useLayoutPreferences";
 import { usePreviewSession } from "./usePreviewSession";
 import type { ThemePreferenceState } from "./useThemePreference";
 import { isSlotBusy } from "./useWorkbenchLayout";
+import { useWorkbenchPaneLayout } from "./useWorkbenchPaneLayout";
 import type { WorkbenchSessionPrefs } from "./useWorkbenchSessionPrefs";
 import { useWorkbenchShortcuts } from "./useWorkbenchShortcuts";
 import { useWorkspaceFiles } from "./useWorkspaceFiles";
 import type { useWorkspaceNavigation } from "./useWorkspaceNavigation";
+import { createWorkbenchSlotHandlers } from "./workbenchSlotActions";
 
 interface ControllerOptions {
   readonly navigation: ReturnType<typeof useWorkspaceNavigation>;
@@ -27,6 +24,7 @@ interface ControllerOptions {
   readonly theme: ThemePreferenceState;
   readonly layout: LayoutPreferencesHandle;
   readonly visibleSlots: readonly AgentSlotState[];
+  readonly openSlotIds?: readonly string[];
   readonly onSetAlias: (agentId: string, name: string, targetRepoRoot?: string | null) => void;
 }
 
@@ -41,12 +39,17 @@ function computeModalBusy(
 
 export function useWorkbenchControllers(opts: ControllerOptions) {
   const { state, actions, prefs, theme, layout, visibleSlots, onSetAlias, navigation } = opts;
+  const openSlotIds = opts.openSlotIds ?? visibleSlots.map((slot) => slot.agent_id);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
+  const [closeActiveEditorTabSeq, setCloseActiveEditorTabSeq] = useState(0);
   const currentRepo = state.workspace?.repo_root ?? null;
   const workspaceFiles = useWorkspaceFiles({
     workspaceId: state.activeWorkspaceId,
     repoRoot: currentRepo,
-    active: layout.prefs.rightPanelOpen && layout.prefs.activeInspectorTab === "files",
+    active:
+      layout.prefs.rightPanelOpen &&
+      layout.prefs.openInspectorTabs.includes("files") &&
+      layout.prefs.activeInspectorTab === "files",
   });
   const codeEditor = useCodeEditor({
     workspaceId: state.activeWorkspaceId,
@@ -59,7 +62,10 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   useEffect(() => () => state.setDirtyTabCount(0), [state.setDirtyTabCount]);
   const previewSession = usePreviewSession({
     workspaceId: state.activeWorkspaceId,
-    active: layout.prefs.rightPanelOpen && layout.prefs.activeInspectorTab === "preview",
+    active:
+      layout.prefs.rightPanelOpen &&
+      layout.prefs.openInspectorTabs.includes("preview") &&
+      layout.prefs.activeInspectorTab === "preview",
   });
   const openDesignTask = useCallback(
     (title: string, prompt: string, designAssets: DesignAssets): void => {
@@ -68,17 +74,11 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     },
     [prefs],
   );
-  const [wideInspector, setWideInspector] = useState(false);
-  const viewportWidth = useViewportWidth();
-  const toggleWideInspector = useCallback((): void => {
-    setWideInspector((prev) => !prev);
-  }, []);
-  const effectiveSidebarOpen = wideInspector ? false : layout.prefs.sidebarOpen;
-  const effectiveRightPanelWidth = resolveEffectiveRightPanelWidth(
-    viewportWidth,
-    wideInspector,
-    layout.prefs,
-  );
+  const pane = useWorkbenchPaneLayout(layout);
+  const inspectorPrefs = useInspectorPanelPrefs(layout, {
+    onClosePreview: () => void previewSession.disconnect(),
+    onClosedAll: pane.clearWideInspector,
+  });
 
   const workspaceSummaries = useMemo(
     (): readonly WorkspaceSummary[] =>
@@ -88,59 +88,47 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     [state.workspaceOrder, state.workspacesById],
   );
 
-  const toggleSidebar = useCallback((): void => {
-    if (wideInspector) {
-      setWideInspector(false);
-      layout.patchPrefs((prev) => ({ ...prev, sidebarOpen: true }));
-      return;
-    }
-    layout.patchPrefs((prev) => ({ ...prev, sidebarOpen: !prev.sidebarOpen }));
-  }, [layout, wideInspector]);
-
-  const toggleRightPanel = useCallback((): void => {
-    if (layout.prefs.rightPanelOpen) setWideInspector(false);
-    layout.patchPrefs((prev) => ({ ...prev, rightPanelOpen: !prev.rightPanelOpen }));
-  }, [layout]);
-
-  const changeRightPanelWidth = useCallback(
-    (nextWidth: number): void => {
-      setWideInspector(false);
-      layout.patchPrefs((prev) => {
-        const leftWidth = prev.sidebarOpen ? prev.sidebarWidth : 0;
-        const maxRight = computeEffectiveRightPanelMax(viewportWidth, leftWidth);
-        return {
-          ...prev,
-          rightPanelWidth: clampNumber(nextWidth, Math.min(320, maxRight), maxRight),
-        };
-      });
-    },
-    [layout, viewportWidth],
-  );
-
-  const closeRightPanel = useCallback((): void => {
-    setWideInspector(false);
-    layout.patchPrefs((prev) => ({ ...prev, rightPanelOpen: false }));
-  }, [layout]);
-
   useWorkbenchShortcuts({
     hasOpenContextMenu: contextMenuOpen,
     isRenaming: prefs.renameTarget !== null,
     hasSecurityModal: state.approvals.length > 0 || state.closeGuard.closeConfirmOpen,
     hasNonSecurityModal: prefs.taskFormMode !== null || prefs.pickerOpen,
     modalBusy: computeModalBusy(actions, state.activeWorkspaceId),
-    isRightPanelOpen: layout.prefs.rightPanelOpen,
-    onToggleSidebar: toggleSidebar,
-    onToggleRightPanel: toggleRightPanel,
+    hasDesignSelection: previewSession.selection !== null,
+    onToggleSidebar: pane.toggleSidebar,
+    onToggleTerminal: pane.toggleTerminal,
+    onToggleRightPanel: pane.toggleRightPanel,
+    onToggleMaximizeRegion: (region) => {
+      const target =
+        region === "inspector" && layout.prefs.rightPanelOpen
+          ? "inspector"
+          : layout.prefs.terminalOpen
+            ? "terminal"
+            : layout.prefs.rightPanelOpen
+              ? "inspector"
+              : null;
+      if (target) pane.toggleMaximizeRegion(target);
+    },
+    onCloseActiveEditorTab: () => {
+      if (
+        layout.prefs.rightPanelOpen &&
+        layout.prefs.openInspectorTabs.includes("files") &&
+        layout.prefs.activeInspectorTab === "files" &&
+        codeEditor.activeTab
+      ) {
+        setCloseActiveEditorTabSeq((seq) => seq + 1);
+      }
+    },
+    onClearDesignSelection: previewSession.clearSelection,
     onCycleTheme: theme.cycleTheme,
     onStartRenameFocused: () =>
-      prefs.startRename(prefs.focusedAgentId, effectiveSidebarOpen ? "sidebar" : "terminal"),
+      prefs.startRename(prefs.focusedAgentId, pane.effectiveSidebarOpen ? "sidebar" : "terminal"),
     onCloseContextMenu: () => setContextMenuOpen(false),
     onCancelRename: prefs.cancelRename,
     onCloseModals: () => {
       prefs.setTaskFormMode(null);
       prefs.setPickerOpen(false);
     },
-    onCloseRightPanel: closeRightPanel,
   });
 
   const selectedPresetInfo = state.presets.find((item) => item.preset_id === prefs.selectedPreset);
@@ -156,77 +144,33 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   const focusedSlot = visibleSlots.find((s) => s.agent_id === prefs.focusedAgentId);
   const focusedTerminalRunning = focusedSlot !== undefined && isSlotBusy(focusedSlot);
 
-  const focusWorkspaceAgent = (wsId: string, agentId: string): void => {
-    if (wsId === state.activeWorkspaceId) {
-      navigation.cancel();
-      prefs.setFocusedAgentId(agentId);
-      return;
-    }
-    navigation.navigate(wsId, () => prefs.revealAgent(agentId));
-  };
-  const startManual = (id: string) =>
-    void actions.startManualAgent(
-      id,
-      prefs.selectedPreset,
-      prefs.customCmd,
-      Boolean(state.workspace?.is_git_repo),
-    );
-  const startWorkspaceAgent = (wsId: string, id: string): void => {
-    const targetSlice = state.workspacesById[wsId];
-    const useWorktree = Boolean(targetSlice?.summary.is_git_repo);
-    void actions.startManualAgent(id, prefs.selectedPreset, prefs.customCmd, useWorktree, wsId);
-    if (wsId !== state.activeWorkspaceId) focusWorkspaceAgent(wsId, id);
-  };
-  const startWorkspaceRename = (wsId: string, agentId: string): void => {
-    if (wsId === state.activeWorkspaceId) {
-      navigation.cancel();
-      prefs.startRename(agentId, "sidebar");
-      return;
-    }
-    navigation.navigate(wsId, () => {
-      prefs.revealAgent(agentId);
-      prefs.startRename(agentId, "sidebar");
-    });
-  };
-  const commitRename = (agentId: string, nextName: string, targetRepoRoot?: string | null) => {
-    onSetAlias(agentId, nextName, targetRepoRoot);
-    prefs.cancelRename();
-  };
-  const openAgentTab = (tab: "files" | "diff", slot: AgentSlotState, wsId?: string) => {
-    layout.patchPrefs((prev) => ({ ...prev, rightPanelOpen: true, activeInspectorTab: tab }));
-    if (wsId && wsId !== state.activeWorkspaceId) {
-      navigation.navigate(wsId, () => {
-        prefs.revealAgent(slot.agent_id);
-        if (tab === "files") workspaceFiles.setSourceWorktreeId(slot.worktree_id ?? null);
-        prefs.setInspectorRef({ kind: "agent", agentId: slot.agent_id });
-      });
-      return;
-    }
-    navigation.cancel();
-    if (tab === "files") workspaceFiles.setSourceWorktreeId(slot.worktree_id ?? null);
-    prefs.setInspectorRef({ kind: "agent", agentId: slot.agent_id });
-  };
-  const openTaskTab = (task: TaskSpec) => {
-    workspaceFiles.setSourceWorktreeId(task.worktree_id ?? null);
-    layout.patchPrefs((prev) => ({
-      ...prev,
-      rightPanelOpen: true,
-      activeInspectorTab: task.worktree_id ? "diff" : "log",
-    }));
-    prefs.setInspectorRef({ kind: "task", taskId: task.task_id });
-  };
+  const slotHandlers = createWorkbenchSlotHandlers({
+    state,
+    actions,
+    prefs,
+    layout,
+    pane,
+    navigation,
+    inspectorPrefs,
+    workspaceFiles,
+    openSlotIds,
+    onSetAlias,
+  });
 
   return {
     workspaceFiles,
     codeEditor,
     previewSession,
     openDesignTask,
-    wideInspector,
-    effectiveSidebarOpen,
-    effectiveRightPanelWidth,
-    toggleWideInspector,
-    changeRightPanelWidth,
-    closeRightPanel,
+    pane,
+    inspectorPrefs,
+    closeActiveEditorTabSeq,
+    wideInspector: pane.wideInspector,
+    effectiveSidebarOpen: pane.effectiveSidebarOpen,
+    effectiveRightPanelWidth: pane.effectiveRightPanelWidth,
+    toggleWideInspector: pane.toggleWideInspector,
+    changeRightPanelWidth: pane.commitRightPanelWidth,
+    closeRightPanel: pane.closeRightPanel,
     workspaceSummaries,
     selectedPresetAvailable,
     presetReady,
@@ -234,15 +178,10 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     canStartManual,
     activeSlotCount,
     focusedTerminalRunning,
-    toggleSidebar,
-    toggleRightPanel,
+    toggleSidebar: pane.toggleSidebar,
+    toggleTerminal: pane.toggleTerminal,
+    toggleRightPanel: pane.toggleRightPanel,
     setContextMenuOpen,
-    focusWorkspaceAgent,
-    startManual,
-    startWorkspaceAgent,
-    startWorkspaceRename,
-    commitRename,
-    openAgentTab,
-    openTaskTab,
+    ...slotHandlers,
   };
 }

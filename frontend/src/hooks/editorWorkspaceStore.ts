@@ -38,21 +38,9 @@ export async function runEditorCall<T>(fn: () => Promise<T>): Promise<EditorCall
   }
 }
 
-function pruneWorkspaceTrackerEntries(
-  wsId: string,
-  savingKeys: Set<string>,
-  tabSeqs: Map<string, number>,
-  reloadSeqs: Map<string, number>,
-): void {
-  const prefix = `${wsId}::`;
-  for (const key of Array.from(savingKeys.values())) {
-    if (key.startsWith(prefix)) savingKeys.delete(key);
-  }
-  for (const key of Array.from(tabSeqs.keys())) {
-    if (key.startsWith(prefix)) tabSeqs.delete(key);
-  }
-  for (const key of Array.from(reloadSeqs.keys())) {
-    if (key.startsWith(prefix)) reloadSeqs.delete(key);
+function pruneKeys(keys: Set<string> | Map<string, number>, prefix: string): void {
+  for (const key of Array.from(keys.keys())) {
+    if (key.startsWith(prefix)) keys.delete(key);
   }
 }
 
@@ -73,8 +61,12 @@ export function createEditorOpTracker() {
     reloadSeqs,
     bumpTab: (scopedKey: string) => bump(tabSeqs, scopedKey),
     bumpReload: (scopedKey: string) => bump(reloadSeqs, scopedKey),
-    pruneWorkspace: (wsId: string) =>
-      pruneWorkspaceTrackerEntries(wsId, savingKeys, tabSeqs, reloadSeqs),
+    pruneWorkspace: (wsId: string) => {
+      const prefix = `${wsId}::`;
+      pruneKeys(savingKeys, prefix);
+      pruneKeys(tabSeqs, prefix);
+      pruneKeys(reloadSeqs, prefix);
+    },
   };
 }
 

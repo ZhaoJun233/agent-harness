@@ -1,5 +1,5 @@
 import type { AgentSlotState } from "../types/protocol";
-import { makeTerminalKey, type WorkspaceSlice } from "../types/workspaces";
+import { makeBusyKey, makeTerminalKey, type WorkspaceSlice } from "../types/workspaces";
 import { isSlotBusy } from "./useWorkbenchLayout";
 
 export interface MountedTerminalEntry {
@@ -59,6 +59,26 @@ export function reconcileMountedTerminalKeys(
   }
   collectBusyWorkspaceKeys(openWorkspaceIds, workspacesById, nextSet);
   return Array.from(nextSet);
+}
+
+export const isTerminalPaneBusy = (
+  busyKeys: ReadonlySet<string>,
+  workspaceId: string,
+  agentId: string,
+): boolean =>
+  busyKeys.has(makeBusyKey(workspaceId, `start-${agentId}`)) ||
+  busyKeys.has(makeBusyKey(workspaceId, `kill-${agentId}`));
+
+export function resolveEntryAliases(
+  inActive: boolean,
+  workspaceId: string,
+  activeAliases: Readonly<Record<string, string>>,
+  workspacesById: Readonly<Record<string, WorkspaceSlice>>,
+  aliasesByRepo: Readonly<Record<string, Readonly<Record<string, string>>>>,
+): Readonly<Record<string, string>> {
+  if (inActive) return activeAliases;
+  const repo = workspacesById[workspaceId]?.summary.repo_root;
+  return repo && Object.hasOwn(aliasesByRepo, repo) ? (aliasesByRepo[repo] ?? {}) : {};
 }
 
 export function sameTerminalKeyList(a: readonly string[], b: readonly string[]): boolean {

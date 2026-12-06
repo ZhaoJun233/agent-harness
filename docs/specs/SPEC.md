@@ -73,8 +73,8 @@ agent-harness/
     └── src/
         ├── types/               # protocol.ts, requests.ts, workspaces.ts, workspaceFiles.ts, editorThemes.ts, designMode*.ts, diff*.ts, shellPath.ts, statusMeta.ts, terminalThemes.ts, markdownPreview.ts
         ├── services/            # apiTransport.ts, apiClient.ts, previewApi.ts, apiErrors.ts, wsClient.ts
-        ├── hooks/               # 33 个多仓状态同步、版本化元数据与焦点排序、按仓代码编辑、页面预览、终端保活（terminalFit）、快捷键、主题、Diff 与文件树 Hook/状态模块
-        └── components/          # 44 个纯 UI 组件（WorkbenchShell, Toolbar, WorkspaceSidebar, WorkspaceClosePrompt, TerminalWorkspace, RightInspectorPanel, CodeEditorPane, PreviewBrowserTab, DesignSelectionMeta 等）
+        ├── hooks/               # 42 个多仓状态同步、v2 布局迁移与拖拽缩放（useSplitResize/terminalSplitLayout）、版本化元数据、按仓代码编辑、页面预览、终端保活、快捷键、主题、Diff 与文件树 Hook/状态模块
+        └── components/          # 56 个纯 UI 组件（WorkbenchShell, WorkbenchMainArea, EmptyWorkbenchCanvas, SplitSash, Toolbar, AppearanceMenu, WorkspaceSidebar, TerminalSplitGrid, TerminalClosePopover, RightInspectorPanel, CodeEditorPane, PreviewBrowserTab, PreviewFreeformHandle, DesignSelectionMeta 等）
 ```
 
 ## 2. 前后端 1:1 共享数据契约 (`backend/models/` ⇄ `frontend/src/types/protocol.ts`)
@@ -161,7 +161,7 @@ agent-harness/
 - **安全分级**：隔离舱内常规删改判 `SAFE`；越界访问、`git push`、外网敏感传输判 `REQUIRES_APPROVAL`（任务级免问缓存终态清空，手动终端禁用免问勾选）；系统破坏命令判 `BLOCKED`。
 
 ## 4. 前端工作台交互规范 (`frontend/src/`)
-- **双主题与自适应终端（Dark / Light / System 三态主题）**：首屏通过 `StartupGuard` 核验 `app: "agent-harness"` 身份指纹并支持离线超时故障分层；支持「深色（暖炭黑）/ 浅色（暖纸白）/ 跟随系统」三态无闪烁切换，`xterm.js` 配色自动联动并附带「终端始终保持深色」偏好开关；顶栏整合单一 `WorkspaceSwitcher`、CLI 绿灯体检、`自动回炉`、分屏与 `全部启动/停止`。
-- **左侧多仓库常驻树、Agent 重命名与任务队列**：支持最多 `8` 个仓库同屏常驻，左侧栏支持折叠/调宽（`240px–420px`）并分为「多仓库与 Agent 常驻树（支持各仓库及 `agent-N` 独立展开/折叠、空闲仓一键关闭、后台审批红点、快速筛选、右键菜单与双击/`F2`/CJK IME 安全防误触原地重命名）」与「当前聚焦仓库可折叠任务队列」两大区块；后台非聚焦仓库触发高危审批时在顶栏显示醒目全局待审提示条而不抢占当前输入焦点。
-- **右侧统一四标签检视面板（`RightInspectorPanel`）**：支持折叠、拖拽调宽（上限 `75%` 视口）与顶部临时「宽视图」切换，集成「代码编辑」（CodeMirror 6 多 Tab 乐观锁编辑与选区回流）、「变更 Diff」（点击行带行号回流与分支合并）、「运行日志」与「页面预览」（独立本机回环临时端口反向代理、端口快探、桌面/平板/手机等比缩放、Design Mode 可视化选区与按需本机 Edge/Chrome CDP 局部像素截图/日志采集、批注落盘 `.harness/design-notes/`，支持「发往聚焦终端（默认不按回车）」与「转为新建任务」双出口）四标签。
-- **跨仓 1~4 分屏真终端、全局快捷键与关窗守卫**：支持宽屏分屏/单窗格展开（切换焦点自动解除隐藏遮蔽）与窄屏槽位标签页（按 `workspaceId:agentId` 跨仓懒挂载并以 CSS `hidden + inert` 保活非聚焦仓运行中 PTY）、字号缩放（`11–16px`）、智能 `Ctrl+C/V`、全局快捷键（`Ctrl/Cmd+B`、`Ctrl/Cmd+J`、`Ctrl/Cmd+Shift+L`、`F2`、`Esc`）及汇总全部常驻仓库活跃任务与未保存代码编辑标签的关窗二次确认守卫。
+- **双主题、发丝线分舱与自由开关**：首屏通过 `StartupGuard` 核验 `app: "agent-harness"` 身份指纹并支持离线故障分层；`tauri.conf.json` 底色与暖炭黑 `#0c0a09` 对齐，顶栏右侧提供 `AppearanceMenu`（深色 / 浅色 / 跟随系统、`terminalForceDark`、「恢复默认布局」）与三主区开关图标组；左栏、终端画布与右侧工作台均可独立关闭（关闭终端后右侧占满 `100%` 主区，全关时渲染 `EmptyWorkbenchCanvas`），全画布 6 处均支持 `SplitSash`（含 `[data-resizing]` iframe 遮罩、吸附折叠与双击复位），窄屏（`< 1280px`）自动折叠左栏而不再退化为浮动遮挡层。
+- **左侧多仓库常驻树、Agent 重命名与垂直分栏**：支持最多 `8` 个仓库同屏常驻，左侧栏支持折叠/调宽（`180px–480px`，`< 130px` 吸附折叠）与多仓树 ↔ 任务队列之间的 `20%–80%` 垂直 `SplitSash` 分栏；每仓可独立展开 `1~4` 个 `AgentTreeRow`（含状态点、后台待审红点、后台运行唤回入口与双击/`F2`/CJK IME 原地重命名）；后台非聚焦仓触发高危审批时在顶栏显示全局待审提示条而不抢占输入焦点。
+- **右侧单行可关闭四标签检视面板（`RightInspectorPanel`）**：采用 `@container` 自适应单行可关闭页签栏（`×`/中键关闭，尾部 `+` 重开，全关自动收起；关「页面预览」即时断开反向代理，关「代码编辑」保留未保存草稿与关窗守卫），支持拖宽（`24%–82%`）与「宽视图」，集成「代码编辑」（CodeMirror 6 多 Tab 乐观锁编辑、中键/批量关闭、可拖宽折叠文件树与单行头收口）、「变更 Diff」（可拖宽折叠列表、点击行带行号回流与分支合并）、「运行日志」与「页面预览」（单行主栏 + 可展开次级条、本机回环反向代理、桌面/平板/手机及「自由模式」自定义 `W × H` 拖拽视口、`DesignSelectionCard` 折叠/上下拉伸与按需 Edge/Chrome CDP 局部截图批注双出口）。
+- **跨仓 1~4 Hairline 分屏真终端、全局快捷键与关窗守卫**：支持 `1~4` 槽位 `+`/`×` 开关（运行中窗格弹出隐藏保活/强杀关闭二选一气泡）、左右/上下方向切换与行列独立拉伸、窄屏 `SlotTabBar`、按 `${workspaceId}:${agentId}` 扁平挂载与 CSS `hidden + inert` 跨仓/后台保活、`11–16px` 字号、智能 `Ctrl+C/V`、全局快捷键（`Ctrl/Cmd+B`、`Ctrl/Cmd+\``、`Ctrl/Cmd+J`、`Ctrl/Cmd+Shift+F`、`Ctrl/Cmd+Shift+W`、`Ctrl/Cmd+Shift+L`、`F2`、`Esc` 仅关菜单/弹窗/选区而不关右栏）及汇总全部常驻仓的关窗二次确认守卫。

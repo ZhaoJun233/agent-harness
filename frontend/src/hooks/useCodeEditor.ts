@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createApiClient, type HarnessApiClient } from "../services/apiClient";
+import { applyCloseTabsBatch, tryCloseSingleEditorTab } from "./editorTabClose";
 import {
   canSaveTab,
-  closeEditorTab,
+  canStartWorkspaceClose,
   findTabByKey,
   hasDirtyTab,
-  isTabDirty,
   makeEditorTabKey,
   patchTabStatus,
   updateTabDraft,
@@ -82,21 +82,20 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
     async (relPath: string, wtId?: string | null): Promise<void> => {
       if (!workspaceId) return;
       const wsId = workspaceId;
-      const effectiveWt = wtId === undefined ? sourceWorktreeId : wtId;
-      const key = makeEditorTabKey(effectiveWt, relPath);
+      const wt = wtId === undefined ? sourceWorktreeId : wtId;
+      const key = makeEditorTabKey(wt, relPath);
       if (hasDirtyTab(getWorkspaceEditorState(bucketsRef.current, wsId).tabs, key)) {
         openSeqRef.current += 1;
         setLoadingKey(null);
-        mutateWorkspace(wsId, (prev) => ({ ...prev, activeTabKey: key, error: null }));
-        return;
+        return mutateWorkspace(wsId, (p) => ({ ...p, activeTabKey: key, error: null }));
       }
       const seq = ++openSeqRef.current;
       setLoadingKey(key);
-      mutateWorkspace(wsId, (prev) => (prev.error ? { ...prev, error: null } : prev));
-      const outcome = await runEditorCall(() => api.readWorkspaceFile(wsId, relPath, effectiveWt));
+      mutateWorkspace(wsId, (p) => (p.error ? { ...p, error: null } : p));
+      const outcome = await runEditorCall(() => api.readWorkspaceFile(wsId, relPath, wt));
       if (activeWsIdRef.current !== wsId || seq !== openSeqRef.current) return;
       setLoadingKey(null);
-      mutateWorkspace(wsId, (prev) => applyOpenFileOutcome(prev, outcome));
+      mutateWorkspace(wsId, (p) => applyOpenFileOutcome(p, outcome));
     },
     [api, mutateWorkspace, sourceWorktreeId, workspaceId],
   );
@@ -105,24 +104,21 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
     async (key: string): Promise<void> => {
       if (!workspaceId) return;
       const wsId = workspaceId;
-      const scopedKey = makeScopedTabKey(wsId, key);
+      const scoped = makeScopedTabKey(wsId, key);
       const target = findTabByKey(getWorkspaceEditorState(bucketsRef.current, wsId).tabs, key);
-      if (!target || target.saving || tracker.savingKeys.has(scopedKey)) return;
-      tracker.bumpTab(scopedKey);
-      const reloadSeq = tracker.bumpReload(scopedKey);
+      if (!target || target.saving || tracker.savingKeys.has(scoped)) return;
+      tracker.bumpTab(scoped);
+      const rSeq = tracker.bumpReload(scoped);
       setLoadingKey(key);
-      mutateWorkspace(wsId, (prev) => (prev.error ? { ...prev, error: null } : prev));
+      mutateWorkspace(wsId, (p) => (p.error ? { ...p, error: null } : p));
       const outcome = await runEditorCall(() =>
         api.readWorkspaceFile(wsId, target.relPath, target.worktreeId),
       );
       if (activeWsIdRef.current === wsId) setLoadingKey((cur) => (cur === key ? null : cur));
-      if (
-        tracker.reloadSeqs.get(scopedKey) !== reloadSeq ||
-        !findTabByKey(getWorkspaceEditorState(bucketsRef.current, wsId).tabs, key)
-      ) {
+      const stale = tracker.reloadSeqs.get(scoped) !== rSeq;
+      if (stale || !findTabByKey(getWorkspaceEditorState(bucketsRef.current, wsId).tabs, key))
         return;
-      }
-      mutateWorkspace(wsId, (prev) => applyReloadTabOutcome(prev, key, outcome));
+      mutateWorkspace(wsId, (p) => applyReloadTabOutcome(p, key, outcome));
     },
     [api, mutateWorkspace, tracker, workspaceId],
   );
@@ -130,17 +126,16 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
   const saveTab = useCallback(
     async (key: string, forceOverwrite = false, wsId = workspaceId): Promise<boolean> => {
       if (!wsId || closing.current.has(wsId)) return false;
-      const scopedKey = makeScopedTabKey(wsId, key);
-      if (tracker.savingKeys.has(scopedKey)) return false;
+      const scoped = makeScopedTabKey(wsId, key);
       const target = findTabByKey(getWorkspaceEditorState(bucketsRef.current, wsId).tabs, key);
-      if (!canSaveTab(target, forceOverwrite)) return false;
+      if (tracker.savingKeys.has(scoped) || !canSaveTab(target, forceOverwrite)) return false;
       const snapshot = target.draftContent;
-      tracker.savingKeys.add(scopedKey);
-      const seq = tracker.bumpTab(scopedKey);
-      tracker.bumpReload(scopedKey);
-      mutateWorkspace(wsId, (prev) => ({
-        ...prev,
-        tabs: patchTabStatus(prev.tabs, key, { saving: true, saveFeedback: null }),
+      tracker.savingKeys.add(scoped);
+      const seq = tracker.bumpTab(scoped);
+      tracker.bumpReload(scoped);
+      mutateWorkspace(wsId, (p) => ({
+        ...p,
+        tabs: patchTabStatus(p.tabs, key, { saving: true, saveFeedback: null }),
       }));
       const outcome = await runEditorCall(() =>
         api.writeWorkspaceFile(wsId, {
@@ -151,14 +146,11 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
           force_overwrite: forceOverwrite,
         }),
       );
-      tracker.savingKeys.delete(scopedKey);
-      if (
-        tracker.tabSeqs.get(scopedKey) !== seq ||
-        !findTabByKey(getWorkspaceEditorState(bucketsRef.current, wsId).tabs, key)
-      ) {
+      tracker.savingKeys.delete(scoped);
+      const stale = tracker.tabSeqs.get(scoped) !== seq;
+      if (stale || !findTabByKey(getWorkspaceEditorState(bucketsRef.current, wsId).tabs, key))
         return false;
-      }
-      mutateWorkspace(wsId, (prev) => applySaveTabOutcome(prev, key, snapshot, outcome));
+      mutateWorkspace(wsId, (p) => applySaveTabOutcome(p, key, snapshot, outcome));
       return outcome.ok;
     },
     [api, mutateWorkspace, tracker, workspaceId],
@@ -168,9 +160,9 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
     (key: string, nextContent: string): void => {
       if (!workspaceId) return;
       tracker.bumpReload(makeScopedTabKey(workspaceId, key));
-      mutateWorkspace(workspaceId, (prev) => ({
-        ...prev,
-        tabs: updateTabDraft(prev.tabs, key, nextContent),
+      mutateWorkspace(workspaceId, (p) => ({
+        ...p,
+        tabs: updateTabDraft(p.tabs, key, nextContent),
       }));
     },
     [mutateWorkspace, tracker, workspaceId],
@@ -179,29 +171,35 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
   const closeTab = useCallback(
     (key: string, force = false): boolean => {
       if (!workspaceId) return true;
-      const scopedKey = makeScopedTabKey(workspaceId, key);
-      const target = findTabByKey(
-        getWorkspaceEditorState(bucketsRef.current, workspaceId).tabs,
-        key,
-      );
-      if (!target) return true;
-      if (target.saving || tracker.savingKeys.has(scopedKey)) return false;
-      if (isTabDirty(target) && !force) return false;
-      tracker.bumpTab(scopedKey);
-      tracker.bumpReload(scopedKey);
+      let closed = true;
       mutateWorkspace(workspaceId, (prev) => {
-        const { tabs, nextActiveKey } = closeEditorTab(prev.tabs, prev.activeTabKey, key);
-        return { tabs, activeTabKey: nextActiveKey, error: null };
+        const res = tryCloseSingleEditorTab({ ...prev, workspaceId, key, force, tracker });
+        closed = res.closed;
+        return res.closed ? { tabs: res.tabs, activeTabKey: res.nextActiveKey, error: null } : prev;
       });
-      return true;
+      return closed;
+    },
+    [mutateWorkspace, tracker, workspaceId],
+  );
+
+  const closeTabs = useCallback(
+    (keys: readonly string[], force = false): readonly string[] => {
+      if (!workspaceId || keys.length === 0) return [];
+      let blocked: readonly string[] = [];
+      mutateWorkspace(workspaceId, (prev) => {
+        const res = applyCloseTabsBatch({ ...prev, workspaceId, keys, force, tracker });
+        blocked = res.blockedDirtyKeys;
+        return res.state;
+      });
+      return blocked;
     },
     [mutateWorkspace, tracker, workspaceId],
   );
 
   const selectTab = useCallback(
-    (key: string): void => {
-      if (!workspaceId) return;
-      mutateWorkspace(workspaceId, (prev) => ({ ...prev, activeTabKey: key, error: null }));
+    (key: string) => {
+      if (workspaceId)
+        mutateWorkspace(workspaceId, (p) => ({ ...p, activeTabKey: key, error: null }));
     },
     [mutateWorkspace, workspaceId],
   );
@@ -211,36 +209,37 @@ export function useCodeEditor(options: UseCodeEditorOptions) {
     () => (state.activeTabKey ? (findTabByKey(state.tabs, state.activeTabKey) ?? null) : null),
     [state.activeTabKey, state.tabs],
   );
-  const totalDirtyCount = useMemo(() => countTotalDirtyTabs(buckets), [buckets]);
+
+  const guardClose = async (wsId: string, discard: boolean, close: () => Promise<unknown>) => {
+    const tabs = getWorkspaceEditorState(bucketsRef.current, wsId).tabs;
+    if (closing.current.has(wsId) || !canStartWorkspaceClose(tabs, discard)) return;
+    closing.current.add(wsId);
+    setClosingIds(new Set(closing.current));
+    try {
+      await close();
+    } finally {
+      closing.current.delete(wsId);
+      setClosingIds(new Set(closing.current));
+    }
+  };
 
   return {
     workspaceId,
     closing: workspaceId !== null && closingIds.has(workspaceId),
     tabsFor: (wsId: string) => getWorkspaceEditorState(bucketsRef.current, wsId).tabs,
-    guardClose: async (wsId: string, discard: boolean, close: () => Promise<unknown>) => {
-      const tabs = getWorkspaceEditorState(bucketsRef.current, wsId).tabs;
-      if (closing.current.has(wsId) || tabs.some((t) => t.saving || (!discard && isTabDirty(t))))
-        return;
-      closing.current.add(wsId);
-      setClosingIds(new Set(closing.current));
-      try {
-        await close();
-      } finally {
-        closing.current.delete(wsId);
-        setClosingIds(new Set(closing.current));
-      }
-    },
+    guardClose,
     tabs: state.tabs,
     activeTab,
     activeTabKey: state.activeTabKey,
     loadingKey,
     error: state.error,
-    totalDirtyCount,
+    totalDirtyCount: useMemo(() => countTotalDirtyTabs(buckets), [buckets]),
     openFile,
     reloadTab,
     saveTab,
     updateDraft,
     closeTab,
+    closeTabs,
     selectTab,
   };
 }

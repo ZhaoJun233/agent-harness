@@ -1,4 +1,6 @@
 import { useState } from "react";
+import type { RepoLayoutPrefs } from "../hooks/layoutPrefsSchema";
+import { resolveRepoLayoutPrefs } from "../hooks/terminalSplitLayout";
 import type { AgentSlotState, CliPresetId } from "../types/protocol";
 import { repoDisplayName, type WorkspaceSlice } from "../types/workspaces";
 import { ChevronIcon } from "./Icons";
@@ -20,6 +22,8 @@ export interface WorkspaceTreeProps {
   readonly busyKeys: ReadonlySet<string>;
   readonly presetReady: boolean;
   readonly openingWorkspace: boolean;
+  readonly terminalOpen?: boolean;
+  readonly byRepo?: Readonly<Record<string, RepoLayoutPrefs>>;
   readonly onToggleRecent: () => void;
   readonly onToggleAgentExpand: (agentId: string) => void;
   readonly onFocusWorkspace: (workspaceId: string) => void;
@@ -92,6 +96,13 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
           const repoAliases = Object.hasOwn(props.aliasesByRepo, slice.summary.repo_root)
             ? (props.aliasesByRepo[slice.summary.repo_root] ?? {})
             : {};
+          const repoOpenSlotIds = resolveRepoLayoutPrefs(
+            props.byRepo ?? {},
+            slice.summary.repo_root,
+            isActive
+              ? props.activeSlots.length || 2
+              : Math.min(Math.max(2, slice.agents.length), 4),
+          ).openSlotIds;
           return (
             <WorkspaceTreeNode
               key={wsId}
@@ -107,6 +118,8 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
               renamingAgentId={props.renamingAgentId}
               busyKeys={props.busyKeys}
               presetReady={props.presetReady}
+              terminalOpen={props.terminalOpen}
+              repoOpenSlotIds={repoOpenSlotIds}
               onToggleExpand={toggleWorkspaceExpand}
               onFocusWorkspace={props.onFocusWorkspace}
               onCloseWorkspace={props.onCloseWorkspace}

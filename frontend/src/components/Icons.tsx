@@ -126,3 +126,23 @@ export const MoreIcon = ({ className }: IconProps) => (
     <circle cx="5" cy="12" r="1" />
   </Svg>
 );
+
+export const PlusIcon = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <path d="M12 5v14M5 12h14" />
+  </Svg>
+);
+
+export const SplitHorizontalIcon = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M12 3v18" />
+  </Svg>
+);
+
+export const SplitVerticalIcon = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M3 12h18" />
+  </Svg>
+);

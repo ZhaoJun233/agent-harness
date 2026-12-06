@@ -6,15 +6,20 @@ export interface UseWorkbenchShortcutsOptions {
   readonly hasSecurityModal?: boolean;
   readonly hasNonSecurityModal: boolean;
   readonly modalBusy?: boolean;
-  readonly isRightPanelOpen: boolean;
+  readonly isRightPanelOpen?: boolean;
+  readonly hasDesignSelection?: boolean;
   readonly onToggleSidebar: () => void;
+  readonly onToggleTerminal?: () => void;
   readonly onToggleRightPanel: () => void;
+  readonly onToggleMaximizeRegion?: (region: "terminal" | "inspector") => void;
+  readonly onCloseActiveEditorTab?: () => void;
+  readonly onClearDesignSelection?: () => void;
   readonly onCycleTheme: () => void;
   readonly onStartRenameFocused: () => void;
   readonly onCloseContextMenu: () => void;
   readonly onCancelRename: () => void;
   readonly onCloseModals: () => void;
-  readonly onCloseRightPanel: () => void;
+  readonly onCloseRightPanel?: () => void;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -24,16 +29,28 @@ function isEditableElement(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.isContentEditable;
 }
 
+function isInsideCodeMirror(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(".cm-editor") !== null;
+}
+
+function isInsideXterm(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(".xterm") !== null;
+}
+
+function resolveMaximizeRegion(target: EventTarget | null): "terminal" | "inspector" {
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  const el = target instanceof Element ? target : activeEl;
+  return el?.closest("[data-right-inspector='true']") ? "inspector" : "terminal";
+}
+
 export function shouldTriggerF2Rename(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  if (isEditableElement(target)) return false;
-  if (target.closest(".xterm") !== null) return false;
+  if (isEditableElement(target) || isInsideXterm(target)) return false;
   return target.closest("[data-workspace-sidebar='true']") !== null;
 }
 
 function dispatchEscapeKey(e: KeyboardEvent, cur: UseWorkbenchShortcutsOptions): void {
-  if (e.isComposing || e.keyCode === 229) return;
-  if (cur.hasSecurityModal) return;
+  if (e.isComposing || e.keyCode === 229 || cur.hasSecurityModal) return;
   if (cur.hasOpenContextMenu) {
     cur.onCloseContextMenu();
     return;
@@ -46,31 +63,66 @@ function dispatchEscapeKey(e: KeyboardEvent, cur: UseWorkbenchShortcutsOptions):
     if (!cur.modalBusy) cur.onCloseModals();
     return;
   }
-  if (isEditableElement(e.target)) return;
-  if (e.target instanceof Element && e.target.closest(".xterm") !== null) return;
-  if (cur.isRightPanelOpen) cur.onCloseRightPanel();
+  if (isEditableElement(e.target) || isInsideXterm(e.target)) return;
+  if (cur.hasDesignSelection) cur.onClearDesignSelection?.();
 }
 
-function dispatchModifiedKey(e: KeyboardEvent, cur: UseWorkbenchShortcutsOptions): boolean {
-  if (cur.hasSecurityModal || cur.hasNonSecurityModal) return false;
-  if (isEditableElement(e.target)) return false;
-  const key = e.key.toLowerCase();
-  if (!e.shiftKey && key === "b") {
+function dispatchEditorAllowedShiftChord(
+  e: KeyboardEvent,
+  cur: UseWorkbenchShortcutsOptions,
+  key: string,
+): boolean {
+  if (!e.shiftKey) return false;
+  const blocked = isEditableElement(e.target) && !isInsideCodeMirror(e.target);
+  if (blocked) return false;
+  if (key === "f" && cur.onToggleMaximizeRegion) {
     e.preventDefault();
-    cur.onToggleSidebar();
+    cur.onToggleMaximizeRegion(resolveMaximizeRegion(e.target));
     return true;
   }
-  if (!e.shiftKey && key === "j") {
+  if (key === "w" && cur.onCloseActiveEditorTab) {
     e.preventDefault();
-    cur.onToggleRightPanel();
+    cur.onCloseActiveEditorTab();
     return true;
   }
+  return false;
+}
+
+function dispatchPlainOrThemeChord(
+  e: KeyboardEvent,
+  cur: UseWorkbenchShortcutsOptions,
+  key: string,
+): boolean {
   if (e.shiftKey && key === "l") {
     e.preventDefault();
     cur.onCycleTheme();
     return true;
   }
+  if (e.shiftKey) return false;
+  if (key === "b") {
+    e.preventDefault();
+    cur.onToggleSidebar();
+    return true;
+  }
+  if ((key === "`" || e.code === "Backquote") && cur.onToggleTerminal) {
+    e.preventDefault();
+    cur.onToggleTerminal();
+    return true;
+  }
+  if (key === "j") {
+    e.preventDefault();
+    cur.onToggleRightPanel();
+    return true;
+  }
   return false;
+}
+
+function dispatchModifiedKey(e: KeyboardEvent, cur: UseWorkbenchShortcutsOptions): boolean {
+  if (cur.hasSecurityModal || cur.hasNonSecurityModal) return false;
+  const key = e.key.toLowerCase();
+  if (dispatchEditorAllowedShiftChord(e, cur, key)) return true;
+  if (isEditableElement(e.target)) return false;
+  return dispatchPlainOrThemeChord(e, cur, key);
 }
 
 function dispatchShortcut(e: KeyboardEvent, cur: UseWorkbenchShortcutsOptions): void {

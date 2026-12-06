@@ -8,6 +8,8 @@ export interface WorkspaceFileTreeProps {
   readonly selectedRelPath: string | null;
   readonly loading: boolean;
   readonly compact?: boolean;
+  readonly width?: number;
+  readonly hasExternalSash?: boolean;
   readonly onToggleDir: (relPath: string) => void;
   readonly onSelectFile: (relPath: string) => void;
 }
@@ -117,14 +119,17 @@ function TreeBranch(opts: {
 export function WorkspaceFileTree(props: WorkspaceFileTreeProps) {
   const [filter, setFilter] = useState("");
   const rootEntries = props.entriesByDir[""] ?? [];
+  const borderCls = props.compact
+    ? "max-h-44 w-full border-b border-[var(--border-hairline)]"
+    : props.hasExternalSash
+      ? ""
+      : "border-r border-[var(--border-hairline)]";
 
   return (
     <aside
-      className={`flex shrink-0 flex-col bg-[var(--bg-sidebar)] ${
-        props.compact
-          ? "max-h-44 w-full border-b border-[var(--border-hairline)]"
-          : "w-48 border-r border-[var(--border-hairline)]"
-      }`}
+      data-workspace-file-tree="true"
+      style={props.compact ? undefined : { width: `${props.width ?? 208}px` }}
+      className={`flex shrink-0 flex-col bg-[var(--bg-sidebar)] ${borderCls}`}
     >
       <div className="border-b border-[var(--border-hairline)] p-2">
         <input

@@ -13,6 +13,7 @@
 ### 核心能力一览
 
 - **多仓同屏常驻（上限 8 仓）**：每仓独立 SQLite WAL、独占锁、排空栅栏与后台 PTY 保活，跨仓自由聚焦不中断运行中 Agent；后台非聚焦仓触发高危审批时在顶栏弹出待审提示条。
+- **自由发丝线工作台（Hairline Pane）与全区拖拽**：支持左栏、终端画布与右侧工作台独立开关（全关显示极简快捷入口，终端关闭后右侧占满 `100%` 主区）、基于 `SplitSash`（含 `iframe` 防断触锁）的 6 处全画布自由拉伸与吸附折叠、1–4 终端分屏自由切分与后台保活关闭、动态可关闭右侧页签、自由像素视口与可折叠/拉伸 Design Mode 卡片、收敛「外观与布局」菜单，以及 `Ctrl/Cmd+B`、`Ctrl/Cmd+\``、`Ctrl/Cmd+J`、`Ctrl/Cmd+Shift+F`、`Ctrl/Cmd+Shift+W` 快捷工作流。
 - **内置 CodeMirror 6 代码编辑**：支持主仓 ↔ 各 Worktree 切换、最多 12 文件 Tab 按仓保留草稿、SHA-256 `expected_etag` 乐观锁防覆盖保存、Markdown 排版预览与选中片段 `@path:Lstart-Lend` 一键回流终端。
 - **内置页面预览与 Design Mode / 按需 CDP 捕获**：独立临时端口透明反向代理（HTTP + HMR WS + 严格回环 SSRF 白名单 + 隔离双密钥鉴权），支持桌面/平板/手机等比视口、DOM 选区批注落盘 `.harness/design-notes/`、按需调用本机 Edge/Chrome 截取局部 PNG `.harness/design-captures/` 与 Console/Network 日志（无浏览器自动降级），并支持「发往聚焦终端」与「转为新建任务」双出口。
 

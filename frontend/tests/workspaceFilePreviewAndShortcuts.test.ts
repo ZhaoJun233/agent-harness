@@ -15,8 +15,13 @@ function ShortcutHarness(props: {
   readonly hasNonSecurityModal: boolean;
   readonly modalBusy?: boolean;
   readonly isRightPanelOpen: boolean;
+  readonly hasDesignSelection?: boolean;
   readonly onToggleSidebar: () => void;
+  readonly onToggleTerminal?: () => void;
   readonly onToggleRightPanel: () => void;
+  readonly onToggleMaximizeRegion?: (region: "terminal" | "inspector") => void;
+  readonly onCloseActiveEditorTab?: () => void;
+  readonly onClearDesignSelection?: () => void;
   readonly onCycleTheme: () => void;
   readonly onStartRenameFocused: () => void;
   readonly onCloseContextMenu: () => void;
@@ -56,10 +61,14 @@ describe("workspaceFilePreviewAndShortcuts", () => {
     vi.unstubAllGlobals();
   });
 
-  it("handles Ctrl+B / Ctrl+J / Ctrl+Shift+L / F2 guards and Escape layering", async () => {
+  it("handles Ctrl+B / Ctrl+` / Ctrl+J / Ctrl+Shift+L/F/W / F2 guards and Escape layering", async () => {
     const callbacks = {
       onToggleSidebar: vi.fn(),
+      onToggleTerminal: vi.fn(),
       onToggleRightPanel: vi.fn(),
+      onToggleMaximizeRegion: vi.fn(),
+      onCloseActiveEditorTab: vi.fn(),
+      onClearDesignSelection: vi.fn(),
       onCycleTheme: vi.fn(),
       onStartRenameFocused: vi.fn(),
       onCloseContextMenu: vi.fn(),
@@ -75,6 +84,7 @@ describe("workspaceFilePreviewAndShortcuts", () => {
           isRenaming: false,
           hasNonSecurityModal: false,
           isRightPanelOpen: true,
+          hasDesignSelection: true,
           ...callbacks,
         }),
       ),
@@ -94,20 +104,39 @@ describe("workspaceFilePreviewAndShortcuts", () => {
         new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true }),
       );
       window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "`",
+          code: "Backquote",
+          ctrlKey: true,
+          bubbles: true,
+        }),
+      );
+      window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "j", ctrlKey: true, bubbles: true }),
       );
       window.dispatchEvent(
         new KeyboardEvent("keydown", { key: "L", ctrlKey: true, shiftKey: true, bubbles: true }),
+      );
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "F", ctrlKey: true, shiftKey: true, bubbles: true }),
+      );
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "W", ctrlKey: true, shiftKey: true, bubbles: true }),
       );
       rowEl?.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
 
     expect(callbacks.onToggleSidebar).toHaveBeenCalledTimes(1);
+    expect(callbacks.onToggleTerminal).toHaveBeenCalledTimes(1);
     expect(callbacks.onToggleRightPanel).toHaveBeenCalledTimes(1);
     expect(callbacks.onCycleTheme).toHaveBeenCalledTimes(1);
+    expect(callbacks.onToggleMaximizeRegion).toHaveBeenCalledWith("terminal");
+    expect(callbacks.onCloseActiveEditorTab).toHaveBeenCalledTimes(1);
     expect(callbacks.onStartRenameFocused).toHaveBeenCalledTimes(1);
-    expect(callbacks.onCloseRightPanel).toHaveBeenCalledTimes(1);
+    // Q9: Esc clears Design selection and never closes right inspector panel
+    expect(callbacks.onClearDesignSelection).toHaveBeenCalledTimes(1);
+    expect(callbacks.onCloseRightPanel).not.toHaveBeenCalled();
 
     await act(async () =>
       root.render(
@@ -118,6 +147,7 @@ describe("workspaceFilePreviewAndShortcuts", () => {
           hasNonSecurityModal: true,
           modalBusy: true,
           isRightPanelOpen: true,
+          hasDesignSelection: true,
           ...callbacks,
         }),
       ),
@@ -126,7 +156,8 @@ describe("workspaceFilePreviewAndShortcuts", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(callbacks.onCloseModals).not.toHaveBeenCalled();
-    expect(callbacks.onCloseRightPanel).toHaveBeenCalledTimes(1);
+    expect(callbacks.onClearDesignSelection).toHaveBeenCalledTimes(1);
+    expect(callbacks.onCloseRightPanel).not.toHaveBeenCalled();
   });
 
   it("ignores ANSI VT control sequences when checking first printable terminal output", () => {

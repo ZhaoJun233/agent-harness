@@ -1,30 +1,36 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import {
-  clampNumber,
-  computeMaxRightPanelWidth,
-  type InspectorTab,
-} from "../hooks/useLayoutPreferences";
+import { type ReactNode, useEffect, useState } from "react";
+import type { InspectorTab } from "../hooks/useLayoutPreferences";
 import { type DiffDrawerTarget, useWorktreeDiff } from "../hooks/useWorktreeDiff";
 import type { ParsedDiffFile } from "../types/diff";
 import { formatDiffLineRef } from "../types/shellPath";
-import { DiffFileSidebar } from "./DiffFileSidebar";
-import { DiffFileViewer, fileAnchorId, type SendDiffLineHandler } from "./DiffFileViewer";
+import { fileAnchorId, type SendDiffLineHandler } from "./DiffFileViewer";
+import { InspectorDiffView } from "./InspectorDiffView";
 import { InspectorHeader } from "./InspectorHeader";
-import { InspectorTabBar } from "./InspectorTabBar";
 
 export interface RightInspectorPanelProps {
   readonly open: boolean;
   readonly width: number;
+  readonly fullWidth?: boolean;
+  readonly hasExternalSash?: boolean;
+  readonly openTabs?: readonly InspectorTab[];
   readonly activeTab: InspectorTab;
   readonly workspaceId: string | null;
   readonly target: DiffDrawerTarget | null;
   readonly targetBranch: string | null;
   readonly aliases: Readonly<Record<string, string>>;
   readonly wideView?: boolean;
+  readonly diffSidebarOpen?: boolean;
+  readonly diffSidebarWidth?: number;
   readonly filesTabContent?: ReactNode;
   readonly previewTabContent?: ReactNode;
-  readonly onChangeWidth: (width: number) => void;
+  readonly onChangeWidth?: (width: number) => void;
   readonly onChangeTab: (tab: InspectorTab) => void;
+  readonly onCloseTab?: (tab: InspectorTab) => void;
+  readonly onOpenTab?: (tab: InspectorTab) => void;
+  readonly onToggleDiffSidebar?: () => void;
+  readonly onCommitDiffSidebarWidth?: (width: number) => void;
+  readonly onCollapseDiffSidebar?: () => void;
+  readonly onResetDiffSidebarWidth?: () => void;
   readonly onToggleWideView?: () => void;
   readonly onInsertSnippetToTerminal?: (token: string) => void;
   readonly onClose: () => void;
@@ -33,10 +39,18 @@ export interface RightInspectorPanelProps {
 
 const LOG_WARN_RE = /\b(?:ERROR|Traceback|401)\b/i;
 
+function resolvePanelAsideClass(fullWidth?: boolean, hasExternalSash?: boolean): string {
+  if (fullWidth) return "flex h-full min-w-0 flex-1 flex-col bg-[var(--bg-card)]";
+  const borderCls = hasExternalSash ? "" : "border-l border-[var(--border-hairline)]";
+  return `flex h-full max-w-full shrink-0 flex-col bg-[var(--bg-card)] ${borderCls}`;
+}
+
 function InspectorBody(opts: {
   readonly activeTab: InspectorTab;
   readonly loading: boolean;
   readonly compact: boolean;
+  readonly diffSidebarOpen?: boolean;
+  readonly diffSidebarWidth?: number;
   readonly filesTabContent?: ReactNode;
   readonly previewTabContent?: ReactNode;
   readonly parsedFiles: readonly ParsedDiffFile[];
@@ -44,6 +58,10 @@ function InspectorBody(opts: {
   readonly selectedFileId: string | null;
   readonly onSelectFile: (id: string) => void;
   readonly onSendDiffLine?: SendDiffLineHandler;
+  readonly onToggleDiffSidebar?: () => void;
+  readonly onCommitDiffSidebarWidth?: (width: number) => void;
+  readonly onCollapseDiffSidebar?: () => void;
+  readonly onResetDiffSidebarWidth?: () => void;
 }) {
   if (opts.activeTab === "files") {
     return (
@@ -78,17 +96,53 @@ function InspectorBody(opts: {
     );
   }
   return (
-    <div
-      className={`flex min-h-0 flex-1 overflow-hidden ${opts.compact ? "flex-col" : "flex-row"}`}
-    >
-      <DiffFileSidebar
-        files={opts.parsedFiles}
-        selectedFileId={opts.selectedFileId}
-        compact={opts.compact}
-        onSelectFile={opts.onSelectFile}
-      />
-      <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--bg-canvas)]">
-        <DiffFileViewer files={opts.parsedFiles} onSendLineToTerminal={opts.onSendDiffLine} />
+    <InspectorDiffView
+      parsedFiles={opts.parsedFiles}
+      selectedFileId={opts.selectedFileId}
+      compact={opts.compact}
+      sidebarOpen={opts.diffSidebarOpen}
+      sidebarWidth={opts.diffSidebarWidth}
+      onToggleSidebar={opts.onToggleDiffSidebar}
+      onCommitSidebarWidth={opts.onCommitDiffSidebarWidth}
+      onCollapseSidebar={opts.onCollapseDiffSidebar}
+      onResetSidebarWidth={opts.onResetDiffSidebarWidth}
+      onSelectFile={opts.onSelectFile}
+      onSendDiffLine={opts.onSendDiffLine}
+    />
+  );
+}
+
+function InspectorWorktreeFooter(opts: {
+  readonly parsedFiles: readonly ParsedDiffFile[];
+  readonly targetBranch: string | null;
+  readonly disabled: boolean;
+  readonly onRemove: () => void;
+  readonly onMerge: () => void;
+}) {
+  const totalAdd = opts.parsedFiles.reduce((acc, f) => acc + f.additions, 0);
+  const totalDel = opts.parsedFiles.reduce((acc, f) => acc + f.deletions, 0);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-4 py-2.5">
+      <span className="text-2xs text-[var(--text-secondary)] tabular-nums">
+        {`将合并至当前分支：${opts.targetBranch ?? "HEAD"}（${opts.parsedFiles.length} 文件，+${totalAdd} -${totalDel}）`}
+      </span>
+      <div className="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          disabled={opts.disabled}
+          onClick={opts.onRemove}
+          className="rounded-lg border border-rose-500/40 bg-[var(--cta-danger-bg)] px-3 py-1 text-2xs font-medium text-[var(--state-danger)] hover:opacity-90 disabled:opacity-45"
+        >
+          清理隔离区
+        </button>
+        <button
+          type="button"
+          disabled={opts.disabled}
+          onClick={opts.onMerge}
+          className="rounded-lg bg-emerald-600 px-3.5 py-1 text-2xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-45"
+        >
+          合并回当前分支
+        </button>
       </div>
     </div>
   );
@@ -102,38 +156,11 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
       onChangeTab(target?.worktreeId ? "diff" : "files");
   });
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
-  const draggingRef = useRef(false);
 
   useEffect(() => setSelectedFileId(diff.parsedFiles[0]?.id ?? null), [diff.parsedFiles]);
 
-  useEffect(() => {
-    const onMove = (e: MouseEvent): void => {
-      if (!draggingRef.current) return;
-      if (e.buttons === 0) {
-        draggingRef.current = false;
-        return;
-      }
-      const maxWidth = computeMaxRightPanelWidth(window.innerWidth);
-      props.onChangeWidth(clampNumber(window.innerWidth - e.clientX, 320, maxWidth));
-    };
-    const onUp = () => {
-      draggingRef.current = false;
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    window.addEventListener("blur", onUp);
-    return () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      window.removeEventListener("blur", onUp);
-    };
-  }, [props.onChangeWidth]);
-
   if (!open) return null;
 
-  const totalAdd = diff.parsedFiles.reduce((acc, f) => acc + f.additions, 0);
-  const totalDel = diff.parsedFiles.reduce((acc, f) => acc + f.deletions, 0);
-  const hasLogWarning = LOG_WARN_RE.test(diff.logText);
   const onSendDiffLine: SendDiffLineHandler | undefined = props.onInsertSnippetToTerminal
     ? (filePath, lineNo, kind, content) => {
         const token = formatDiffLineRef(filePath, lineNo, kind, content);
@@ -148,35 +175,29 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
 
   return (
     <aside
-      style={{ width: `${width}px` }}
-      className="fixed inset-y-0 right-0 z-40 flex h-full max-w-full shrink-0 flex-col border-l border-[var(--border-hairline)] bg-[var(--bg-card)] shadow-2xl xl:static xl:z-auto xl:shadow-none"
+      data-right-inspector="true"
+      style={props.fullWidth ? undefined : { width: `${width}px` }}
+      className={resolvePanelAsideClass(props.fullWidth, props.hasExternalSash)}
     >
-      <hr
-        aria-orientation="vertical"
-        aria-label="调整右侧检视面板宽度"
-        onMouseDown={() => {
-          draggingRef.current = true;
-        }}
-        className="absolute top-0 left-0 m-0 h-full w-1 cursor-col-resize border-0 hover:bg-[var(--state-running)]/50"
-      />
       <InspectorHeader
+        openTabs={props.openTabs}
+        activeTab={activeTab}
+        diffFileCount={diff.parsedFiles.length}
+        hasWorktree={Boolean(diff.activeWorktreeId)}
+        hasTask={Boolean(target?.taskId)}
+        hasLogWarning={LOG_WARN_RE.test(diff.logText)}
         target={target}
         aliases={aliases}
         activeWorktreeId={diff.activeWorktreeId}
         baseCommit={diff.baseCommit}
         busy={diff.loading || diff.actionBusy}
         wideView={props.wideView}
+        onChangeTab={onChangeTab}
+        onCloseTab={props.onCloseTab}
+        onOpenTab={props.onOpenTab}
         onToggleWideView={props.onToggleWideView}
         onReload={diff.reload}
         onClose={props.onClose}
-      />
-      <InspectorTabBar
-        activeTab={activeTab}
-        diffFileCount={diff.parsedFiles.length}
-        hasWorktree={Boolean(diff.activeWorktreeId)}
-        hasTask={Boolean(target?.taskId)}
-        hasLogWarning={hasLogWarning}
-        onChangeTab={onChangeTab}
       />
       {diff.feedback && (
         <div
@@ -193,7 +214,9 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
         <InspectorBody
           activeTab={activeTab}
           loading={diff.loading}
-          compact={width < 520}
+          compact={!props.fullWidth && width < 520}
+          diffSidebarOpen={props.diffSidebarOpen}
+          diffSidebarWidth={props.diffSidebarWidth}
           filesTabContent={props.filesTabContent}
           previewTabContent={props.previewTabContent}
           parsedFiles={diff.parsedFiles}
@@ -201,32 +224,20 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
           selectedFileId={selectedFileId}
           onSelectFile={jumpToFile}
           onSendDiffLine={onSendDiffLine}
+          onToggleDiffSidebar={props.onToggleDiffSidebar}
+          onCommitDiffSidebarWidth={props.onCommitDiffSidebarWidth}
+          onCollapseDiffSidebar={props.onCollapseDiffSidebar}
+          onResetDiffSidebarWidth={props.onResetDiffSidebarWidth}
         />
       </div>
       {diff.activeWorktreeId && activeTab !== "preview" && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-4 py-2.5">
-          <span className="text-2xs text-[var(--text-secondary)] tabular-nums">
-            {`将合并至当前分支：${targetBranch ?? "HEAD"}（${diff.parsedFiles.length} 文件，+${totalAdd} -${totalDel}）`}
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              disabled={diff.loading || diff.actionBusy}
-              onClick={() => void diff.removeWorktree()}
-              className="rounded-lg border border-rose-500/40 bg-[var(--cta-danger-bg)] px-3 py-1 text-2xs font-medium text-[var(--state-danger)] hover:opacity-90 disabled:opacity-45"
-            >
-              清理隔离区
-            </button>
-            <button
-              type="button"
-              disabled={diff.loading || diff.actionBusy}
-              onClick={() => void diff.mergeWorktree()}
-              className="rounded-lg bg-emerald-600 px-3.5 py-1 text-2xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-45"
-            >
-              合并回当前分支
-            </button>
-          </div>
-        </div>
+        <InspectorWorktreeFooter
+          parsedFiles={diff.parsedFiles}
+          targetBranch={targetBranch}
+          disabled={diff.loading || diff.actionBusy}
+          onRemove={() => void diff.removeWorktree()}
+          onMerge={() => void diff.mergeWorktree()}
+        />
       )}
     </aside>
   );

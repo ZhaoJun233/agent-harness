@@ -166,6 +166,7 @@ export function usePreviewSession(options: UsePreviewSessionOptions) {
     stateRefs.current.opSeq += 1;
     stateRefs.current.connecting = false;
     const activeSession = runtimeRef.current.session;
+    runtimeRef.current = { ...runtimeRef.current, ...CLEARED_SESSION_PATCH, connecting: false };
     patch({ ...CLEARED_SESSION_PATCH, connecting: false });
     if (!workspaceId || !activeSession) return;
     await api.closePreviewSession(workspaceId, activeSession.session_id).catch(() => undefined);

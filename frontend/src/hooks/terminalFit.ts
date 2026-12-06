@@ -166,7 +166,11 @@ function isWorkbenchGlobalChord(event: KeyboardEvent): boolean {
   const mod = event.ctrlKey || event.metaKey;
   if (!mod || event.altKey) return false;
   const key = event.key.toLowerCase();
-  return (!event.shiftKey && (key === "b" || key === "j")) || (event.shiftKey && key === "l");
+  return (
+    (!event.shiftKey &&
+      (key === "b" || key === "j" || key === "`" || event.code === "Backquote")) ||
+    (event.shiftKey && (key === "l" || key === "f" || key === "w"))
+  );
 }
 
 export function attachSmartKeyHandler(term: Terminal, isAlive: () => boolean): void {

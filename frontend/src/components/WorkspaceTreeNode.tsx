@@ -1,5 +1,10 @@
 import { resolveAgentDisplayName } from "../hooks/useAgentAliases";
-import { buildVisibleSlots, isSlotBusy } from "../hooks/useWorkbenchLayout";
+import {
+  buildVisibleSlots,
+  isSlotBusy,
+  isSlotHiddenRunning,
+  mergeSidebarSlots,
+} from "../hooks/useWorkbenchLayout";
 import type { AgentSlotState, CliPresetId } from "../types/protocol";
 import { makeBusyKey, repoDisplayName, type WorkspaceSlice } from "../types/workspaces";
 import { AgentTreeRow } from "./AgentTreeRow";
@@ -19,6 +24,8 @@ export interface WorkspaceTreeNodeProps {
   readonly renamingAgentId: string | null;
   readonly busyKeys: ReadonlySet<string>;
   readonly presetReady: boolean;
+  readonly terminalOpen?: boolean;
+  readonly repoOpenSlotIds?: readonly string[];
   readonly onToggleExpand: (workspaceId: string) => void;
   readonly onFocusWorkspace: (workspaceId: string) => void;
   readonly onCloseWorkspace: (workspaceId: string) => void;
@@ -50,9 +57,9 @@ function filterWorkspaceSlots(
   aliases: Readonly<Record<string, string>>,
   query: string,
 ): readonly AgentSlotState[] {
-  const slots =
-    activeSlots ??
-    buildVisibleSlots(slice.agents, Math.min(Math.max(2, slice.agents.length), 4), defaultPreset);
+  const slots = activeSlots
+    ? mergeSidebarSlots(activeSlots, slice.agents)
+    : buildVisibleSlots(slice.agents, Math.min(Math.max(2, slice.agents.length), 4), defaultPreset);
   return slots.filter((slot) => {
     const alias = resolveAgentDisplayName(slot.agent_id, aliases);
     return (
@@ -173,6 +180,11 @@ export function WorkspaceTreeNode(props: WorkspaceTreeNodeProps) {
   const pendingApprovals = slice.loaded
     ? slice.approvals.length
     : Math.max(slice.approvals.length, slice.summary.pending_approvals);
+  const openIds = props.repoOpenSlotIds ?? filteredSlots.map((s) => s.agent_id);
+  const terminalOpen = props.terminalOpen ?? true;
+  const busyFor = (id: string) =>
+    props.busyKeys.has(makeBusyKey(wsId, `start-${id}`)) ||
+    props.busyKeys.has(makeBusyKey(wsId, `kill-${id}`));
 
   return (
     <div
@@ -191,42 +203,37 @@ export function WorkspaceTreeNode(props: WorkspaceTreeNodeProps) {
 
       {expanded && (
         <div role="tree" aria-label={`${repoName} 智能体`} className="space-y-1 pb-1.5 pl-3 pr-1">
-          {filteredSlots.map((slot) => {
-            const task = slot.current_task_id
-              ? (slice.tasks.find((t) => t.task_id === slot.current_task_id) ?? null)
-              : null;
-            return (
-              <AgentTreeRow
-                key={`${wsId}:${slot.agent_id}`}
-                slot={slot}
-                task={task}
-                aliases={aliases}
-                focused={isActive && props.focusedAgentId === slot.agent_id}
-                expanded={isActive && props.expandedAgentIds.includes(slot.agent_id)}
-                editing={isActive && props.renamingAgentId === slot.agent_id}
-                busy={
-                  props.busyKeys.has(makeBusyKey(wsId, `start-${slot.agent_id}`)) ||
-                  props.busyKeys.has(makeBusyKey(wsId, `kill-${slot.agent_id}`))
-                }
-                canStart={props.presetReady && !slice.orchestratorRunning}
-                onFocus={(agentId) => props.onFocusAgent(wsId, agentId)}
-                onToggleExpand={(agentId) => {
-                  if (!isActive) props.onFocusAgent(wsId, agentId);
-                  props.onToggleAgentExpand(agentId);
-                }}
-                onStartRename={(agentId) => props.onStartRename(wsId, agentId)}
-                onCommitRename={(agentId, nextName) =>
-                  props.onCommitRename(agentId, nextName, slice.summary.repo_root)
-                }
-                onCancelRename={props.onCancelRename}
-                onOpenMenu={(agentId, x, y) => props.onOpenMenu(wsId, agentId, x, y)}
-                onBrowseFiles={(targetSlot) => props.onBrowseFiles(wsId, targetSlot)}
-                onInspectDiff={(targetSlot) => props.onInspectDiff(wsId, targetSlot)}
-                onStart={(agentId) => props.onStartAgent(wsId, agentId)}
-                onKill={(agentId) => props.onKillAgent(wsId, agentId)}
-              />
-            );
-          })}
+          {filteredSlots.map((slot) => (
+            <AgentTreeRow
+              key={`${wsId}:${slot.agent_id}`}
+              slot={slot}
+              task={slice.tasks.find((t) => t.task_id === slot.current_task_id) ?? null}
+              aliases={aliases}
+              focused={isActive && props.focusedAgentId === slot.agent_id}
+              expanded={isActive && props.expandedAgentIds.includes(slot.agent_id)}
+              editing={isActive && props.renamingAgentId === slot.agent_id}
+              busy={busyFor(slot.agent_id)}
+              canStart={props.presetReady && !slice.orchestratorRunning}
+              backgroundRunning={isSlotHiddenRunning(slot, {
+                isActiveWorkspace: isActive,
+                terminalOpen,
+                openSlotIds: openIds,
+              })}
+              onFocus={(id) => props.onFocusAgent(wsId, id)}
+              onToggleExpand={(id) => {
+                if (!isActive) props.onFocusAgent(wsId, id);
+                props.onToggleAgentExpand(id);
+              }}
+              onStartRename={(id) => props.onStartRename(wsId, id)}
+              onCommitRename={(id, name) => props.onCommitRename(id, name, slice.summary.repo_root)}
+              onCancelRename={props.onCancelRename}
+              onOpenMenu={(id, x, y) => props.onOpenMenu(wsId, id, x, y)}
+              onBrowseFiles={(target) => props.onBrowseFiles(wsId, target)}
+              onInspectDiff={(target) => props.onInspectDiff(wsId, target)}
+              onStart={(id) => props.onStartAgent(wsId, id)}
+              onKill={(id) => props.onKillAgent(wsId, id)}
+            />
+          ))}
           {filteredSlots.length === 0 && (
             <p className="px-2 py-1 text-2xs text-[var(--text-muted)]">无匹配的 Agent 槽位</p>
           )}

@@ -137,17 +137,25 @@ function findButton(text: string, parent: ParentNode = host) {
   if (!el) throw new Error(`Missing button: ${text}`);
   return el;
 }
+function selectPaneCount(count: number) {
+  const select = host.querySelector<HTMLSelectElement>('select[aria-label="并发槽位数"]');
+  if (!select) throw new Error("Missing pane-count select");
+  return act(async () => {
+    select.value = String(count);
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
 
 it("shrinks an expanded idle pane without losing the selected terminal", async () => {
   serveWorkspaces(Promise.resolve());
   vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
   await act(async () => root.render(<App />));
-  await click(findButton("4屏"));
+  await selectPaneCount(4);
   const fourth = host.querySelector('[data-slot-id="agent-4"]');
   if (!fourth) throw new Error("Missing fourth terminal");
   await click(findButton("展开单终端", fourth));
   expect(visible()).toEqual(["agent-4"]);
-  await click(findButton("2屏"));
+  await selectPaneCount(2);
   expect(visible()).toEqual(["agent-1", "agent-2"]);
   expect(host.querySelectorAll('[role="tab"][aria-selected="true"]')).toHaveLength(1);
 });
@@ -374,7 +382,7 @@ it("previews B/4 without changing the two slots in a simulated launch in B or A"
   });
   vi.spyOn(window, "innerWidth", "get").mockReturnValue(1024);
   await act(async () => root.render(<App />));
-  await click(findButton("2屏"));
+  await selectPaneCount(2);
   await chooseBackgroundSlot(4);
   expect(visible()).toEqual(["agent-4"]);
   await click(findButton("全部启动"));
@@ -614,7 +622,7 @@ it("shows the idle fourth slot selected in a background tree, then honors an exp
   if (!fourth) throw new Error("Missing B/agent-4");
   await act(async () => fourth.click());
   expect(visible()).toEqual(["agent-4"]);
-  await click(findButton("2屏"));
+  await selectPaneCount(2);
   expect(visible()).toEqual(["agent-1"]);
 });
 
@@ -732,7 +740,7 @@ it("reserves a wide pane for a custom approval only when its context is selected
   });
   vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
   await act(async () => root.render(<App />));
-  await click(findButton("4屏"));
+  await selectPaneCount(4);
   const header = host.querySelector<HTMLButtonElement>(
     '[data-workspace-node="B"] button[title="/repo/B"]',
   );
@@ -766,7 +774,7 @@ it("keeps the selected fourth tab visible when a custom terminal becomes busy", 
   });
   vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
   await act(async () => root.render(<App />));
-  await click(findButton("4屏"));
+  await selectPaneCount(4);
   const fourth = host.querySelector<HTMLButtonElement>('[role="tab"]:nth-child(4)');
   if (!fourth) throw new Error("Fourth tab missing");
   await click(fourth);

@@ -41,7 +41,7 @@ export function TaskBoard(props: TaskBoardProps) {
   };
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col">
+    <section className={expanded ? "flex min-h-0 flex-1 flex-col" : "flex shrink-0 flex-col"}>
       <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3 py-2">
         <button
           type="button"

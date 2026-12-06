@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from "react";
+import { DEFAULT_PREVIEW_FREE_SIZE } from "../hooks/inspectorTabLayout";
+import type { PreviewFreeSize } from "../hooks/layoutPrefsSchema";
 import type { PreviewSessionHandle } from "../hooks/usePreviewSession";
 import type { PreviewViewportPresetMeta } from "../types/designMode";
+import { PreviewFreeformHandle } from "./PreviewFreeformHandle";
 
 export interface PreviewViewportStageProps {
   readonly preview: PreviewSessionHandle;
   readonly preset: PreviewViewportPresetMeta;
   readonly hasWorkspace: boolean;
+  readonly freeSize?: PreviewFreeSize;
+  readonly onCommitFreeSize?: (next: PreviewFreeSize) => void;
+  readonly onResetFreeSize?: () => void;
 }
 
 export function computeViewportScale(stageWidth: number, targetWidth: number): number {
@@ -102,6 +108,7 @@ export function PreviewViewportStage(props: PreviewViewportStageProps) {
   const { preview, preset, hasWorkspace } = props;
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageWidth, setStageWidth] = useState(0);
+  const [localFreeSize, setLocalFreeSize] = useState(DEFAULT_PREVIEW_FREE_SIZE);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -115,6 +122,31 @@ export function PreviewViewportStage(props: PreviewViewportStageProps) {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  if (preview.session && preset.id === "free") {
+    const activeSize = props.freeSize ?? localFreeSize;
+    return (
+      <div
+        ref={stageRef}
+        className="flex min-h-0 flex-1 items-start justify-start overflow-auto bg-[var(--bg-canvas)] p-3"
+      >
+        <PreviewFreeformHandle
+          size={activeSize}
+          onCommitSize={props.onCommitFreeSize ?? setLocalFreeSize}
+          onResetSize={props.onResetFreeSize ?? (() => setLocalFreeSize(DEFAULT_PREVIEW_FREE_SIZE))}
+        >
+          <iframe
+            key={`${preview.session.session_id}:${preview.reloadNonce}`}
+            ref={preview.iframeRef}
+            src={preview.session.proxy_url}
+            title="本地页面预览"
+            onLoad={preview.onIframeLoad}
+            className="h-full w-full border-0 bg-white"
+          />
+        </PreviewFreeformHandle>
+      </div>
+    );
+  }
 
   const layout = buildViewportLayout(preset, stageWidth, preview.session !== null);
 

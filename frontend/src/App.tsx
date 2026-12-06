@@ -2,15 +2,18 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { CloseConfirmModal } from "./components/CloseConfirmModal";
 import { StartupGuard } from "./components/StartupGuard";
 import { WorkbenchShell } from "./components/WorkbenchShell";
+import { upsertRepoLayoutPrefs } from "./hooks/layoutPrefsMigration";
+import { computeNextOpenedSlotIds, resolveRepoLayoutPrefs } from "./hooks/terminalSplitLayout";
 import { useAgentAliases } from "./hooks/useAgentAliases";
 import { useHarnessActions } from "./hooks/useHarnessActions";
 import { isSlotBusy, useHarnessState } from "./hooks/useHarnessState";
 import { useLayoutPreferences } from "./hooks/useLayoutPreferences";
 import { useThemePreference } from "./hooks/useThemePreference";
 import {
-  buildVisibleSlots,
+  buildOpenSlots,
   computeMinPaneCount,
   resolveInspectorTarget,
+  SLOT_IDS,
 } from "./hooks/useWorkbenchLayout";
 import { useWorkbenchSessionPrefs } from "./hooks/useWorkbenchSessionPrefs";
 import { createWorkspaceFocusOrder } from "./hooks/workspaceFocusOrder";
@@ -37,22 +40,62 @@ export function App() {
     const slot = workspacesByIdRef.current[wsId]?.agents.find((a) => a.agent_id === agentId);
     return slot !== undefined && isSlotBusy(slot);
   }, []);
-  const prefs = useWorkbenchSessionPrefs(state.presets, state.activeWorkspaceId, isAgentRunning);
+  const revealAgentRef = useRef<(agentId: string) => void>(() => {});
+  const onRevealAgent = useCallback((agentId: string): void => {
+    revealAgentRef.current(agentId);
+  }, []);
+  const prefs = useWorkbenchSessionPrefs(
+    state.presets,
+    state.activeWorkspaceId,
+    isAgentRunning,
+    onRevealAgent,
+  );
+  const repoPrefs = useMemo(
+    () => resolveRepoLayoutPrefs(layout.prefs.byRepo, currentRepo, prefs.paneCount),
+    [currentRepo, layout.prefs.byRepo, prefs.paneCount],
+  );
+  const openSlotIds = repoPrefs.openSlotIds;
+  revealAgentRef.current = (agentId: string): void => {
+    const wsId = state.activeWorkspaceId;
+    const busy = wsId !== null && isAgentRunning(wsId, agentId);
+    const isApproval = state.approvals[0]?.agent_id === agentId;
+    const isStandard = SLOT_IDS.some((id) => id === agentId);
+    const shouldAdd = Boolean(
+      currentRepo && isStandard && (busy || isApproval) && !openSlotIds.includes(agentId),
+    );
+    layout.patchPrefs((prev) => ({
+      ...prev,
+      terminalOpen: true,
+      byRepo:
+        shouldAdd && currentRepo
+          ? upsertRepoLayoutPrefs(prev.byRepo, currentRepo, {
+              openSlotIds: computeNextOpenedSlotIds(openSlotIds, agentId).nextIds,
+            })
+          : prev.byRepo,
+    }));
+  };
   const minPaneCount = useMemo(() => computeMinPaneCount(state.agents), [state.agents]);
-  const effectivePaneCount = Math.max(prefs.paneCount, minPaneCount);
+  const effectivePaneCount = openSlotIds.length;
   const approvalAgent = state.approvals[0]?.agent_id;
   const revealedApproval = prefs.focusedAgentId === approvalAgent ? approvalAgent : undefined;
-  const displayPaneCount = Math.max(effectivePaneCount, prefs.previewPaneCount);
   const visibleSlots = useMemo(
     () =>
-      buildVisibleSlots(
-        state.agents,
-        displayPaneCount,
-        prefs.selectedPreset,
-        revealedApproval,
-        prefs.focusedAgentId,
-      ),
-    [displayPaneCount, prefs.selectedPreset, state.agents, revealedApproval, prefs.focusedAgentId],
+      buildOpenSlots({
+        agents: state.agents,
+        openSlotIds,
+        defaultPreset: prefs.selectedPreset,
+        previewSlotId: prefs.previewSlotId,
+        approvalAgent: revealedApproval,
+        focusedAgent: prefs.focusedAgentId,
+      }),
+    [
+      openSlotIds,
+      prefs.selectedPreset,
+      prefs.previewSlotId,
+      state.agents,
+      revealedApproval,
+      prefs.focusedAgentId,
+    ],
   );
   const { focusedAgentId, setFocusedAgentId } = prefs;
   useLayoutEffect(() => {
@@ -101,6 +144,7 @@ export function App() {
       onSetAlias={aliasState.setAlias}
       onClearAlias={aliasState.clearAlias}
       visibleSlots={visibleSlots}
+      openSlotIds={openSlotIds}
       minPaneCount={minPaneCount}
       effectivePaneCount={effectivePaneCount}
       diffTarget={diffTarget}

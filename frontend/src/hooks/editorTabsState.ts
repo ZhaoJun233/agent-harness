@@ -185,22 +185,48 @@ export function applyTabSaved(
   });
 }
 
+export type EditorBatchCloseMode = "others" | "right" | "all";
+
+export function selectBatchCloseKeys(
+  tabs: readonly EditorTab[],
+  anchorKey: string | null,
+  mode: EditorBatchCloseMode,
+): readonly string[] {
+  if (mode === "all") return tabs.map((tab) => tab.key);
+  if (!anchorKey) return [];
+  const anchorIdx = tabs.findIndex((tab) => tab.key === anchorKey);
+  if (anchorIdx < 0) return [];
+  if (mode === "others") return tabs.filter((tab) => tab.key !== anchorKey).map((tab) => tab.key);
+  return tabs.slice(anchorIdx + 1).map((tab) => tab.key);
+}
+
+export function canStartWorkspaceClose(tabs: readonly EditorTab[], discard: boolean): boolean {
+  return !tabs.some((t) => t.saving || (!discard && isTabDirty(t)));
+}
+
 export function closeEditorTab(
   tabs: readonly EditorTab[],
   activeKey: string | null,
   targetKey: string,
 ): { readonly tabs: readonly EditorTab[]; readonly nextActiveKey: string | null } {
   const idx = tabs.findIndex((item) => item.key === targetKey);
-  if (idx < 0) {
-    return { tabs, nextActiveKey: activeKey };
-  }
+  if (idx < 0) return { tabs, nextActiveKey: activeKey };
   const next = tabs.filter((item) => item.key !== targetKey);
-  if (activeKey !== targetKey) {
-    return { tabs: next, nextActiveKey: activeKey };
-  }
-  if (next.length === 0) {
-    return { tabs: next, nextActiveKey: null };
-  }
-  const nextIdx = Math.min(idx, next.length - 1);
-  return { tabs: next, nextActiveKey: next[nextIdx]?.key ?? null };
+  if (activeKey !== targetKey) return { tabs: next, nextActiveKey: activeKey };
+  if (next.length === 0) return { tabs: next, nextActiveKey: null };
+  return { tabs: next, nextActiveKey: next[Math.min(idx, next.length - 1)]?.key ?? null };
+}
+
+export function closeEditorTabsBatch(
+  tabs: readonly EditorTab[],
+  activeKey: string | null,
+  removeKeys: ReadonlySet<string>,
+): { readonly tabs: readonly EditorTab[]; readonly nextActiveKey: string | null } {
+  if (removeKeys.size === 0) return { tabs, nextActiveKey: activeKey };
+  const activeIdx = activeKey ? tabs.findIndex((item) => item.key === activeKey) : -1;
+  const next = tabs.filter((item) => !removeKeys.has(item.key));
+  if (next.length === 0) return { tabs: next, nextActiveKey: null };
+  if (activeKey && !removeKeys.has(activeKey)) return { tabs: next, nextActiveKey: activeKey };
+  const candidateIdx = activeIdx >= 0 ? Math.min(activeIdx, next.length - 1) : 0;
+  return { tabs: next, nextActiveKey: next[candidateIdx]?.key ?? null };
 }

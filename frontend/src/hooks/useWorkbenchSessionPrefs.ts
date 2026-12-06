@@ -14,12 +14,14 @@ export function useWorkbenchSessionPrefs(
   presets: readonly CliPresetStatus[],
   activeWorkspaceId: string | null,
   isAgentRunning?: (wsId: string, agentId: string) => boolean,
+  onRevealAgent?: (agentId: string) => void,
 ) {
   const [selectedPreset, setSelectedPreset] = useState<CliPresetId>("shell");
   const userPickedPresetRef = useRef(false);
   const [customCmd, setCustomCmd] = useState("");
   const [paneCount, setLaunchPaneCount] = useState(2);
   const [previewPaneCount, setPreviewPaneCount] = useState(0);
+  const [previewSlotId, setPreviewSlotId] = useState<string | null>(null);
   const [autoFix, setAutoFix] = useState(true);
   const [focusedAgentId, setFocusedAgentIdRaw] = useState<string>("agent-1");
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
@@ -34,6 +36,8 @@ export function useWorkbenchSessionPrefs(
   focusedAgentIdRef.current = focusedAgentId;
   const isAgentRunningRef = useRef(isAgentRunning);
   isAgentRunningRef.current = isAgentRunning;
+  const onRevealAgentRef = useRef(onRevealAgent);
+  onRevealAgentRef.current = onRevealAgent;
 
   const setFocusedAgentId = useCallback((nextAgentId: string): void => {
     focusedAgentIdRef.current = nextAgentId;
@@ -45,13 +49,21 @@ export function useWorkbenchSessionPrefs(
     (agentId: string) => {
       const ids: readonly string[] = SLOT_IDS;
       setPreviewPaneCount(ids.indexOf(agentId) + 1);
+      setPreviewSlotId(agentId);
       setFocusedAgentId(agentId);
+      onRevealAgentRef.current?.(agentId);
     },
     [setFocusedAgentId],
   );
 
+  const clearPreviewSlot = useCallback((): void => {
+    setPreviewSlotId(null);
+    setPreviewPaneCount(0);
+  }, []);
+
   const setPaneCount = (count: number): void => {
     setPreviewPaneCount(0);
+    setPreviewSlotId(null);
     setLaunchPaneCount(count);
   };
 
@@ -100,6 +112,7 @@ export function useWorkbenchSessionPrefs(
   useLayoutEffect(() => {
     if (prevWsIdRef.current !== null && prevWsIdRef.current !== activeWorkspaceId) {
       setPreviewPaneCount(0);
+      setPreviewSlotId(null);
       setTaskFormMode(null);
       setExpandedAgentId(null);
       setInspectorRef(null);
@@ -135,6 +148,8 @@ export function useWorkbenchSessionPrefs(
     setCustomCmd,
     paneCount,
     previewPaneCount,
+    previewSlotId,
+    clearPreviewSlot,
     setPaneCount,
     autoFix,
     setAutoFix,
