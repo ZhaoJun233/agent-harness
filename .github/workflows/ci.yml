@@ -97,28 +97,21 @@ jobs:
         run: |
           uv run --project backend python -B - << 'EOF'
           import pathlib, re
-          docs = [
-              "README.md",
-              "docs/README.md",
-              "docs/specs/SPEC.md",
-              "docs/specs/CLEAN_CODE.md",
-              "docs/specs/BUSINESS.md",
-              "docs/specs/ARCHITECTURE.md",
-              "docs/specs/API.md",
-              "docs/operations/README.md",
-              "docs/operations/OPERATIONS.md",
-          ]
+          docs = sorted(pathlib.Path(".").glob("*.md"))
+          docs_dir = pathlib.Path("docs")
+          if docs_dir.is_dir():
+              docs.extend(sorted(p for p in docs_dir.rglob("*.md") if "plans" not in p.parts))
           pat = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)")
           broken = []
           checked = 0
           for d in docs:
-              text = pathlib.Path(d).read_text(encoding="utf-8")
+              text = d.read_text(encoding="utf-8")
               for m in pat.findall(text):
                   if m.startswith(("http://", "https://", "mailto:")):
                       continue
                   checked += 1
-                  if not (pathlib.Path(d).parent / m).resolve().exists():
-                      broken.append((d, m))
+                  if not (d.parent / m).resolve().exists():
+                      broken.append((d.as_posix(), m))
           print(f"checked={checked} broken={len(broken)}", broken)
           raise SystemExit(1 if broken else 0)
           EOF
