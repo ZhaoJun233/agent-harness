@@ -10,7 +10,8 @@ from collections.abc import Sequence
 from contextlib import suppress
 from pathlib import Path
 
-from core.env_manifest import is_private_env_path
+from core.env_manifest import is_private_git_path
+from core.git_excludes import append_exclude_lines
 from core.worktree_env import unlink_pointer_sync
 from models.errors import HTTP_CONFLICT, HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
 
@@ -18,7 +19,8 @@ PIPE = asyncio.subprocess.PIPE
 REMOVE_MAX_RETRIES = 5
 REV_PARSE_LINES = 2
 WIN_CREATE_NO_WINDOW = 0x08000000
-PROTECTED_PATH_PARTS = frozenset({".harness", "node_modules", ".envrc"})
+STATE_DIRS = (".harness", ".lockbay")
+PROTECTED_PATH_PARTS = frozenset({".harness", ".lockbay", "node_modules", ".envrc"})
 
 
 def _git_env() -> dict[str, str]:
@@ -68,10 +70,12 @@ async def run_git(cwd: Path, args: Sequence[str], check: bool = True) -> tuple[i
 
 def _resolve_main_root_sync(cwd: Path, top_raw: str, common_raw: str) -> Path:
     top_path, common_dir = Path(top_raw).resolve(), Path(common_raw)
-    if top_path.parent.name == "worktrees" and top_path.parent.parent.name == ".harness":
+    if top_path.parent.name == "worktrees" and top_path.parent.parent.name in STATE_DIRS:
         return top_path.parent.parent.parent
     c_res = common_dir.resolve() if common_dir.is_absolute() else (cwd / common_dir).resolve()
-    if c_res.name == ".git" and top_path.is_relative_to(c_res.parent / ".harness"):
+    if c_res.name == ".git" and any(
+        top_path.is_relative_to(c_res.parent / zone) for zone in STATE_DIRS
+    ):
         return c_res.parent
     return top_path
 
@@ -92,16 +96,6 @@ async def git_commit_args(cwd: Path) -> tuple[str, ...]:
     return ("-c", "user.name=Agent Harness", "-c", "user.email=harness@localhost")
 
 
-def _append_exclude_lines_sync(exclude_file: Path, patterns: Sequence[str]) -> None:
-    exclude_file.parent.mkdir(parents=True, exist_ok=True)
-    raw = exclude_file.read_bytes() if exclude_file.is_file() else b""
-    existing = {line.strip() for line in raw.decode("utf-8", errors="replace").splitlines()}
-    missing = [pat for pat in patterns if pat not in existing]
-    if missing:
-        prefix = b"" if not raw or raw.endswith(b"\n") else b"\n"
-        exclude_file.write_bytes(raw + prefix + ("\n".join(missing) + "\n").encode("utf-8"))
-
-
 async def ensure_harness_excluded(repo_root: Path, extra_patterns: Sequence[str] = ()) -> None:
     code, out, _ = await run_git(repo_root, ("rev-parse", "--git-common-dir"), check=False)
     if code != 0:
@@ -109,8 +103,12 @@ async def ensure_harness_excluded(repo_root: Path, extra_patterns: Sequence[str]
     common_dir = Path(out.strip())
     if not common_dir.is_absolute():
         common_dir = repo_root / common_dir
-    patterns = ["/.harness/", *(f"/{pat.lstrip('/')}" for pat in extra_patterns if pat)]
-    await asyncio.to_thread(_append_exclude_lines_sync, common_dir / "info" / "exclude", patterns)
+    patterns = [
+        "/.harness/",
+        "/.lockbay/",
+        *(f"/{pat.lstrip('/')}" for pat in extra_patterns if pat),
+    ]
+    await asyncio.to_thread(append_exclude_lines, common_dir / "info" / "exclude", patterns)
 
 
 def _inferred_worktree_info_sync(worktree_path: Path) -> tuple[Path, str] | None:
@@ -130,7 +128,7 @@ def _should_unstage_path(rel_path: str, extra_lower: frozenset[str]) -> bool:
     cleaned_low = cleaned.lower()
     if any(cleaned_low == item or cleaned_low.startswith(f"{item}/") for item in extra_lower):
         return True
-    return is_private_env_path(cleaned)
+    return is_private_git_path(cleaned)
 
 
 async def _verify_snapshot_branch(worktree_path: Path, main_root: Path, branch: str) -> str | None:

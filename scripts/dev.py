@@ -82,13 +82,9 @@ SIDECAR_BASENAME = "agent-harness-backend"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_BACKEND_PORT = 18420
 FRONTEND_PORT = 5173
-TERM_GRACE_SEC = 2.5
-TERM_POLL_SEC = 0.05
-TERMINATE_WAIT_SEC = 3.0
 MIN_PORT = 1
 MAX_PORT = 65535
 WIN_CREATE_NO_WINDOW = 0x08000000
-WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
 WIN_CREATE_SUSPENDED = 0x00000004
 
 
@@ -184,17 +180,26 @@ async def _prepare_dev_env(args: argparse.Namespace) -> dict[str, str]:
 
 async def _run_dev(args: argparse.Namespace) -> int:
     env = await _prepare_dev_env(args)
-    be_cmd = [
-        sys.executable,
-        str(BACKEND_DIR / "main.py"),
-        "--host",
-        args.host,
-        "--port",
-        str(args.port),
-        "--parent-pid",
-        str(os.getpid()),
-        "--allow-dev-origin",
-    ]
+    if args.rust_backend:
+        build = cast(
+            Callable[[str, Path, dict[str, str]], Awaitable[str]],
+            _load_sibling("dev_rust").build_daemon,
+        )
+        be_cmd = [await build(_resolve_bin("cargo", env), REPO_ROOT, env), "--compat-no-auth"]
+    else:
+        be_cmd = [sys.executable, str(BACKEND_DIR / "main.py")]
+    owner = "--ephemeral-parent-pid" if args.rust_backend else "--parent-pid"
+    be_cmd.extend(
+        [
+            "--host",
+            args.host,
+            "--port",
+            str(args.port),
+            owner,
+            str(os.getpid()),
+            "--allow-dev-origin",
+        ]
+    )
     if args.workspace:
         be_cmd.extend(["--workspace", args.workspace])
     fe_env = {**env, "VITE_HARNESS_API_URL": f"http://{args.host}:{args.port}"}
@@ -210,9 +215,8 @@ async def _run_dev(args: argparse.Namespace) -> int:
         print(f"[OK] Backend http://{args.host}:{args.port} & Frontend ready.", flush=True)
         if not args.web_only:
             tauri_bin = shutil.which("tauri", path=env.get("PATH"))
-            t_cmd = (
-                [tauri_bin, "dev"] if tauri_bin else [_resolve_bin("cargo", env), "tauri", "dev"]
-            )
+            t_cmd = [tauri_bin] if tauri_bin else [_resolve_bin("cargo", env), "tauri"]
+            t_cmd.append("dev")
             managed.append(await _spawn(t_cmd, REPO_ROOT, env))
         done, pending = await asyncio.wait(
             [asyncio.create_task(p.wait()) for p, _ in managed],
@@ -232,6 +236,7 @@ async def _run_dev(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Start Agent Harness dev environment")
     parser.add_argument("--web-only", action="store_true", help="Run without Tauri")
+    parser.add_argument("--rust-backend", action="store_true", help="Use experimental lockbayd")
     parser.add_argument("--workspace", default=None, help="Initial workspace path")
     parser.add_argument("--host", choices=(DEFAULT_HOST, "localhost"), default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_BACKEND_PORT)

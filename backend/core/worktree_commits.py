@@ -5,14 +5,14 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path, PurePosixPath
 
-from core.env_manifest import is_private_env_path
+from core.env_manifest import is_private_git_path
 from core.git_ops import ensure_harness_excluded, run_git
 from core.open_workspaces_store import workspace_id_for_resolved
 from models.schemas import WorkspaceInfo
 
 GitRunner = Callable[[Path, Sequence[str], bool], Awaitable[tuple[int, str, str]]]
 
-PROTECTED_TOP_DIRS = frozenset({".harness", "node_modules"})
+PROTECTED_TOP_DIRS = frozenset({".harness", ".lockbay", "node_modules"})
 PROTECTED_PATH_PARTS = PROTECTED_TOP_DIRS | frozenset({".envrc"})
 LS_TREE_FIELD_COUNT = 3
 
@@ -30,7 +30,7 @@ def is_protected_commit_path(rel_path: str, extra_protected: frozenset[str]) -> 
     cleaned_low = cleaned.lower()
     if any(cleaned_low == item or cleaned_low.startswith(f"{item}/") for item in extra_lower):
         return True
-    return is_private_env_path(cleaned)
+    return is_private_git_path(cleaned)
 
 
 def _parse_ls_tree_z(raw: str, extra_set: frozenset[str]) -> dict[str, tuple[str, str]]:

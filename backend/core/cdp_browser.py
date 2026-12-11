@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 
 from core.cdp_helpers import cleanup_temp_dir as cleanup_temp_dir
 from core.cdp_helpers import create_temp_user_data_dir as create_temp_user_data_dir
+from core.local_discovery import safe_path_dirs
 from core.win_job import WinJobObject, create_win_job
 from models.preview import CdpStatusResponse
 
@@ -53,7 +54,6 @@ HEADLESS_BASE_ARGS: tuple[str, ...] = (
     "--metrics-recording-only",
     "--remote-debugging-address=127.0.0.1",
     "--remote-debugging-port=0",
-    "--proxy-server=direct://",
 )
 
 
@@ -62,25 +62,12 @@ class BrowserBinary(BaseModel):
 
     name: str
     path: str
-
-
-def _iter_safe_path_dirs() -> list[Path]:
-    cwd_norm = os.path.normcase(str(Path.cwd().resolve()))
-    dirs: list[Path] = []
-    for raw_entry in os.environ.get("PATH", "").split(os.pathsep):
-        entry = raw_entry.strip().strip('"')
-        if not entry or entry in {".", "./", ".\\"}:
-            continue
-        with suppress(OSError):
-            dir_path = Path(entry).resolve()
-            if os.path.normcase(str(dir_path)) != cwd_norm and dir_path.is_dir():
-                dirs.append(dir_path)
-    return dirs
+    network_args: tuple[str, ...] = ()
 
 
 def _first_posix_exec(commands: Sequence[str]) -> str | None:
     for cmd in commands:
-        for dir_path in _iter_safe_path_dirs():
+        for dir_path in safe_path_dirs(os.environ.get("PATH")):
             candidate = dir_path / cmd
             if candidate.is_file() and os.access(candidate, os.X_OK):
                 # Keep symlink basename so snap/wrapper argv[0] dispatch remains intact.
@@ -90,7 +77,7 @@ def _first_posix_exec(commands: Sequence[str]) -> str | None:
 
 def _first_windows_path_exe(commands: Sequence[str]) -> str | None:
     exe_names = [cmd if cmd.lower().endswith(".exe") else f"{cmd}.exe" for cmd in commands]
-    for dir_path in _iter_safe_path_dirs():
+    for dir_path in safe_path_dirs(os.environ.get("PATH")):
         for exe_name in exe_names:
             candidate = dir_path / exe_name
             if candidate.is_file() and candidate.suffix.lower() == ".exe":
@@ -99,7 +86,11 @@ def _first_windows_path_exe(commands: Sequence[str]) -> str | None:
 
 
 def _detect_windows_browser_sync() -> BrowserBinary | None:
-    roots = [Path(val) for key in WIN_ROOT_ENV_VARS if (val := os.environ.get(key))]
+    roots = [
+        Path(val)
+        for key in WIN_ROOT_ENV_VARS
+        if (val := os.environ.get(key)) and Path(val).is_absolute()
+    ]
     for name, _cmds, rel_exe in WIN_BROWSER_CANDIDATES:
         for root in roots:
             candidate = root / rel_exe
@@ -151,7 +142,13 @@ class BrowserProcess:
 
 async def launch_headless_browser(binary: BrowserBinary, user_data_dir: Path) -> BrowserProcess:
     linux_args = ("--disable-dev-shm-usage",) if sys.platform.startswith("linux") else ()
-    args = (*HEADLESS_BASE_ARGS, *linux_args, f"--user-data-dir={user_data_dir}", "about:blank")
+    args = (
+        *HEADLESS_BASE_ARGS,
+        *linux_args,
+        *binary.network_args,
+        f"--user-data-dir={user_data_dir}",
+        "about:blank",
+    )
     devnull = asyncio.subprocess.DEVNULL
     if sys.platform == "win32":
         return await launch_windows_tree((binary.path, *args))

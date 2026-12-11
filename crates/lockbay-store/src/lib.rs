@@ -1,0 +1,54 @@
+use lockbay_core::WorkspaceId;
+use std::{io, path::Path};
+
+mod blackboard;
+mod execution;
+mod recovery;
+mod registry;
+mod task_record;
+mod workspace_lease;
+mod worktree_tasks;
+pub use blackboard::Blackboard;
+pub use execution::{Attempt, Step};
+pub use recovery::{Interrupted, recover_interrupted};
+pub use registry::{RegistryDisk, SavedRoots, StoreError};
+pub use task_record::{BoardError, DesignAssets, NewTask, RetryPatch, TaskRecord, TaskStatus};
+pub use workspace_lease::WorkspaceLease;
+pub use worktree_tasks::{Binding, WorktreeTasks};
+
+/// Physical directory identity in the legacy protocol's native UTF-8 spelling.
+#[derive(Clone, Debug)]
+pub struct WorkspaceRoot {
+    id: WorkspaceId,
+    path: String,
+}
+
+impl WorkspaceRoot {
+    pub fn resolve(path: &Path) -> io::Result<Self> {
+        let root = dunce::canonicalize(path)?;
+        if !root.metadata()?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotADirectory,
+                "workspace is not a directory",
+            ));
+        }
+        let path = root.into_os_string().into_string().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "workspace path is not valid UTF-8",
+            )
+        })?;
+        Ok(Self {
+            id: WorkspaceId::for_resolved_root(&path),
+            path,
+        })
+    }
+
+    pub fn id(&self) -> &WorkspaceId {
+        &self.id
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}

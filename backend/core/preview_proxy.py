@@ -7,12 +7,14 @@ import secrets
 import socket
 from contextlib import suppress
 from datetime import UTC, datetime
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
 import uvicorn
 
+from core.capture_scope import CaptureScope
+from core.capture_target import resolve_capture_target_url as resolve_capture_target_url
 from core.local_endpoint import DEFAULT_HOST, DEFAULT_PORT
 from core.preview_bridge_js import (
     build_bridge_script_hash,
@@ -22,7 +24,6 @@ from core.preview_bridge_js import (
 from core.preview_forwarder import TOKEN_QUERY_PARAM, ProxyServerConfig, build_proxy_asgi_app
 from core.preview_security import (
     AUTH_COOKIE_NAME,
-    FORBIDDEN_URL_CHAR_RE,
     PROD_PREVIEW_PARENT_ORIGINS,
     ParsedTarget,
     bind_ephemeral_loopback,
@@ -30,7 +31,6 @@ from core.preview_security import (
     validate_loopback_target,
 )
 from core.preview_server import await_server_ready, close_raw_resources, run_proxy_server
-from core.preview_ws_forwarder import split_query_token
 from core.runtime_guard import await_uninterruptible
 from models.errors import HTTP_CONFLICT, HTTP_NOT_FOUND, ErrorCode, HarnessError
 from models.preview import ClosePreviewSessionResponse, PreviewSessionInfo
@@ -69,18 +69,38 @@ class PreviewProxyManager:
         self._sessions: dict[str, _ProxySessionRecord] = {}
         self._lock = asyncio.Lock()
         self._cdp_semaphore = asyncio.Semaphore(1)
+        self.captures = CaptureScope(
+            lambda port: self._upstream_port(port) or port in self.blocked_ports
+        )
         self._closed = False
 
     @property
     def blocked_ports(self) -> frozenset[int]:
-        return frozenset({self._api_port, *(rec.proxy_port for rec in self._sessions.values())})
+        return self.captures.ports | {
+            self._api_port,
+            *(rec.proxy_port for rec in self._sessions.values()),
+        }
 
     @property
     def cdp_semaphore(self) -> asyncio.Semaphore:
         return self._cdp_semaphore
 
+    @property
+    def credentials(self) -> tuple[str, ...]:
+        return tuple(
+            key
+            for rec in self._sessions.values()
+            for key in (rec.auth_token, rec.info.session_token)
+        )
+
+    def _upstream_port(self, port: int) -> bool:
+        return self.captures.is_target(port) or any(
+            urlsplit(s.target_origin).port == port for s in self._sessions.values()
+        )
+
     async def _stop_record(self, rec: _ProxySessionRecord) -> None:
         rec.server.should_exit = True
+        await self.captures.retire(rec.info.session_id)
         try:
             with suppress(Exception):
                 try:
@@ -99,6 +119,10 @@ class PreviewProxyManager:
         rec: _ProxySessionRecord | None = None
         try:
             proxy_port = int(sock.getsockname()[1])
+            if proxy_port == parsed.port or self._upstream_port(proxy_port):
+                raise HarnessError(
+                    ErrorCode.CONFLICT, "Preview port conflicts with an upstream", HTTP_CONFLICT
+                )
             proxy_origin = f"http://{DEFAULT_HOST}:{proxy_port}"
             auth_token, bridge_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
             timeout = httpx.Timeout(
@@ -218,26 +242,5 @@ class PreviewProxyManager:
         await self._close_filtered(ws_id)
 
     async def shutdown(self) -> None:
+        await self.captures.retire()
         await self._close_filtered(None, mark_closed=True)
-
-
-def resolve_capture_target_url(
-    manager: PreviewProxyManager, ws_id: str, session_id: str | None, page_url: str
-) -> str:
-    candidate = page_url
-    if session_id is not None and not FORBIDDEN_URL_CHAR_RE.search(page_url):
-        match = next((s for s in manager.list_sessions(ws_id) if s.session_id == session_id), None)
-        if match is not None:
-            parsed = urlsplit(page_url)
-            if (
-                parsed.scheme.lower() == "http"
-                and f"http://{parsed.netloc}".lower() == match.proxy_origin
-            ):
-                t_parts = urlsplit(match.target_url)
-                encoded_qs = quote(parsed.query, safe="=&/?:@!$'()*+,;=-._~%").encode("ascii")
-                _, clean_qs = split_query_token(encoded_qs)
-                path = parsed.path or "/"
-                candidate = t_parts._replace(
-                    path=path, query=clean_qs, fragment=parsed.fragment
-                ).geturl()
-    return validate_loopback_target(candidate, manager.blocked_ports).normalized_url

@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
-from core.env_manifest import is_private_env_path, is_safe_rel_entry, is_valid_commit_sha
+from core.env_manifest import is_private_git_path, is_safe_rel_entry, is_valid_commit_sha
 from core.git_ops import run_git
 from core.worktree_env import is_private_env_name
 from models.errors import HTTP_CONFLICT, ErrorCode, HarnessError
@@ -204,10 +204,18 @@ async def collect_worktree_diff(
             ErrorCode.CONFLICT, f"Invalid base_commit SHA: '{base_commit}'", HTTP_CONFLICT
         )
     disk_envs = await asyncio.to_thread(_scan_private_root_names_sync, worktree_path)
-    _, tracked_list, _ = await run_git(worktree_path, ("ls-files", "-z"), check=False)
-    private_tracked = {rel for rel in tracked_list.split("\0") if rel and is_private_env_path(rel)}
+    _, tracked_list, _ = await run_git(worktree_path, ("ls-files", "-z"))
+    _, base_paths, _ = await run_git(
+        worktree_path, ("ls-tree", "--name-only", "-r", "-z", base_commit)
+    )
+    private_tracked = {
+        rel
+        for listing in (tracked_list, base_paths)
+        for rel in listing.split("\0")
+        if rel and _protected_diff_path(rel)
+    }
     safe_ignored = {name for name in ignored_names if is_safe_rel_entry(name)}
-    excluded_top = safe_ignored | disk_envs | {".harness"}
+    excluded_top = safe_ignored | disk_envs | {".harness", ".lockbay", "node_modules"}
     exclude_specs = [f":(literal,exclude){p}" for p in sorted(excluded_top | private_tracked)]
     _, tracked_diff, _ = await run_git(
         worktree_path, ("diff", "--no-ext-diff", base_commit, "--", ".", *exclude_specs)
@@ -219,7 +227,7 @@ async def collect_worktree_diff(
     untracked_rels = [
         rel
         for rel in untracked_out.split("\0")
-        if rel and rel.split("/")[0] not in excluded_top and not is_private_env_path(rel)
+        if rel and rel.split("/")[0] not in excluded_top and not _protected_diff_path(rel)
     ]
     rem = max(0, MAX_TOTAL_DIFF_BYTES - len(tracked_capped.encode("utf-8", errors="replace")))
     untracked_diff = await asyncio.to_thread(
@@ -227,3 +235,10 @@ async def collect_worktree_diff(
     )
     combined = tracked_capped + untracked_diff
     return combined, _parse_diff_stats(combined)
+
+
+def _protected_diff_path(rel: str) -> bool:
+    parts = rel.replace("\\", "/").lower().split("/")
+    return bool(
+        {".lockbay", ".harness", "node_modules"}.intersection(parts)
+    ) or is_private_git_path(rel)

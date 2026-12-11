@@ -1,0 +1,23 @@
+[package]
+name = "lockbay-store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cap-std = "4"
+cap-fs-ext = "4"
+same-file = "1"
+dunce = "1"
+lockbay-core.workspace = true
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

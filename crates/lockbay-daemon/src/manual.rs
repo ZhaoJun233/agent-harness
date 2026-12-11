@@ -1,0 +1,119 @@
+use crate::{
+    api::{App, workspace_id},
+    events::Event,
+    security::ApiError,
+};
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{Path, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use lockbay_core::SafeId;
+use lockbay_runtime::{
+    AgentSlot,
+    manual::{Approval, Decision, Killed, Notice, Notify, Start, StartContext},
+};
+use std::sync::Arc;
+
+pub(super) fn routes() -> Router<App> {
+    Router::new()
+        .route("/api/workspaces/{ws_id}/agents/{id}/start", post(start))
+        .route("/api/workspaces/{ws_id}/agents/{id}/kill", post(kill))
+        .route("/api/workspaces/{ws_id}/approvals", get(pending))
+        .route("/api/workspaces/{ws_id}/approvals/{id}", post(decide))
+}
+pub(super) fn id(raw: &str, field: &str) -> Result<SafeId, ApiError> {
+    raw.parse().map_err(|e: lockbay_core::InvalidId| {
+        ApiError::new(StatusCode::BAD_REQUEST, format!("{field}: {e}"))
+    })
+}
+pub(super) fn notifier(app: &App, ws: &str) -> Notify {
+    let bus = app.events.clone();
+    let ws = ws.to_owned();
+    Arc::new(move |notice| {
+        let workspace_id = ws.clone();
+        let event = match notice {
+            Notice::Task(task) => Event::TaskUpdated {
+                workspace_id,
+                payload: serde_json::json!(task),
+            },
+            Notice::Slot(payload) => Event::AgentStatus {
+                workspace_id,
+                payload,
+            },
+            Notice::Required(payload) => Event::ApprovalRequired {
+                workspace_id,
+                payload,
+            },
+            Notice::Resolved(payload) => Event::ApprovalResolved {
+                workspace_id,
+                payload,
+            },
+        };
+        let _ = bus.send(event);
+    })
+}
+async fn start(
+    State(app): State<App>,
+    Path((ws, aid)): Path<(String, String)>,
+    body: Bytes,
+) -> Result<Json<AgentSlot>, ApiError> {
+    let agent = id(&aid, "path.agent_id")?;
+    let owner = workspace_id(ws.clone())?;
+    let notify = notifier(&app, &ws);
+    let api_port = app.api_port;
+    let req = if body.is_empty() {
+        Start::default()
+    } else {
+        serde_json::from_slice::<Option<Start>>(&body)
+            .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "body: Invalid request payload"))?
+            .unwrap_or_default()
+    };
+    app.access(move |r| {
+        let s = r.scope(owner)?;
+        let ctx = StartContext {
+            root: s.root().to_owned(),
+            workspace_id: ws,
+            api_port,
+            notify,
+        };
+        Ok(Json(s.terminals().start(&agent, req, ctx)?))
+    })
+    .await
+}
+async fn kill(
+    State(app): State<App>,
+    Path((ws, aid)): Path<(String, String)>,
+) -> Result<Json<Killed>, ApiError> {
+    let agent = id(&aid, "path.agent_id")?;
+    let notify = notifier(&app, &ws);
+    let ws = workspace_id(ws)?;
+    // 先在全局锁内校验工作区并克隆 Terminals，释放锁后再阻塞等待进程树退出。
+    let terminals = app.access(move |r| Ok(r.scope(ws)?.terminals())).await?;
+    let killed = tokio::task::spawn_blocking(move || terminals.kill(&agent, notify))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    Ok(Json(killed))
+}
+async fn pending(
+    State(app): State<App>,
+    Path(ws): Path<String>,
+) -> Result<Json<Vec<Approval>>, ApiError> {
+    let ws = workspace_id(ws)?;
+    app.access(move |r| Ok(Json(r.scope(ws)?.terminals().pending())))
+        .await
+}
+async fn decide(
+    State(app): State<App>,
+    Path((ws, raw)): Path<(String, String)>,
+    body: Result<Json<Decision>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<Approval>, ApiError> {
+    let req = id(&raw, "path.request_id")?;
+    let ws = workspace_id(ws)?;
+    let Json(d) =
+        body.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "body: Invalid request payload"))?;
+    app.access(move |r| Ok(Json(r.scope(ws)?.terminals().decide(&req, d)?)))
+        .await
+}

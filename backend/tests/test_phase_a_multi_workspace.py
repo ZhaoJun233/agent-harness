@@ -176,7 +176,10 @@ def test_ws_events_terminal_isolation_and_close_disconnect(tmp_path: Path) -> No
             Client.post(tc, f"/api/workspaces/{ws_b}/agents/agent-1/kill", headers=ui)
             assert Client.delete(tc, f"/api/workspaces/{ws_b}", headers=ui).status_code == 200
             with pytest.raises(WebSocketDisconnect) as closed_exc:
-                tb.receive_text()
+                # Closing cannot retract terminal frames already delivered to the client.
+                for _ in range(256):
+                    buf_b += tb.receive_text()
+                    assert "TOKEN_ALPHA" not in buf_b
             assert closed_exc.value.code == 1000
         Client.post(tc, f"/api/workspaces/{ws_a}/agents/agent-1/kill", headers=ui)
 

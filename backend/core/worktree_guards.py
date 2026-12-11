@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from core.env_manifest import is_valid_commit_sha
 from core.git_ops import git_commit_args, is_commit_ancestor, run_git
 from core.worktree_commits import (
     PROTECTED_TOP_DIRS as PROTECTED_TOP_DIRS,
@@ -106,10 +107,17 @@ async def validate_parent_inheritable(
             f"Parent task '{parent.task_id}' lacks a verified completion snapshot",
             HTTP_CONFLICT,
         )
-    v_code, _, _ = await run_git(
-        repo_root, ("rev-parse", "--verify", "--quiet", f"{snap}^{{commit}}"), check=False
-    )
-    if v_code != 0:
+    if (
+        not is_valid_commit_sha(snap)
+        or (
+            await run_git(
+                repo_root,
+                ("rev-parse", "--verify", "--quiet", "--end-of-options", f"{snap}^{{commit}}"),
+                check=False,
+            )
+        )[0]
+        != 0
+    ):
         raise HarnessError(
             ErrorCode.CONFLICT,
             f"Parent task '{parent.task_id}' snapshot commit '{snap}' is missing",

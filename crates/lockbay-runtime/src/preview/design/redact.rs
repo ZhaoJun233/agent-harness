@@ -1,0 +1,50 @@
+use super::{Capture, NoteRequest};
+use regex::Regex;
+use std::{collections::BTreeMap, sync::LazyLock};
+pub(super) fn scrub(s: &str, keys: &[String]) -> String {
+    static SECRET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b((?:__harness_preview_token|__harness_preview_auth(?:_\d+)?|access_token|api_key|password)=)[^&\s#;\x22'<>]+|\b(Bearer\s+)[a-z0-9._~+/-]+=*").unwrap_or_else(|_|unreachable!())
+    });
+    let mut text = s.to_owned();
+    for k in keys {
+        text = text.replace(k, "[REDACTED]");
+    }
+    SECRET.replace_all(&text, "${1}${2}[REDACTED]").into_owned()
+}
+pub(super) fn fields(req: &mut NoteRequest, cap: &mut Capture, keys: &[String]) {
+    let clean = |s: &mut String| *s = scrub(s, keys);
+    for s in [
+        &mut req.page_url,
+        &mut req.selector,
+        &mut req.outer_html,
+        &mut req.text_summary,
+        &mut req.user_note,
+    ] {
+        clean(s);
+    }
+    req.computed_styles = std::mem::take(&mut req.computed_styles)
+        .into_iter()
+        .map(|(k, v)| (scrub(&k, keys), scrub(&v, keys)))
+        .collect::<BTreeMap<_, _>>();
+    for s in req
+        .console_errors
+        .iter_mut()
+        .chain(&mut cap.console)
+        .chain(&mut cap.network)
+    {
+        clean(s);
+    }
+    if let Some(h) = &mut req.source_hint {
+        if h.file_name
+            .split(['/', '\\'])
+            .any(lockbay_core::sensitive_name)
+        {
+            h.file_name = "[REDACTED]".into();
+        } else {
+            clean(&mut h.file_name);
+        }
+        if let Some(n) = &mut h.component_name {
+            clean(n);
+        }
+    }
+}

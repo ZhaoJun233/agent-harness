@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import shutil
 import tempfile
 from collections.abc import Mapping
@@ -11,12 +10,12 @@ from contextlib import suppress
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlsplit
-from uuid import uuid4
 
 import httpx
 
+from core.design_artifacts import artifact_directory
 from core.preview_security import validate_loopback_target
-from models.errors import HTTP_FORBIDDEN, HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
+from models.errors import HarnessError
 from models.preview import DesignBoundingRect, DesignViewport
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -27,7 +26,6 @@ CLIP_PADDING_PX = 16.0
 MAX_CDP_LOG_ITEM_LEN = 512
 DISCOVER_ATTEMPTS = 40
 DISCOVER_POLL_SEC = 0.05
-TEMP_FILE_MODE = 0o600
 CONSOLE_LOG_LEVELS = frozenset({"error", "warning"})
 SAFE_INTERNAL_PREFIXES = ("about:blank#", "about:blank?", "data:")
 RMDIR_RETRIES = 10
@@ -62,52 +60,15 @@ async def cleanup_temp_dir(path: Path | None) -> None:
     await asyncio.to_thread(shutil.rmtree, path, True)
 
 
-def _is_link_or_junction(path: Path) -> bool:
-    is_junction = getattr(os.path, "isjunction", None)
-    return path.is_symlink() or (callable(is_junction) and bool(is_junction(path)))
-
-
-def _ensure_safe_captures_dir_sync(repo_root: Path) -> Path:
-    root_resolved = repo_root.resolve()
-    current = root_resolved
-    for part in (".harness", "design-captures"):
-        current = current / part
-        if _is_link_or_junction(current):
-            raise HarnessError(ErrorCode.FORBIDDEN, f"Refusing symlinked {part}", HTTP_FORBIDDEN)
-        current.mkdir(exist_ok=True)
-        if not current.resolve().is_relative_to(root_resolved):
-            raise HarnessError(ErrorCode.FORBIDDEN, f"{part} escapes workspace", HTTP_FORBIDDEN)
-    return current
+def validate_capture_png(png_bytes: bytes) -> None:
+    if not png_bytes.startswith(PNG_SIGNATURE) or len(png_bytes) > MAX_SCREENSHOT_BYTES:
+        raise ValueError("Invalid or oversized PNG payload from CDP")
 
 
 def write_capture_png_sync(repo_root: Path, cap_id: str, png_bytes: bytes) -> None:
-    if not png_bytes.startswith(PNG_SIGNATURE) or len(png_bytes) > MAX_SCREENSHOT_BYTES:
-        raise ValueError("Invalid or oversized PNG payload from CDP")
-    captures_dir = _ensure_safe_captures_dir_sync(repo_root)
-    target = captures_dir / f"{cap_id}.png"
-    tmp_path = captures_dir / f".{cap_id}-{uuid4().hex[:8]}.tmp"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | int(getattr(os, "O_BINARY", 0))
-    created = False
-    try:
-        fd = os.open(tmp_path, flags, TEMP_FILE_MODE)
-        created = True
-        try:
-            view, written = memoryview(png_bytes), 0
-            while written < len(png_bytes):
-                written += os.write(fd, view[written:])
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        os.replace(tmp_path, target)
-        created = False
-    except OSError as exc:
-        raise HarnessError(
-            ErrorCode.INTERNAL_ERROR, f"Failed to write CDP screenshot: {exc}", HTTP_INTERNAL_ERROR
-        ) from exc
-    finally:
-        if created:
-            with suppress(OSError):
-                os.unlink(tmp_path)
+    validate_capture_png(png_bytes)
+    with artifact_directory(repo_root, "design-captures") as directory:
+        directory.publish(f"{cap_id}.png", png_bytes)
 
 
 def _pick_loopback_ws(payload: object, port: int) -> str | None:

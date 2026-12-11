@@ -1,7 +1,8 @@
-"""前端四层单向依赖、TSConfig 严格模式、零业务 Rust 与禁用依赖黑名单门禁测试。"""
+"""Frontend boundaries, Tauri shell capabilities and Lockbay workspace isolation."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import tomllib
@@ -47,7 +48,7 @@ DIRECT_IO_RE = re.compile(r"\bfetch\s*\(|\bnew\s+(?:(?:window|globalThis)\.)?Web
 TS_SUPPRESS_RE = re.compile(r"@ts-" + "(?:ignore|expect-error|nocheck)")
 JSONC_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|(//[^\n]*|/\*.*?\*/)', re.DOTALL)
 TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
-ALLOWED_RUST_REL_PATHS = frozenset({"lib.rs", "main.rs"})
+ALLOWED_RUST_REL_PATHS = frozenset({"lib.rs", "main.rs", "daemon_bootstrap.rs"})
 ALLOWED_CARGO_DEPS = frozenset({"tauri", "tauri-plugin-shell"})
 ALLOWED_CARGO_BUILD_DEPS = frozenset({"tauri-build"})
 RUST_FORBIDDEN_PATTERNS = (
@@ -57,6 +58,7 @@ RUST_FORBIDDEN_PATTERNS = (
     re.compile(r"\btokio\s*::\s*process\b"),
     re.compile(r"\buse\s+(?:::\s*)?(?:std|tokio)\s*::\s*\{[^}]*\b(?:fs|net|process)\b"),
     re.compile(r"\b(?:rusqlite|sqlx|portable_pty|reqwest)\b"),
+    re.compile(r"\b(?:axum|tonic|warp|ptyprocess)\b|\bSELECT\s+.+?\s+FROM\b", re.I | re.S),
 )
 RUST_STD_PROCESS_DISALLOWED_RE = re.compile(
     r"\bstd\s*::\s*process(?:\s*::\s*(?!id\s*\(\s*\))|\b(?!\s*::\s*id\s*\(\s*\)))"
@@ -217,13 +219,10 @@ def assert_tauri_configs_valid(tauri_dir: Path) -> None:
     assert isinstance(csp, str) and "http://ipc.localhost" in csp and "127.0.0.1:18420" in csp
 
 
-def test_tauri_zero_business_rust() -> None:
+def test_tauri_thin_shell() -> None:
     tauri_dir = REPO_ROOT / "src-tauri"
-    if (tauri_dir / "Cargo.toml").is_file():
-        assert_tauri_configs_valid(tauri_dir)
+    assert_tauri_configs_valid(tauri_dir)
     rust_src = tauri_dir / "src"
-    if not rust_src.is_dir():
-        return
     rust_files = iter_source_files(rust_src, (".rs",))
     rels = {p.relative_to(rust_src).as_posix() for p in rust_files}
     assert rels <= ALLOWED_RUST_REL_PATHS, f"Disallowed Rust files under src-tauri/src: {rels}"
@@ -231,6 +230,11 @@ def test_tauri_zero_business_rust() -> None:
     all_rust = [*rust_files, build_rs] if build_rs.is_file() else rust_files
     for path in all_rust:
         content = path.read_text(encoding="utf-8")
+        if path.name == "daemon_bootstrap.rs":
+            # Only the bootstrap module may read a credential or probe a loopback socket.
+            content = re.sub(
+                r"\bstd::(?:fs::read_to_string|net::TcpStream)\b", "bootstrap_io", content
+            )
         line_count = len(content.splitlines())
         assert line_count <= RUST_MAX_FILE_LINES, f"{path.name} exceeds {RUST_MAX_FILE_LINES} lines"
         assert not RUST_STD_PROCESS_DISALLOWED_RE.search(content), (
@@ -238,3 +242,8 @@ def test_tauri_zero_business_rust() -> None:
         )
         for pattern in RUST_FORBIDDEN_PATTERNS:
             assert not pattern.search(content), f"{path.name} matches forbidden Rust pattern"
+
+
+async def test_lockbay_workspace_dependency_direction_and_budgets() -> None:
+    proc = await asyncio.create_subprocess_exec("cargo", "xtask", "arch", cwd=REPO_ROOT)
+    assert await proc.wait() == 0, "cargo xtask arch rejected the Rust workspace"

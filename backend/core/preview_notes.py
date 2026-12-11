@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import re
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from core.design_artifacts import artifact_directory
 from core.design_terminal_prompt import sanitize_single_line, terminal_reference
 from core.git_ops import ensure_harness_excluded
-from models.errors import HTTP_FORBIDDEN, HTTP_INTERNAL_ERROR, ErrorCode, HarnessError
 from models.preview import (
     MAX_COMPONENT_NAME_LEN,
     MAX_FILE_NAME_LEN,
@@ -30,7 +28,6 @@ if TYPE_CHECKING:
     from core.cdp_capture import CdpCaptureOutcome
 
 BACKTICK_RUN_RE = re.compile(r"`+")
-TEMP_FILE_MODE = 0o600
 MAX_TASK_TITLE_LEN = 120
 MAX_CONSOLE_ERROR_LINE_LEN = 400
 
@@ -124,64 +121,21 @@ def _render_design_note_markdown(
     return "\n".join(lines) + "\n"
 
 
-def _is_link_or_junction(path: Path) -> bool:
-    is_junction = getattr(os.path, "isjunction", None)
-    return path.is_symlink() or (callable(is_junction) and bool(is_junction(path)))
-
-
-def _ensure_safe_notes_dir_sync(repo_root: Path) -> Path:
-    root_resolved = repo_root.resolve()
-    harness_dir = root_resolved / ".harness"
-    if _is_link_or_junction(harness_dir):
-        raise HarnessError(
-            ErrorCode.FORBIDDEN, "Refusing to write through symlinked .harness", HTTP_FORBIDDEN
-        )
-    harness_dir.mkdir(exist_ok=True)
-    if not harness_dir.resolve().is_relative_to(root_resolved):
-        raise HarnessError(ErrorCode.FORBIDDEN, ".harness escapes workspace root", HTTP_FORBIDDEN)
-    notes_dir = harness_dir / "design-notes"
-    if _is_link_or_junction(notes_dir):
-        raise HarnessError(
-            ErrorCode.FORBIDDEN,
-            "Refusing to write through symlinked .harness/design-notes",
-            HTTP_FORBIDDEN,
-        )
-    notes_dir.mkdir(exist_ok=True)
-    if not notes_dir.resolve().is_relative_to(root_resolved):
-        raise HarnessError(
-            ErrorCode.FORBIDDEN, ".harness/design-notes escapes workspace root", HTTP_FORBIDDEN
-        )
-    return notes_dir
-
-
-def _write_note_file_sync(repo_root: Path, note_id: str, content: str) -> None:
-    notes_dir = _ensure_safe_notes_dir_sync(repo_root)
-    target = notes_dir / f"{note_id}.md"
-    tmp_path = notes_dir / f".{note_id}-{uuid4().hex[:8]}.tmp"
-    encoded = content.encode("utf-8")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | int(getattr(os, "O_BINARY", 0))
-    created = False
-    try:
-        fd = os.open(tmp_path, flags, TEMP_FILE_MODE)
-        created = True
-        try:
-            view = memoryview(encoded)
-            written = 0
-            while written < len(encoded):
-                written += os.write(fd, view[written:])
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        os.replace(tmp_path, target)
-        created = False
-    except OSError as exc:
-        raise HarnessError(
-            ErrorCode.INTERNAL_ERROR, f"Failed to write design note: {exc}", HTTP_INTERNAL_ERROR
-        ) from exc
-    finally:
-        if created:
-            with suppress(OSError):
-                os.unlink(tmp_path)
+def _write_note_file_sync(
+    root: Path, name: str, content: str, capture: CdpCaptureOutcome | None
+) -> None:
+    with artifact_directory(root, "design-notes") as notes:
+        if capture is None or capture.png is None or capture.screenshot_rel_path is None:
+            notes.publish(name, content.encode())
+            return
+        screenshot = Path(capture.screenshot_rel_path).name
+        with artifact_directory(root, "design-captures") as captures:
+            captures.publish(screenshot, capture.png)
+            try:
+                notes.publish(name, content.encode())
+            except BaseException:
+                captures.discard(screenshot)
+                raise
 
 
 def _task_prompt(rel_path: str, req: CreateDesignNoteRequest, screenshot_rel: str | None) -> str:
@@ -206,7 +160,7 @@ async def write_design_note(
     note_id = f"dn-{uuid4().hex[:12]}"
     rel_path = f".harness/design-notes/{note_id}.md"
     markdown = _render_design_note_markdown(note_id, req, capture)
-    await asyncio.to_thread(_write_note_file_sync, repo_root, note_id, markdown)
+    await asyncio.to_thread(_write_note_file_sync, repo_root, f"{note_id}.md", markdown, capture)
     screenshot = capture.screenshot_rel_path if capture else None
     root = repo_root if repo_root.is_absolute() else await asyncio.to_thread(repo_root.absolute)
     return DesignNoteResponse(

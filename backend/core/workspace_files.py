@@ -34,7 +34,7 @@ MAX_PREVIEW_LINES = 5000
 MAX_DIR_ENTRIES = 2000
 SAFE_WT_RE = re.compile(SAFE_ID_PATTERN)
 IGNORED_NAMES = frozenset(
-    {".git", "node_modules", ".harness", "__pycache__", ".venv", "dist", "target"}
+    {".git", "node_modules", ".harness", ".lockbay", "__pycache__", ".venv", "dist", "target"}
 )
 
 

@@ -23,6 +23,7 @@ frontend/dist/
 .vite/
 
 # Tauri / Rust / Sidecar 二进制
+/target/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/binaries/*

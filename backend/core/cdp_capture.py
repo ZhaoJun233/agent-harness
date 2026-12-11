@@ -8,11 +8,13 @@ from contextlib import suppress
 from pathlib import Path
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from websockets.asyncio.client import connect as ws_connect
 
 from core import cdp_browser
+from core.capture_scope import capture_network
 from core.cdp_client import CdpSession, discover_page_ws_url, write_capture_png_sync
+from core.cdp_helpers import validate_capture_png
 from core.git_ops import ensure_harness_excluded
 from core.preview_security import validate_loopback_target
 from core.runtime_guard import await_uninterruptible
@@ -33,6 +35,7 @@ class CdpCaptureOutcome(BaseModel):
 
     status: CdpCaptureStatus
     screenshot_rel_path: str | None = None
+    png: bytes | None = Field(default=None, exclude=True, repr=False)
     console_errors: tuple[str, ...] = ()
     network_errors: tuple[str, ...] = ()
     warning: str | None = None
@@ -50,6 +53,8 @@ class CdpCaptureRequest(BaseModel):
     timeout_sec: float = 15.0
     blocked_ports: frozenset[int] = frozenset()
     get_blocked_ports: Callable[[], frozenset[int]] | None = None
+    reserve_debugger: Callable[[int], Callable[[], None]] | None = None
+    defer_publish: bool = False
     scroll_x: int = 0
     scroll_y: int = 0
 
@@ -76,15 +81,16 @@ async def _run_cdp_session(
         open_timeout=WS_OPEN_TIMEOUT_SEC,
         close_timeout=WS_CLOSE_TIMEOUT_SEC,
     ) as ws:
-        cdp = CdpSession(ws, blocked_ports)
+        cdp = CdpSession(
+            ws, blocked_ports, validate_loopback_target(req.target_url, blocked_ports).origin
+        )
         for domain in ("Page.enable", "Runtime.enable", "Network.enable"):
             await cdp.call(domain)
         await cdp.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})
-        with suppress(RuntimeError):
-            await cdp.call(
-                "Target.setAutoAttach",
-                {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True},
-            )
+        await cdp.call(
+            "Target.setAutoAttach",
+            {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True},
+        )
         emulated_vp: DesignViewport | None = None
         if req.viewport.width > 0 and req.viewport.height > 0:
             emulated_vp = DesignViewport(
@@ -108,15 +114,19 @@ async def _run_cdp_session(
         await _scroll_to_offset(cdp, req.scroll_x, req.scroll_y)
         await cdp.pump_events(SETTLE_WAIT_SEC, False)
         rel_path: str | None = None
+        png_bytes = None
         if req.include_screenshot:
             png_bytes = await cdp.capture_png(req.bounding_rect)
-            await ensure_harness_excluded(req.repo_root)
+            validate_capture_png(png_bytes)
             cap_id = f"cap-{uuid4().hex[:12]}"
-            await asyncio.to_thread(write_capture_png_sync, req.repo_root, cap_id, png_bytes)
+            if not req.defer_publish:
+                await ensure_harness_excluded(req.repo_root)
+                await asyncio.to_thread(write_capture_png_sync, req.repo_root, cap_id, png_bytes)
             rel_path = f".harness/design-captures/{cap_id}.png"
         return CdpCaptureOutcome(
             status="captured",
             screenshot_rel_path=rel_path,
+            png=png_bytes if req.defer_publish else None,
             console_errors=tuple(cdp.console_errors) if req.include_logs else (),
             network_errors=tuple(cdp.network_errors) if req.include_logs else (),
         )
@@ -138,10 +148,12 @@ async def _run_with_browser(
 ) -> CdpCaptureOutcome:
     user_data_dir: Path | None = None
     proc: cdp_browser.BrowserProcess | None = None
+    release = None
     try:
         user_data_dir = await cdp_browser.create_temp_user_data_dir()
         proc = await cdp_browser.launch_headless_browser(binary, user_data_dir)
         port = await cdp_browser.read_devtools_port(user_data_dir, proc.process)
+        release = req.reserve_debugger(port) if req.reserve_debugger else None
         dynamic: frozenset[int] = (
             req.get_blocked_ports() if req.get_blocked_ports is not None else frozenset()
         )
@@ -150,7 +162,11 @@ async def _run_with_browser(
         ws_url = await discover_page_ws_url(port)
         return await _run_cdp_session(ws_url, req, effective_blocked)
     finally:
-        await await_uninterruptible(_cleanup_resources(proc, user_data_dir))
+        try:
+            await await_uninterruptible(_cleanup_resources(proc, user_data_dir))
+        finally:
+            if release:
+                release()
 
 
 async def _run_bounded(
@@ -160,12 +176,13 @@ async def _run_bounded(
 ) -> CdpCaptureOutcome:
     async with asyncio.timeout(req.timeout_sec):
         if semaphore is None:
-            return await _run_with_browser(binary, req)
-        await semaphore.acquire()
-        try:
-            return await _run_with_browser(binary, req)
-        finally:
-            semaphore.release()
+            semaphore = asyncio.Semaphore(1)
+        async with semaphore:
+            target = validate_loopback_target(req.target_url, req.blocked_ports)
+            with capture_network(target.origin) as network_args:
+                return await _run_with_browser(
+                    binary.model_copy(update={"network_args": network_args}), req
+                )
 
 
 async def capture_design_context(

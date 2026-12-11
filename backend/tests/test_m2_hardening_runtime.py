@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from db.blackboard import BlackboardDB
 from models.errors import ErrorCode, HarnessError
 from models.requests import CreateTaskRequest, RetryTaskRequest, TaskPatch
 from models.schemas import AgentSlotState, AgentStatus, TaskStatus
+from models.ws import TaskUpdatedEvent
 
 
 class _FakeRaw:
@@ -193,6 +195,15 @@ async def test_waiting_approval_status_sync_and_ws_unsubscribe(tmp_path: Path) -
                 agent_id="agent-1", status=AgentStatus.RUNNING, current_task_id=task.task_id
             )
         )
+        waiting = asyncio.Event()
+
+        async def observe(raw: str) -> None:
+            if json.loads(raw).get("type") == "task_updated":
+                update = TaskUpdatedEvent.model_validate_json(raw).payload
+                if update.task_id == task.task_id and update.status == TaskStatus.WAITING_APPROVAL:
+                    waiting.set()
+
+        unsubscribe = reg.events.subscribe(observe)
         check_fut = asyncio.create_task(
             client.post(
                 "/api/policy/check",
@@ -205,7 +216,8 @@ async def test_waiting_approval_status_sync_and_ws_unsubscribe(tmp_path: Path) -
                 },
             )
         )
-        await asyncio.sleep(0.2)
+        await asyncio.wait_for(waiting.wait(), 5)
+        unsubscribe()
         tasks_mid = await sess.board.list_tasks()
         mid_st = [t for t in tasks_mid if t.task_id == task.task_id][0].status
         assert mid_st == TaskStatus.WAITING_APPROVAL

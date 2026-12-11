@@ -46,6 +46,9 @@ def _tok_ok(val: str | None, expected: str) -> bool:
 def _auth_http(
     headers: Sequence[tuple[str, str]], tok: str | None, cfg: ProxyServerConfig, act: list[bool]
 ) -> tuple[bool, bool]:
+    origins = [v for k, v in headers if k.lower() == "origin"]
+    if origins and origins != [cfg.proxy_origin]:
+        return False, False
     if tok is not None:
         if not hmac.compare_digest(tok, cfg.session_token):
             return False, False
@@ -69,8 +72,7 @@ def _validate_http(
     except HarnessError:
         return "Invalid request path"
     headers = pws.scope_headers(scope)
-    host = pws.extract_header(headers, "host")
-    if host is None or host.strip().lower() != urlsplit(cfg.proxy_origin).netloc.lower():
+    if [v for k, v in headers if k.lower() == "host"] != [urlsplit(cfg.proxy_origin).netloc]:
         return "Invalid preview host header"
     raw_qs = scope.get("query_string")
     tok, clean_qs = pws.split_query_token(raw_qs if isinstance(raw_qs, bytes) else b"")
@@ -209,11 +211,10 @@ async def _handle_websocket(
 ) -> None:
     cfg, act = ctx
     headers = pws.scope_headers(scope)
-    host = pws.extract_header(headers, "host")
-    host_ok = host is None or host.strip().lower() == urlsplit(cfg.proxy_origin).netloc.lower()
+    host_ok = [v for k, v in headers if k.lower() == "host"] == [urlsplit(cfg.proxy_origin).netloc]
     raw_qs = scope.get("query_string")
     tok, clean_qs = pws.split_query_token(raw_qs if isinstance(raw_qs, bytes) else b"")
-    origin_ok = pws.extract_header(headers, "origin") == cfg.proxy_origin
+    origin_ok = [v for k, v in headers if k.lower() == "origin"] == [cfg.proxy_origin]
     c_ok = _tok_ok(pws.extract_cookie(headers, cfg.auth_cookie_name), cfg.session_token)
     p_ok = _tok_ok(tok, cfg.session_token)
     auth_ok = (c_ok or p_ok or act[0]) and (tok is None or p_ok)

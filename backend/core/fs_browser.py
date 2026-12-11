@@ -10,6 +10,7 @@ import sys
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
+from core.local_discovery import local_path
 from models.errors import (
     HTTP_BAD_REQUEST,
     HTTP_FORBIDDEN,
@@ -54,7 +55,7 @@ LANG_MAP = MappingProxyType(
 
 def is_sensitive_filename(name: str) -> bool:
     lower = name.lower()
-    if lower in SENSITIVE_EXACT or lower.startswith((".env.", ".envrc.")):
+    if lower in SENSITIVE_EXACT or lower.startswith(".env"):
         return True
     if lower.startswith(("id_rsa.", "id_ed25519.", "id_ecdsa.", "id_dsa.")):
         return True
@@ -70,6 +71,10 @@ def infer_language(name: str) -> str:
 
 
 def assert_safe_preview_segments(parts: tuple[str, ...] | list[str]) -> None:
+    if any(part.lower() == ".lockbay" for part in parts):
+        raise HarnessError(
+            ErrorCode.FORBIDDEN, "Access to .lockbay paths is forbidden", HTTP_FORBIDDEN
+        )
     if any(part.lower() in PREVIEW_BLOCKED_DIRS for part in parts if part):
         raise HarnessError(
             ErrorCode.FORBIDDEN, "Access to .git and .harness paths is forbidden", HTTP_FORBIDDEN
@@ -148,15 +153,17 @@ def decode_utf8_chunk(chunk: bytes, cut_bytes: bool) -> str | None:
 
 
 def _list_drives_sync() -> tuple[str, ...]:
-    if sys.platform != "win32":
-        return ("/",)
-    return tuple(os.listdrives())
+    return tuple(os.listdrives()) if sys.platform == "win32" else ("/",)
 
 
-def _has_git_marker(dir_path: str) -> bool:
+def _local_child(path: Path) -> Path:
+    return local_path(path) if path.is_symlink() or os.path.isjunction(path) else path
+
+
+def _has_git_marker(directory: Path) -> bool:
     try:
-        return os.path.exists(os.path.join(dir_path, ".git"))
-    except OSError:
+        return _local_child(directory / ".git").exists()
+    except (OSError, RuntimeError, HarnessError):
         return False
 
 
@@ -181,21 +188,21 @@ def _scan_entries_sync(target: Path) -> tuple[DirectoryEntry, ...]:
                 if _is_skipped_entry(entry):
                     continue
                 try:
-                    if not entry.is_dir(follow_symlinks=True):
+                    directory = _local_child(Path(entry.path))
+                    if not directory.is_dir():
                         continue
-                except OSError:
+                except (OSError, RuntimeError, HarnessError):
                     continue
                 items.append(
                     DirectoryEntry(
                         name=entry.name,
                         path=entry.path,
-                        is_git_repo=_has_git_marker(entry.path),
+                        is_git_repo=_has_git_marker(directory),
                     )
                 )
     except OSError as exc:
-        raise HarnessError(
-            ErrorCode.VALIDATION_ERROR, f"Cannot access directory: {target}"
-        ) from exc
+        message = f"Cannot access directory: {target}"
+        raise HarnessError(ErrorCode.VALIDATION_ERROR, message) from exc
     items.sort(key=lambda item: (not item.is_git_repo, item.name.lower()))
     return tuple(items[:MAX_BROWSE_ENTRIES])
 
@@ -216,7 +223,7 @@ def _normalize_target(raw_path: str | None) -> Path:
 def _browse_sync(raw_path: str | None) -> DirectoryBrowseResponse:
     try:
         target = _normalize_target(raw_path)
-        resolved = target.resolve()
+        resolved = local_path(target).resolve()
         is_dir = resolved.is_dir()
     except (ValueError, RuntimeError) as exc:
         raise HarnessError(

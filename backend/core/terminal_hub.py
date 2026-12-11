@@ -214,6 +214,7 @@ class TerminalHub:
             pending = self._pending_gates.get(agent_id)
             if pending is not None and not pending.done():
                 pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
         for seg in segments:
             if seg.passthrough:
                 await runner.write(seg.passthrough)

@@ -67,9 +67,13 @@ async def _prepare_manual_cwd(
 
 
 async def _rollback_unspawned_wt(
-    ctx: ManualSlotContext, created_wt_id: str | None, spawned: bool
+    ctx: ManualSlotContext, created_wt_id: str | None, spawned: bool, preset: CliPresetId
 ) -> None:
     if created_wt_id and not spawned:
+        # Keep the worker's slot reserved, but release its path before guarded teardown.
+        await ctx.emit_slot(
+            AgentSlotState(agent_id=created_wt_id, status=AgentStatus.RUNNING, preset_id=preset)
+        )
         with suppress(Exception):
             await await_uninterruptible(ctx.worktrees.remove_worktree(created_wt_id))
 
@@ -180,12 +184,12 @@ async def run_manual_slot(
             )
         )
     except asyncio.CancelledError:
-        await _rollback_unspawned_wt(ctx, created_wt_id, spawned)
+        await _rollback_unspawned_wt(ctx, created_wt_id, spawned, req.preset_id)
         await ctx.emit_slot(
             AgentSlotState(agent_id=agent_id, status=AgentStatus.STOPPED, preset_id=req.preset_id)
         )
     except Exception as exc:
-        await _rollback_unspawned_wt(ctx, created_wt_id, spawned)
+        await _rollback_unspawned_wt(ctx, created_wt_id, spawned, req.preset_id)
         await ctx.emit_slot(
             AgentSlotState(
                 agent_id=agent_id,

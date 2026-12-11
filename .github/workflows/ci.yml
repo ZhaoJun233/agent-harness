@@ -74,12 +74,19 @@ jobs:
           cache-dependency-path: "frontend/pnpm-lock.yaml"
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        run: rustup show active-toolchain
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "src-tauri -> target"
+          workspaces: |
+            . -> target
+            src-tauri -> target
+
+      - name: Install dependency policy checks
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3,cargo-machete@0.10.1
 
       - name: Install frozen Python dependencies
         run: uv sync --project backend --dev --frozen
@@ -90,7 +97,7 @@ jobs:
       - name: Run full verification gate
         env:
           RUFF_NO_CACHE: "true"
-        run: uv run --project backend python scripts/verify.py
+        run: cargo xtask tier2
 
       - name: Check relative Markdown links in core docs
         if: runner.os == 'Linux'

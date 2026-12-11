@@ -91,8 +91,7 @@ def _scan_budgets() -> tuple[int, list[str]]:
         for p in _iter_files(REPO_ROOT / "frontend" / "src", (".ts", ".tsx"))
         if not p.name.endswith(".d.ts")
     ]
-    mjs_budget = REPO_ROOT / "scripts" / "check_ts_budgets.mjs"
-    all_targets = [*py_files, *ts_files, *([mjs_budget] if mjs_budget.is_file() else [])]
+    all_targets = [*py_files, *ts_files, *_iter_files(REPO_ROOT / "scripts", (".mjs",))]
     violations: list[str] = []
     for path in all_targets:
         rel = path.relative_to(REPO_ROOT).as_posix()
@@ -138,6 +137,11 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
     cfg = "backend/pyproject.toml"
     steps: list[tuple[str, list[str], Path]] = [
         (
+            "lockbay-workspace",
+            _resolve_cmd("cargo", ["xtask", "rust-checks"], env),
+            REPO_ROOT,
+        ),
+        (
             "ruff-check",
             _resolve_cmd("ruff", ["check", "backend", "scripts", "--config", cfg], env),
             REPO_ROOT,
@@ -177,21 +181,19 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
         )
     has_tests = (fe_dir / "tests").is_dir()
     biome_targets = ["src", "tests"] if has_tests else ["src"]
-    steps.append(
-        ("biome", _resolve_cmd("pnpm", ["exec", "biome", "check", *biome_targets], env), fe_dir)
-    )
+    biome = _resolve_cmd("pnpm", ["exec", "biome", "check", *biome_targets], env)
+    steps.append(("biome", biome, fe_dir))
     if has_tests:
-        steps.append(("vitest", _resolve_cmd("pnpm", ["test"], env), fe_dir))
-    steps.extend(
-        [
-            ("ts-budgets", _resolve_cmd("node", ["scripts/check_ts_budgets.mjs"], env), REPO_ROOT),
-            ("vite-build", _resolve_cmd("pnpm", ["exec", "vite", "build"], env), fe_dir),
-        ]
-    )
+        # Bound transform contention on many-core Windows hosts; keep all assertions and timeouts.
+        tests = _resolve_cmd("pnpm", ["test", "--maxWorkers=2", "--minWorkers=1"], env)
+        steps.append(("vitest", tests, fe_dir))
+    budgets = _resolve_cmd("node", ["scripts/check_ts_budgets.mjs"], env)
+    steps.append(("ts-budgets", budgets, REPO_ROOT))
+    steps.append(("vite-build", _resolve_cmd("pnpm", ["exec", "vite", "build"], env), fe_dir))
     tauri_dir = REPO_ROOT / "src-tauri"
     if not (tauri_dir / "Cargo.toml").is_file():
         raise RuntimeError("Required src-tauri/Cargo.toml is missing")
-    steps.append(("cargo-check", _resolve_cmd("cargo", ["check"], env), tauri_dir))
+    steps.append(("cargo-check", _resolve_cmd("cargo", ["check", "--locked"], env), tauri_dir))
     return steps
 
 
@@ -202,12 +204,16 @@ async def _run_steps(steps: Sequence[tuple[str, list[str], Path]], env: dict[str
         else None
     )
     try:
+        first_failure = 0
         for label, cmd, cwd in steps:
             code = await _exec_step(label, cmd, cwd, env)
             if code != 0:
-                print(f"[FAIL] Step '{label}' failed with exit code {code}.", file=sys.stderr)
-                return code
-        return 0
+                print(
+                    f"[FAIL] Step '{label}' failed with exit code {code}.",
+                    file=sys.stderr,
+                )
+                first_failure = first_failure or code
+        return first_failure
     finally:
         if stub is not None:
             await asyncio.to_thread(stub.unlink, True)

@@ -221,6 +221,7 @@ class WorkspaceRegistry:
             ensure_session_idle(session)
             session.drain_gate.begin_drain()
         try:
+            await self._preview.captures.retire(ws_id)
             if not await session.drain_gate.wait_drained():
                 raise HarnessError(
                     ErrorCode.CONFLICT, "Workspace has active requests", HTTP_CONFLICT
@@ -245,6 +246,5 @@ class WorkspaceRegistry:
             snapshot = build_workspaces_snapshot(self)
         await self._events.publish(WorkspacesChangedEvent(payload=snapshot))
         await cleanup
-        return CloseWorkspaceResponse(
-            workspace_id=ws_id, active_workspace_id=snapshot.active_workspace_id
-        )
+        active_id = snapshot.active_workspace_id
+        return CloseWorkspaceResponse(workspace_id=ws_id, active_workspace_id=active_id)

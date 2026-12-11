@@ -10,6 +10,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from core.fs_browser import is_sensitive_filename
+
 PUBLIC_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 UNSAFE_REL_CHARS = frozenset({"*", "?", "[", "]", ":", "\r", "\n", "\x00"})
@@ -35,6 +37,15 @@ def is_private_env_name(name: str) -> bool:
 
 def is_private_env_path(rel_path: str) -> bool:
     return any(is_private_env_name(part) for part in rel_path.replace("\\", "/").split("/") if part)
+
+
+def is_private_git_path(rel_path: str) -> bool:
+    for part in rel_path.replace("\\", "/").lower().split("/"):
+        if part.startswith((".env.", ".envrc.")) and part.endswith(PUBLIC_ENV_SUFFIXES):
+            continue
+        if is_sensitive_filename(part):
+            return True
+    return False
 
 
 def is_valid_commit_sha(value: str) -> bool:

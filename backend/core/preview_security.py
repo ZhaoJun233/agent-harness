@@ -100,15 +100,13 @@ def sanitize_proxy_path(raw_path: str) -> str:
 def validate_loopback_target(raw_url: str, blocked_ports: frozenset[int]) -> ParsedTarget:
     if not raw_url or FORBIDDEN_URL_CHAR_RE.search(raw_url):
         raise _forbid("Target URL must not contain whitespace or control characters")
-    parsed = urlsplit(raw_url)
+    try:
+        parsed = urlsplit(raw_url)
+    except ValueError as exc:
+        raise _forbid("Invalid loopback address") from exc
     if parsed.scheme.lower() != "http":
         raise _forbid("Only http:// loopback URLs are allowed")
-    if (
-        parsed.username is not None
-        or parsed.password is not None
-        or "@" in parsed.netloc
-        or "\\" in parsed.netloc
-    ):
+    if "@" in parsed.netloc or "\\" in parsed.netloc:
         raise _forbid("Userinfo or backslashes are not allowed in target URL")
     host = (parsed.hostname or "").lower()
     if host not in ALLOWED_LOOPBACK_HOSTS:
@@ -198,21 +196,22 @@ def inject_bridge_into_html(
     return f"{rewritten[:idx]}{script_tag}{rewritten[idx:]}".encode(codec, errors="replace")
 
 
-async def _probe_single_port(port: int, label: str) -> LocalPortCandidate | None:
+def _probe_single_port(port: int, label: str) -> LocalPortCandidate | None:
     try:
-        _, writer = await asyncio.wait_for(
-            asyncio.open_connection("127.0.0.1", port), timeout=PORT_PROBE_TIMEOUT_SEC
-        )
-    except (OSError, TimeoutError):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(PORT_PROBE_TIMEOUT_SEC)
+            probe.connect((DEFAULT_HOST, port))
+    except OSError:
         return None
-    writer.close()
-    with suppress(OSError, TimeoutError):
-        await writer.wait_closed()
-    return LocalPortCandidate(port=port, url=f"http://127.0.0.1:{port}", label=label)
+    return LocalPortCandidate(port=port, url=f"http://{DEFAULT_HOST}:{port}", label=label)
 
 
 async def probe_local_dev_ports(blocked_ports: frozenset[int]) -> PreviewPortsResponse:
-    tasks = [_probe_single_port(p, lbl) for p, lbl in COMMON_DEV_PORTS if p not in blocked_ports]
+    tasks = [
+        asyncio.to_thread(_probe_single_port, port, label)
+        for port, label in COMMON_DEV_PORTS
+        if port not in blocked_ports
+    ]
     found = tuple(item for item in await asyncio.gather(*tasks) if item is not None)
     return PreviewPortsResponse(ports=found)
 

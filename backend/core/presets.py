@@ -12,7 +12,9 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
+from core.local_discovery import find_cli
 from core.local_endpoint import DEFAULT_PORT, hook_url
+from core.task_logger import replace_task_prompt
 from models.errors import ErrorCode, HarnessError
 from models.schemas import SAFE_ID_PATTERN, CliPresetId, CliPresetStatus
 
@@ -48,18 +50,16 @@ def _clean_probe_env() -> dict[str, str]:
 def _probe_shell_executable(path_var: str | None) -> tuple[str, str | None]:
     if os.name == "nt":
         for name in SHELL_CANDIDATES_NT:
-            hit = shutil.which(name, path=path_var)
-            if hit:
+            if hit := find_cli(name, path_var):
                 return name, hit
-        return "cmd.exe", shutil.which("cmd.exe", path=path_var)
+        return "cmd.exe", None
     env_shell = os.environ.get("SHELL")
     if env_shell:
-        hit = shutil.which(env_shell, path=path_var)
+        hit = find_cli(env_shell, path_var)
         if hit:
             return Path(env_shell).name, hit
     for name in SHELL_CANDIDATES_POSIX:
-        hit = shutil.which(name, path=path_var)
-        if hit:
+        if hit := find_cli(name, path_var):
             return name, hit
     return "sh", None
 
@@ -77,7 +77,7 @@ def list_cli_presets() -> list[CliPresetStatus]:
             preset_id=pid,
             label=label,
             executable=exe,
-            available=(resolved := shutil.which(exe, path=path_var)) is not None,
+            available=(resolved := find_cli(exe, path_var)) is not None,
             resolved_path=resolved,
         )
         for pid, label, exe in cli_defs
@@ -103,11 +103,6 @@ def list_cli_presets() -> list[CliPresetStatus]:
     return items
 
 
-def _write_prompt_sync(prompt_path: Path, content: str) -> None:
-    prompt_path.parent.mkdir(parents=True, exist_ok=True)
-    prompt_path.write_text(content, encoding="utf-8")
-
-
 async def write_task_prompt(
     repo_root: Path, task_id: str, prompt: str, error_feedback: str | None = None
 ) -> Path:
@@ -121,7 +116,7 @@ async def write_task_prompt(
             f"```text\n{error_feedback.strip()}\n```"
         )
     content = "\n\n".join(sections) + "\n"
-    await asyncio.to_thread(_write_prompt_sync, prompt_path, content)
+    await asyncio.to_thread(replace_task_prompt, prompt_path, content)
     return prompt_path
 
 
@@ -212,7 +207,7 @@ def _resolve_preset_argv(preset_id: CliPresetId, opts: PromptOptions) -> tuple[s
     if preset_id == CliPresetId.SHELL:
         return _resolve_shell_argv(opts)
     binary = preset_id.value
-    resolved = shutil.which(binary, path=_clean_probe_env().get("PATH"))
+    resolved = find_cli(binary, _clean_probe_env().get("PATH"))
     if resolved is None:
         raise HarnessError(ErrorCode.VALIDATION_ERROR, f"CLI preset '{binary}' is not installed")
     if opts.prompt_file is None:

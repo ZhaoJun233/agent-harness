@@ -1,0 +1,153 @@
+use crate::Result;
+use proc_macro2::Span;
+use std::{collections::BTreeSet, fs, path::Path};
+use syn::{
+    Expr, ImplItem, ImplItemFn, Item, Signature, Stmt, Visibility,
+    spanned::Spanned,
+    visit::{self, Visit},
+};
+use walkdir::WalkDir;
+
+#[derive(Default)]
+struct Audit {
+    test_lines: BTreeSet<usize>,
+    errors: Vec<String>,
+}
+
+impl Audit {
+    fn limit(&mut self, span: Span, label: &str, count: usize, max: usize) {
+        if count > max {
+            self.errors
+                .push(format!("{}: {label} ({count} > {max})", span.start().line));
+        }
+    }
+
+    fn module(&mut self, items: &[Item], span: Span) {
+        let count = items.iter().filter(|item| matches!(item, Item::Fn(f) if matches!(f.vis, Visibility::Public(_)) && f.sig.ident != "new")).count();
+        self.limit(span, "public functions per module", count, 5);
+    }
+}
+
+fn getter(method: &ImplItemFn) -> bool {
+    let receiver = method.sig.receiver();
+    matches!(receiver, Some(r) if r.reference.is_some() && r.mutability.is_none())
+        && method.sig.inputs.len() == 1
+        && matches!(&method.block.stmts[..], [Stmt::Expr(expr, None)] if field_of_self(expr))
+}
+
+fn field_of_self(expr: &Expr) -> bool {
+    match expr {
+        Expr::Reference(r) => r.mutability.is_none() && field_of_self(&r.expr),
+        Expr::Field(f) => matches!(f.base.as_ref(), Expr::Path(p) if p.path.is_ident("self")),
+        _ => false,
+    }
+}
+
+impl<'ast> Visit<'ast> for Audit {
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        if module.attrs.iter().any(|a| {
+            a.path().is_ident("cfg") && a.parse_args::<syn::Ident>().is_ok_and(|i| i == "test")
+        }) {
+            let first = module.attrs.first().map_or(module.span(), Spanned::span);
+            self.test_lines
+                .extend(first.start().line..=module.span().end().line);
+            return;
+        }
+        if let Some((_, items)) = &module.content {
+            self.module(items, module.span());
+        }
+        visit::visit_item_mod(self, module);
+    }
+
+    fn visit_signature(&mut self, signature: &'ast Signature) {
+        self.limit(
+            signature.ident.span(),
+            "parameters (including self)",
+            signature.inputs.len() + usize::from(signature.variadic.is_some()),
+            5,
+        );
+        visit::visit_signature(self, signature);
+    }
+
+    fn visit_item_impl(&mut self, block: &'ast syn::ItemImpl) {
+        let count = block.items.iter().filter(|item| matches!(item, ImplItem::Fn(f) if matches!(f.vis, Visibility::Public(_)) && f.sig.ident != "new" && !getter(f))).count();
+        self.limit(block.span(), "public methods per impl", count, 5);
+        visit::visit_item_impl(self, block);
+    }
+}
+
+fn inspect(source: &str) -> Result<Vec<String>> {
+    let file = syn::parse_file(source)?;
+    let mut audit = Audit::default();
+    audit.module(&file.items, Span::call_site());
+    audit.visit_file(&file);
+    audit.limit(
+        Span::call_site(),
+        "production lines",
+        source
+            .lines()
+            .count()
+            .saturating_sub(audit.test_lines.len()),
+        250,
+    );
+    Ok(audit.errors)
+}
+
+pub(super) fn check(root: &Path) -> Result {
+    let mut errors = Vec::new();
+    for dir in ["crates", "xtask"] {
+        for entry in WalkDir::new(root.join(dir))
+            .into_iter()
+            .filter_entry(|e| e.file_name() != "target")
+        {
+            let entry = entry?;
+            let path = entry.path();
+            if !entry.file_type().is_file() || path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let rel = path.strip_prefix(root)?.display();
+            let source = fs::read_to_string(path)?;
+            let findings = inspect(&source).map_err(|e| format!("{rel}: {e}"))?;
+            errors.extend(findings.into_iter().map(|msg| format!("{rel}:{msg}")));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("\n").into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_only_test_module_even_when_production_follows_it() -> Result {
+        let fixtures = "fn f() {}\n".repeat(300);
+        let source = format!(
+            "#[cfg(test)]\nmod tests {{\n{fixtures}}}\nimpl X {{fn f(&self,a:A,b:B,c:C,d:D,e:E) {{}}}}\n"
+        );
+        let errors = inspect(&source)?;
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("parameters"));
+        assert!(
+            inspect(&fixtures)?
+                .iter()
+                .any(|s| s.contains("production lines"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn counts_public_surface_per_scope_except_constructors_and_field_getters() -> Result {
+        let fns: String = (0..6).map(|i| format!("pub fn f{i}() {{}}\n")).collect();
+        let source = format!(
+            "mod inner {{ {fns} }} impl X {{ {fns} pub fn new() {{}} pub fn get(&self) -> &T {{ &self.field }} }}"
+        );
+        let errors = inspect(&source)?;
+        assert_eq!(errors.len(), 2);
+        assert!(errors.iter().all(|e| e.contains("(6 > 5)")));
+        Ok(())
+    }
+}

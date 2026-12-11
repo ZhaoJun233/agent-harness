@@ -8,6 +8,7 @@ import json
 from collections.abc import Mapping
 from typing import Protocol, cast
 
+from core.capture_scope import same_capture_origin
 from core.cdp_helpers import (
     MAX_CDP_LOG_ITEM_LEN,
     MAX_SCREENSHOT_B64_LEN,
@@ -35,8 +36,14 @@ class _CdpTransport(Protocol):
 
 
 class CdpSession:
-    def __init__(self, ws: _CdpTransport, blocked_ports: frozenset[int] = frozenset()) -> None:
+    def __init__(
+        self,
+        ws: _CdpTransport,
+        blocked_ports: frozenset[int] = frozenset(),
+        target: str | None = None,
+    ) -> None:
         self._ws, self._blocked_ports = ws, blocked_ports
+        self._origin = target
         self._next_id, self._loaded = 0, False
         self.console_errors: list[str] = []
         self.network_errors: list[str] = []
@@ -73,7 +80,9 @@ class CdpSession:
             return
         raw_url = cast(dict[str, object], req_obj).get("url") if isinstance(req_obj, dict) else ""
         url = raw_url if isinstance(raw_url, str) else ""
-        if is_allowed_cdp_fetch_url(url, self._blocked_ports):
+        if is_allowed_cdp_fetch_url(url, self._blocked_ports) and same_capture_origin(
+            url, self._origin
+        ):
             await self._send_nowait("Fetch.continueRequest", {"requestId": req_id}, session_id)
             return
         await self._send_nowait(
