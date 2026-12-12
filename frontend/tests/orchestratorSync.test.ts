@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type HarnessStateResult, useHarnessState } from "../src/hooks/useHarnessState";
+import { type LockbayStateResult, useLockbayState } from "../src/hooks/useLockbayState";
 import type { AgentSlotState, WsEvent } from "../src/types/protocol";
 
 const mocks = vi.hoisted(() => ({
@@ -49,7 +49,7 @@ vi.mock("../src/services/apiClient", async (load) => ({
     baseUrl: "http://127.0.0.1:18420",
     checkHealth: async () => ({
       status: "ok",
-      app: "agent-harness",
+      app: "lockbay",
       workspaces_count: 1,
       total_active_agents: 0,
       active_workspace_id: "ws-repo",
@@ -75,9 +75,9 @@ vi.mock("../src/services/apiClient", async (load) => ({
 }));
 vi.mock("../src/services/wsClient", () => ({ createEventsSocket: mocks.socket }));
 
-let latestState: HarnessStateResult;
+let latestState: LockbayStateResult;
 function Probe() {
-  latestState = useHarnessState();
+  latestState = useLockbayState();
   return null;
 }
 

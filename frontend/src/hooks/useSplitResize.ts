@@ -40,7 +40,7 @@ const roundVal = (value: number, min: number, max: number, isRatio: boolean): nu
   return isRatio ? Math.round(bounded * 10000) / 10000 : Math.round(bounded);
 };
 
-export function computeNextDragState(
+function computeNextDragState(
   rawValue: number,
   bounds: {
     readonly min: number;

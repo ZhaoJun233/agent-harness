@@ -40,7 +40,7 @@ function AgentExpandedDetail(opts: {
     <div className="space-y-1.5 border-t border-[var(--border-hairline)] px-2.5 py-2 text-2xs">
       <div className="flex items-center justify-between gap-2 text-[var(--text-secondary)]">
         <span className="truncate font-mono">
-          {slot.worktree_id ? `harness/${slot.worktree_id}` : "主工作区直连"}
+          {slot.worktree_id ? `隔离区 ${slot.worktree_id}` : "主工作区直连"}
         </span>
         <span className={`shrink-0 rounded px-1.5 py-0.5 text-3xs ${meta.badgeStyle}`}>
           {meta.label}

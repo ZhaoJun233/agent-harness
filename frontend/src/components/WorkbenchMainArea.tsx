@@ -1,7 +1,7 @@
 import { SIDEBAR_MIN_WIDTH, SIDEBAR_SNAP_COLLAPSE_PX } from "../hooks/layoutPrefsSchema";
-import type { useHarnessActions } from "../hooks/useHarnessActions";
-import type { HarnessStateResult } from "../hooks/useHarnessState";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
+import type { useLockbayActions } from "../hooks/useLockbayActions";
+import type { LockbayStateResult } from "../hooks/useLockbayState";
 import { useSplitResize } from "../hooks/useSplitResize";
 import type { ThemePreferenceState } from "../hooks/useThemePreference";
 import type { useWorkbenchControllers } from "../hooks/useWorkbenchControllers";
@@ -16,8 +16,8 @@ import { WorkbenchInspectorColumn } from "./WorkbenchInspectorColumn";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
 export interface WorkbenchMainAreaProps {
-  readonly state: HarnessStateResult;
-  readonly actions: ReturnType<typeof useHarnessActions>;
+  readonly state: LockbayStateResult;
+  readonly actions: ReturnType<typeof useLockbayActions>;
   readonly prefs: WorkbenchSessionPrefs;
   readonly theme: ThemePreferenceState;
   readonly layout: LayoutPreferencesHandle;

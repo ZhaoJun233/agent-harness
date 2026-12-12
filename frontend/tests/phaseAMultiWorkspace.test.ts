@@ -462,7 +462,7 @@ describe("Phase A Multi-Workspace Architecture", () => {
 
     const summary = selectActiveWorkspacesSummary(store);
     expect(summary).toHaveLength(2);
-    expect(computeEffectiveActiveWorkspaces("sidecar_failed", summary)).toEqual([]);
+    expect(computeEffectiveActiveWorkspaces("daemon_failed", summary)).toEqual([]);
     expect(computeEffectiveActiveWorkspaces("ready", summary)).toHaveLength(2);
 
     await act(async () =>

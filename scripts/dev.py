@@ -188,26 +188,21 @@ async def _run_dev(args: argparse.Namespace) -> int:
     cargo_bin = _resolve_bin("cargo", env)
     be_cmd = await build_cmd(args, env, REPO_ROOT, cargo_bin)
     api_url = f"http://{args.host}:{args.port}"
-    fe_env = {**env, "VITE_LOCKBAY_API_URL": api_url, "VITE_HARNESS_API_URL": api_url}
+    fe_env = {**env, "VITE_LOCKBAY_API_URL": api_url}
     managed: list[tuple[asyncio.subprocess.Process, WinJobObject | None]] = []
     loop, task = asyncio.get_running_loop(), asyncio.current_task()
     if os.name != "nt" and task is not None:
         with suppress(NotImplementedError):
             loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
-        prev_token = (
-            None
-            if args.compat_no_auth
-            else await asyncio.to_thread(rust_mod.read_current_token, env)
-        )
+        prev_token = await asyncio.to_thread(rust_mod.read_current_token, env)
         be_proc, be_job = await _spawn(be_cmd, REPO_ROOT, env)
         managed.append((be_proc, be_job))
-        if not args.compat_no_auth:
-            check_healthy = functools.partial(_is_backend_healthy, args.host, args.port)
-            await rust_mod.inject_dev_token(be_proc, env, fe_env, check_healthy, prev_token)
+        check_healthy = functools.partial(_is_backend_healthy, args.host, args.port)
+        await rust_mod.inject_dev_token(be_proc, env, fe_env, check_healthy, prev_token)
         managed.append(await _spawn([_resolve_bin("pnpm", env), "dev"], FRONTEND_DIR, fe_env))
         await _wait_for_ports([p for p, _ in managed], args.host, args.port)
-        mode = "compat-no-auth" if args.compat_no_auth else "bearer-auth (Vite memory token)"
+        mode = "bearer-auth (Vite memory token)"
         print(f"[OK] Lockbay {api_url} & Frontend :{FRONTEND_PORT} ready [{mode}].", flush=True)
         if not args.web_only:
             tauri_bin = shutil.which("tauri", path=env.get("PATH"))
@@ -230,7 +225,6 @@ async def _run_dev(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Start Lockbay dev environment (pure Rust)")
     parser.add_argument("--web-only", action="store_true", help="Run without Tauri desktop shell")
-    parser.add_argument("--compat-no-auth", action="store_true", help="Disable auth in lockbayd")
     parser.add_argument("--workspace", default=None, help="Initial workspace path")
     parser.add_argument("--host", choices=(DEFAULT_HOST, "localhost"), default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_BACKEND_PORT)

@@ -4,16 +4,21 @@ fn is_lower_hex_12(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Validates `.harness/design-notes/dn-<12 lowercase hex>.md`.
+fn design_path(path: &str) -> Option<&str> {
+    path.strip_prefix(".lockbay/")
+        .or_else(|| path.strip_prefix(".harness/"))
+}
+
 pub fn is_valid_design_note(path: &str) -> bool {
-    path.strip_prefix(".harness/design-notes/dn-")
+    design_path(path)
+        .and_then(|rel| rel.strip_prefix("design-notes/dn-"))
         .and_then(|rest| rest.strip_suffix(".md"))
         .is_some_and(is_lower_hex_12)
 }
 
-/// Validates `.harness/design-captures/cap-<12 lowercase hex>.png`.
 pub fn is_valid_design_screenshot(path: &str) -> bool {
-    path.strip_prefix(".harness/design-captures/cap-")
+    design_path(path)
+        .and_then(|rel| rel.strip_prefix("design-captures/cap-"))
         .and_then(|rest| rest.strip_suffix(".png"))
         .is_some_and(is_lower_hex_12)
 }
@@ -24,6 +29,15 @@ mod tests {
 
     #[test]
     fn validates_design_asset_patterns() {
+        assert!(is_valid_design_note(
+            ".lockbay/design-notes/dn-0123456789ab.md"
+        ));
+        assert!(is_valid_design_screenshot(
+            ".lockbay/design-captures/cap-abcdef012345.png"
+        ));
+        assert!(!is_valid_design_note(
+            ".lockbay/../design-notes/dn-0123456789ab.md"
+        ));
         assert!(is_valid_design_note(
             ".harness/design-notes/dn-0123456789ab.md"
         ));

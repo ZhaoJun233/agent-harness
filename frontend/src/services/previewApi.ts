@@ -4,6 +4,7 @@ import {
   type ClosePreviewSessionResponse,
   ClosePreviewSessionResponseSchema,
   type CreateDesignNoteRequest,
+  CreatePreviewSessionRequestSchema,
   type DesignNoteResponse,
   DesignNoteResponseSchema,
   type PreviewPortsResponse,
@@ -29,9 +30,13 @@ export function createPreviewApi(transport: PreviewTransport) {
     listPreviewSessions: (wsId: string): Promise<readonly PreviewSessionInfo[]> =>
       transport.get(previewPath(wsId, "/sessions"), PreviewSessionListResponseSchema),
     createPreviewSession: (wsId: string, targetUrl: string): Promise<PreviewSessionInfo> =>
-      transport.post(previewPath(wsId, "/sessions"), PreviewSessionInfoSchema, {
-        target_url: targetUrl,
-      }),
+      transport.post(
+        previewPath(wsId, "/sessions"),
+        PreviewSessionInfoSchema,
+        CreatePreviewSessionRequestSchema.parse({
+          target_url: targetUrl,
+        }),
+      ),
     closePreviewSession: (wsId: string, sessionId: string): Promise<ClosePreviewSessionResponse> =>
       transport.del(
         previewPath(wsId, `/sessions/${encodeURIComponent(sessionId)}`),

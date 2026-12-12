@@ -1,5 +1,5 @@
-import type { HarnessStateResult } from "../hooks/useHarnessState";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
+import type { LockbayStateResult } from "../hooks/useLockbayState";
 import { useSplitResize } from "../hooks/useSplitResize";
 import type { useWorkbenchControllers } from "../hooks/useWorkbenchControllers";
 import type { WorkbenchSessionPrefs } from "../hooks/useWorkbenchSessionPrefs";
@@ -11,7 +11,7 @@ import { SplitSash } from "./SplitSash";
 import { WorkspaceFilesTab } from "./WorkspaceFilesTab";
 
 export interface WorkbenchInspectorColumnProps {
-  readonly state: HarnessStateResult;
+  readonly state: LockbayStateResult;
   readonly prefs: WorkbenchSessionPrefs;
   readonly layout: LayoutPreferencesHandle;
   readonly ctrl: ReturnType<typeof useWorkbenchControllers>;

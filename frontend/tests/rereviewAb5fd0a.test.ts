@@ -5,7 +5,7 @@ import { CloseConfirmModal } from "../src/components/CloseConfirmModal";
 import { StartupGuard } from "../src/components/StartupGuard";
 import { createSnapshotCoordinator } from "../src/hooks/snapshotSync";
 import { computeEffectiveActiveWork, runForceCloseFlow } from "../src/hooks/useCloseGuard";
-import { readInitialSidecarState } from "../src/services/apiErrors";
+import { readInitialDaemonState } from "../src/services/apiErrors";
 import type { AgentSlotState } from "../src/types/protocol";
 
 function makeSlot(id: string, status: AgentSlotState["status"]): AgentSlotState {
@@ -55,14 +55,14 @@ describe("rereviewAb5fd0a", () => {
 
   it("B3: clears active close blocking off ready phase and renders exit controls on failure screen", async () => {
     expect(
-      computeEffectiveActiveWork("sidecar_failed", true, [makeSlot("agent-1", "RUNNING")]),
+      computeEffectiveActiveWork("daemon_failed", true, [makeSlot("agent-1", "RUNNING")]),
     ).toBe(false);
     expect(computeEffectiveActiveWork("port_conflict", true, [])).toBe(false);
     expect(computeEffectiveActiveWork("ready", false, [makeSlot("agent-1", "RUNNING")])).toBe(true);
 
     const guardHtml = renderToStaticMarkup(
       createElement(StartupGuard, {
-        phase: "sidecar_failed",
+        phase: "daemon_failed",
         attempt: 1,
         message: "sidecar exited",
         apiBaseUrl: "http://127.0.0.1:18420",
@@ -99,20 +99,20 @@ describe("rereviewAb5fd0a", () => {
   });
 
   it("S5: preserves active close guard on non-terminal sidecar_error and keeps exit controls reachable", () => {
-    expect(computeEffectiveActiveWork("sidecar_error", true, [makeSlot("agent-1", "IDLE")])).toBe(
+    expect(computeEffectiveActiveWork("daemon_error", true, [makeSlot("agent-1", "IDLE")])).toBe(
       true,
     );
     expect(
-      computeEffectiveActiveWork("sidecar_error", false, [makeSlot("agent-1", "RUNNING")]),
+      computeEffectiveActiveWork("daemon_error", false, [makeSlot("agent-1", "RUNNING")]),
     ).toBe(true);
-    expect(computeEffectiveActiveWork("sidecar_error", false, [])).toBe(false);
+    expect(computeEffectiveActiveWork("daemon_error", false, [])).toBe(false);
     expect(
-      computeEffectiveActiveWork("sidecar_failed", true, [makeSlot("agent-1", "RUNNING")]),
+      computeEffectiveActiveWork("daemon_failed", true, [makeSlot("agent-1", "RUNNING")]),
     ).toBe(false);
 
     const errGuardHtml = renderToStaticMarkup(
       createElement(StartupGuard, {
-        phase: "sidecar_error",
+        phase: "daemon_error",
         attempt: 0,
         message: "pipe read error",
         apiBaseUrl: "http://127.0.0.1:18420",
@@ -126,18 +126,18 @@ describe("rereviewAb5fd0a", () => {
     expect(errGuardHtml).not.toContain("身份指纹");
 
     const host = globalThis as unknown as {
-      __HARNESS_SIDECAR_ERROR__?: string;
-      __HARNESS_SIDECAR_TERMINATED__?: boolean;
+      __LOCKBAY_DAEMON_ERROR__?: string;
+      __LOCKBAY_DAEMON_TERMINATED__?: boolean;
     };
     try {
-      host.__HARNESS_SIDECAR_ERROR__ = "pipe error";
-      host.__HARNESS_SIDECAR_TERMINATED__ = false;
-      expect(readInitialSidecarState()).toEqual({ message: "pipe error", terminated: false });
-      delete host.__HARNESS_SIDECAR_TERMINATED__;
-      expect(readInitialSidecarState()).toEqual({ message: "pipe error", terminated: true });
+      host.__LOCKBAY_DAEMON_ERROR__ = "pipe error";
+      host.__LOCKBAY_DAEMON_TERMINATED__ = false;
+      expect(readInitialDaemonState()).toEqual({ message: "pipe error", terminated: false });
+      delete host.__LOCKBAY_DAEMON_TERMINATED__;
+      expect(readInitialDaemonState()).toEqual({ message: "pipe error", terminated: true });
     } finally {
-      delete host.__HARNESS_SIDECAR_ERROR__;
-      delete host.__HARNESS_SIDECAR_TERMINATED__;
+      delete host.__LOCKBAY_DAEMON_ERROR__;
+      delete host.__LOCKBAY_DAEMON_TERMINATED__;
     }
   });
 

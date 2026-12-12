@@ -42,7 +42,7 @@ impl HttpRes {
 pub(crate) struct Daemon {
     child: Child,
     pub(crate) origin: String,
-    pub(crate) token: Option<String>,
+    pub(crate) token: String,
     pub(crate) ws_id: String,
     pub(crate) data: PathBuf,
 }
@@ -55,11 +55,7 @@ impl Drop for Daemon {
 
 impl Daemon {
     /// 启动隔离的真实 lockbayd 子进程（随机回环端口与临时数据目录）。
-    pub(crate) async fn start(
-        repo: &Path,
-        data: &Path,
-        compat: bool,
-    ) -> Result<Self, Box<dyn Error>> {
+    pub(crate) async fn start(repo: &Path, data: &Path) -> Result<Self, Box<dyn Error>> {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_lockbayd"));
         cmd.args([
             "--port",
@@ -72,9 +68,6 @@ impl Daemon {
             &std::process::id().to_string(),
             "--allow-dev-origin",
         ]);
-        if compat {
-            cmd.arg("--compat-no-auth");
-        }
         cmd.stderr(Stdio::piped()).stdout(Stdio::null());
         let mut child = cmd.spawn()?;
         let stderr = child.stderr.take().ok_or("missing lockbayd stderr")?;
@@ -86,15 +79,9 @@ impl Daemon {
             .strip_prefix("lockbayd listening on ")
             .ok_or_else(|| format!("unexpected startup line: {line}"))?
             .to_owned();
-        let token = if compat {
-            None
-        } else {
-            Some(
-                fs::read_to_string(data.join("daemon.token"))?
-                    .trim()
-                    .to_owned(),
-            )
-        };
+        let token = fs::read_to_string(data.join("daemon.token"))?
+            .trim()
+            .to_owned();
         let health = raw_http("GET", &format!("{origin}/api/health"), None, &[]).await?;
         let ws_id = health.json()?["active_workspace_id"]
             .as_str()
@@ -121,7 +108,7 @@ impl Daemon {
         } else {
             format!("{}{path}", self.origin)
         };
-        let auth_val = self.token.as_ref().map(|t| format!("Bearer {t}"));
+        let auth_val = format!("Bearer {}", self.token);
         let mut hdrs: Vec<(&str, &str)> = Vec::new();
         let has_client = extra.iter().any(|(k, _)| {
             k.eq_ignore_ascii_case("x-lockbay-client") || k.eq_ignore_ascii_case("x-harness-client")
@@ -129,12 +116,11 @@ impl Daemon {
         if !has_client {
             hdrs.push(("x-lockbay-client", "desktop-ui"));
         }
-        if let Some(ref val) = auth_val
-            && !extra
-                .iter()
-                .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+        if !extra
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
         {
-            hdrs.push(("authorization", val.as_str()));
+            hdrs.push(("authorization", auth_val.as_str()));
         }
         hdrs.extend_from_slice(extra);
         let text = body.map(|v| v.to_string());

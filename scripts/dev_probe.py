@@ -117,10 +117,7 @@ async def is_backend_healthy(host: str, port: int) -> bool:
         payload: object = json.loads(body)
     except (ValueError, RecursionError):
         return False
-    return isinstance(payload, dict) and cast(dict[str, object], payload).get("app") in (
-        "agent-harness",
-        "lockbay",
-    )
+    return isinstance(payload, dict) and cast(dict[str, object], payload).get("app") == "lockbay"
 
 
 async def is_frontend_ready(host: str, port: int) -> bool:

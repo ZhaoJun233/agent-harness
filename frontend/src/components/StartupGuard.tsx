@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { BootPhase } from "../hooks/useHarnessState";
+import type { BootPhase } from "../hooks/useLockbayState";
 import { CopyIcon } from "./Icons";
 import { StatusDot } from "./StatusDot";
 
@@ -39,7 +39,7 @@ function TroubleGuide({
       <>
         <li>
           检测到 <code className="rounded bg-[var(--bg-elevated)] px-1 py-0.5">{hostPort}</code>{" "}
-          未返回 <code className="rounded bg-[var(--bg-elevated)] px-1 py-0.5">agent-harness</code>{" "}
+          未返回 <code className="rounded bg-[var(--bg-elevated)] px-1 py-0.5">lockbay</code>{" "}
           身份指纹。
         </li>
         <li>
@@ -53,16 +53,16 @@ function TroubleGuide({
       </>
     );
   }
-  if (phase === "sidecar_error") {
+  if (phase === "daemon_error") {
     return <li>后端可能仍在运行。点击「重新检测」核对本窗口的后端状态。</li>;
   }
-  return <li>请检查内置后端或 Sidecar 日志，确认服务可访问后点击「重新检测」。</li>;
+  return <li>请检查 lockbayd 日志，确认服务可访问后点击「重新检测」。</li>;
 }
 
 function resolveGuardTitle(phase: StartupGuardProps["phase"], port: string, isTimedOut: boolean) {
   if (phase === "port_conflict") return `本地端口 ${port} 发生占用冲突`;
-  if (phase === "sidecar_failed") return "内置后端引擎未能启动";
-  if (phase === "sidecar_error") return "本地后端通道异常（运行状态未知）";
+  if (phase === "daemon_failed") return "内置后端引擎未能启动";
+  if (phase === "daemon_error") return "本地后端通道异常（运行状态未知）";
   return isTimedOut ? "本地后端尚未响应（持续探测中）" : "正在唤醒本地多 Agent 引擎";
 }
 
@@ -122,7 +122,7 @@ export function StartupGuard(props: StartupGuardProps) {
         <div className="mb-4 flex items-center gap-2.5">
           <StatusDot tone={dotTone} pulse={!isError} sizeClass="h-2.5 w-2.5" />
           <span className="text-xs font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
-            Agent Harness Workbench
+            Lockbay Workbench
           </span>
         </div>
 

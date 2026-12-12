@@ -19,7 +19,7 @@ async fn workspace_lifecycle_parent_pid_and_ws_events() -> TestResult {
     let second = tmp.path().join("second");
     init_repo(&first)?;
     fs::create_dir_all(&second)?;
-    let d = Daemon::start(&first, &tmp.path().join("data"), false).await?;
+    let d = Daemon::start(&first, &tmp.path().join("data")).await?;
 
     // 非法 Client Header、Parent-Pid 校验与无效工作区 ID / Body 校验。
     assert_eq!(
@@ -153,7 +153,7 @@ async fn confined_files_redaction_and_optimistic_lock_race() -> TestResult {
     link_dir(&repo.join("inside"), &repo.join("src"))?;
     link_dir(&repo.join("src/outside"), &outside)?;
 
-    let d = Daemon::start(&repo, &tmp.path().join("data"), false).await?;
+    let d = Daemon::start(&repo, &tmp.path().join("data")).await?;
     let base = format!("/api/workspaces/{}", d.ws_id);
 
     // 列表隐藏越界目录链接；敏感路径脱敏且不回传明文；符号链接标为只读。

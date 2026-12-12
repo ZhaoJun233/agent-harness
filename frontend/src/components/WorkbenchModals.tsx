@@ -1,5 +1,5 @@
-import type { useHarnessActions } from "../hooks/useHarnessActions";
-import type { HarnessStateResult } from "../hooks/useHarnessState";
+import type { useLockbayActions } from "../hooks/useLockbayActions";
+import type { LockbayStateResult } from "../hooks/useLockbayState";
 import type { WorkbenchSessionPrefs } from "../hooks/useWorkbenchSessionPrefs";
 import { ApprovalModal } from "./ApprovalModal";
 import { CloseConfirmModal } from "./CloseConfirmModal";
@@ -7,8 +7,8 @@ import { TaskFormModal } from "./TaskFormModal";
 import { WorkspacePickerModal } from "./WorkspacePickerModal";
 
 export interface WorkbenchModalsProps {
-  readonly state: HarnessStateResult;
-  readonly actions: ReturnType<typeof useHarnessActions>;
+  readonly state: LockbayStateResult;
+  readonly actions: ReturnType<typeof useLockbayActions>;
   readonly prefs: WorkbenchSessionPrefs;
   readonly aliases: Readonly<Record<string, string>>;
   readonly approvalSlotVisible: boolean;

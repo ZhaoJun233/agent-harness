@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type HarnessStateResult, useHarnessState } from "../src/hooks/useHarnessState";
+import { type LockbayStateResult, useLockbayState } from "../src/hooks/useLockbayState";
 
 const listeners = new Map<string, (event: { payload: string }) => void>();
 vi.mock("@tauri-apps/api/event", () => ({
@@ -39,11 +39,11 @@ const fetchMock = vi.fn<typeof fetch>(async (url) => {
   return new Response(JSON.stringify(body));
 });
 const socket = vi.fn(() => ({ readyState: 0, close: vi.fn() }));
-let state: HarnessStateResult;
+let state: LockbayStateResult;
 let root: Root;
 
 function Probe() {
-  state = useHarnessState();
+  state = useLockbayState();
   return null;
 }
 
@@ -106,28 +106,28 @@ it("waits through polling and manual retry, then immediately uses the late shell
 
 it("stops probing on a terminal shell timeout and keeps the failure diagnostic", async () => {
   const message = "等待 lockbayd 监听端口并轮换控制面令牌超时";
-  vi.stubGlobal("__HARNESS_SIDECAR_ERROR__", message);
-  vi.stubGlobal("__HARNESS_SIDECAR_TERMINATED__", true);
+  vi.stubGlobal("__LOCKBAY_DAEMON_ERROR__", message);
+  vi.stubGlobal("__LOCKBAY_DAEMON_TERMINATED__", true);
   await act(async () => {
-    listeners.get("harness://sidecar-failed")?.({ payload: message });
+    listeners.get("lockbay://daemon-failed")?.({ payload: message });
   });
-  expect(state.bootPhase).toBe("sidecar_failed");
+  expect(state.bootPhase).toBe("daemon_failed");
   await act(async () => state.retryBootstrap());
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1600);
   });
-  expect(state.bootPhase).toBe("sidecar_failed");
+  expect(state.bootPhase).toBe("daemon_failed");
   expect(state.bootMessage).toBe(message);
   expectOnlyHealth(1);
 });
 
 it("recovers a terminal failure recorded before the Tauri listener was ready", async () => {
-  vi.stubGlobal("__HARNESS_SIDECAR_ERROR__", "lockbayd exited");
-  vi.stubGlobal("__HARNESS_SIDECAR_TERMINATED__", true);
+  vi.stubGlobal("__LOCKBAY_DAEMON_ERROR__", "lockbayd exited");
+  vi.stubGlobal("__LOCKBAY_DAEMON_TERMINATED__", true);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(800);
   });
-  expect(state.bootPhase).toBe("sidecar_failed");
+  expect(state.bootPhase).toBe("daemon_failed");
   expect(state.bootMessage).toBe("lockbayd exited");
   expectOnlyHealth(1);
 });

@@ -5,9 +5,9 @@ import { WorkbenchShell } from "./components/WorkbenchShell";
 import { upsertRepoLayoutPrefs } from "./hooks/layoutPrefsMigration";
 import { computeNextOpenedSlotIds, resolveRepoLayoutPrefs } from "./hooks/terminalSplitLayout";
 import { useAgentAliases } from "./hooks/useAgentAliases";
-import { useHarnessActions } from "./hooks/useHarnessActions";
-import { isSlotBusy, useHarnessState } from "./hooks/useHarnessState";
 import { useLayoutPreferences } from "./hooks/useLayoutPreferences";
+import { useLockbayActions } from "./hooks/useLockbayActions";
+import { isSlotBusy, useLockbayState } from "./hooks/useLockbayState";
 import { useThemePreference } from "./hooks/useThemePreference";
 import {
   buildOpenSlots,
@@ -22,8 +22,8 @@ export function App() {
   const theme = useThemePreference();
   const layout = useLayoutPreferences();
   const focusOrder = useMemo(createWorkspaceFocusOrder, []);
-  const state = useHarnessState(focusOrder);
-  const actions = useHarnessActions({
+  const state = useLockbayState(focusOrder);
+  const actions = useLockbayActions({
     activeWorkspaceId: state.activeWorkspaceId,
     onError: state.reportError,
     onAfterRefresh: state.refreshAll,
@@ -152,5 +152,3 @@ export function App() {
     />
   );
 }
-
-export default App;

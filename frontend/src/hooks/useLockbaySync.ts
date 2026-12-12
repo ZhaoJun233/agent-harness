@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { ApiError, type HarnessApiClient } from "../services/apiClient";
+import { ApiError, type LockbayApiClient } from "../services/apiClient";
 import { readExpectedParentPid } from "../services/apiErrors";
 import type { CliPresetStatus } from "../types/protocol";
 import type {
@@ -20,8 +20,8 @@ interface AgentSyncEntry {
   timer: number | null;
 }
 
-export interface UseHarnessSyncOptions {
-  readonly api: HarnessApiClient;
+export interface UseLockbaySyncOptions {
+  readonly api: LockbayApiClient;
   readonly registry: WorkspaceSyncRegistry;
   readonly applySnapshot: (snapshot: WorkspacesSnapshotResponse) => void;
   readonly applyMetadata: (items: readonly (WorkspaceInfo | WorkspaceSummary)[]) => void;
@@ -32,7 +32,7 @@ export interface UseHarnessSyncOptions {
   readonly onPresets: (presets: readonly CliPresetStatus[]) => void;
 }
 
-export function useHarnessSync(options: UseHarnessSyncOptions) {
+export function useLockbaySync(options: UseLockbaySyncOptions) {
   const {
     api,
     registry,

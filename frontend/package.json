@@ -1,16 +1,18 @@
 {
-  "name": "agent-harness-frontend",
+  "name": "lockbay-frontend",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "engines": {
-    "node": ">=22.0.0",
+    "node": ">=22.12.0",
     "pnpm": ">=12.0.0"
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "tsc -p tsconfig.app.json --noEmit && vite build",
     "lint": "biome check src tests",
+    "check:migration": "ast-grep test --config ../sgconfig.yml --skip-snapshot-tests && ast-grep scan --config ../sgconfig.yml src ../crates/lockbay-daemon/src ../crates/lockbay-cli/src ../crates/lockbay-runtime/src ../crates/lockbay-core/src ../crates/lockbay-store/src ../src-tauri/src ../scripts",
+    "check:unused": "knip",
     "format": "biome check --write src tests",
     "test": "vitest run",
     "tauri": "tauri"
@@ -38,6 +40,7 @@
     "zod": "^3.24.2"
   },
   "devDependencies": {
+    "@ast-grep/cli": "0.51.3",
     "@biomejs/biome": "^2.4.0",
     "@tailwindcss/vite": "^4.1.0",
     "@tauri-apps/cli": "^2.5.0",
@@ -45,6 +48,7 @@
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.4.0",
     "happy-dom": "21.0.4",
+    "knip": "6.55.0",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.8.0",
     "vite": "^6.3.0",

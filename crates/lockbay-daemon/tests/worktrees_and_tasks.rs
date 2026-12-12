@@ -38,10 +38,9 @@ async fn worktree_diff_merge_redaction_and_safe_teardown() -> TestResult {
         ],
     )?;
 
-    let d = Daemon::start(&repo, &tmp.path().join("data"), false).await?;
+    let d = Daemon::start(&repo, &tmp.path().join("data")).await?;
     let base = format!("/api/workspaces/{}", d.ws_id);
 
-    // Diff 兼容旧别名路径且过滤敏感文件，不泄露私密内容。
     let diff = d
         .req("GET", &format!("{base}/worktrees/agent-1/diff"), None, &[])
         .await?;
@@ -49,7 +48,7 @@ async fn worktree_diff_merge_redaction_and_safe_teardown() -> TestResult {
         .req("GET", &format!("{base}/agents/agent-1/diff"), None, &[])
         .await?;
     assert_eq!(diff.status, 200);
-    assert_eq!(diff.json()?, alias.json()?);
+    assert_eq!(alias.status, 404);
     let diff_text = diff.json()?["diff"].as_str().unwrap_or_default().to_owned();
     assert!(diff_text.contains("public-template"));
     assert!(!diff_text.contains("private-fixture") && !diff_text.contains("fixture env"));
@@ -119,7 +118,7 @@ async fn task_crud_verify_policy_logs_and_delete_concurrency() -> TestResult {
     let tmp = tempdir()?;
     let repo = tmp.path().join("repo");
     init_repo(&repo)?;
-    let d = Daemon::start(&repo, &tmp.path().join("data"), false).await?;
+    let d = Daemon::start(&repo, &tmp.path().join("data")).await?;
     let base = format!("/api/workspaces/{}", d.ws_id);
     let ticket = d.ws_ticket().await?;
     let mut ws = ws_connect(

@@ -11,7 +11,7 @@ use std::{
 use uuid::Uuid;
 pub(super) fn folder(root: &Path, name: &str) -> Result<Dir> {
     let mut dir = Dir::open_ambient_dir(root, ambient_authority())?;
-    for part in [".harness", name] {
+    for part in [".lockbay", name] {
         if let Err(e) = dir.create_dir(part)
             && e.kind() != io::ErrorKind::AlreadyExists
         {
@@ -20,10 +20,10 @@ pub(super) fn folder(root: &Path, name: &str) -> Result<Dir> {
         dir = dir.open_dir_nofollow(part).map_err(|_| {
             E::Forbidden(format!(
                 "Refusing to write through symlinked {}",
-                if part == ".harness" {
+                if part == ".lockbay" {
                     part.into()
                 } else {
-                    format!(".harness/{part}")
+                    format!(".lockbay/{part}")
                 }
             ))
         })?;

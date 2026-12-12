@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState } from "react";
-import { ApiError, type HarnessApiClient } from "../services/apiClient";
+import { ApiError, type LockbayApiClient } from "../services/apiClient";
 import type { DrawerFeedback, DrawerTab } from "../types/diffPath";
 
 export interface UseWorktreeMutationsOptions {
-  readonly api: HarnessApiClient;
+  readonly api: LockbayApiClient;
   readonly workspaceId: string | null;
   readonly activeWorktreeId: string | null;
   readonly targetTaskId: string | null;

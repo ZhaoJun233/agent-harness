@@ -2,7 +2,7 @@ import type { WorkspaceFilePreviewResponse, WriteWorkspaceFileResponse } from ".
 
 export const MAX_EDITOR_TABS = 12;
 
-export interface EditorTabFeedback {
+interface EditorTabFeedback {
   readonly ok: boolean;
   readonly text: string;
 }

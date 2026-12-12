@@ -7,7 +7,7 @@ use std::{
 };
 
 fn program(bin: &str) -> PathBuf {
-    if cfg!(windows) && matches!(bin, "pnpm" | "knip") {
+    if cfg!(windows) && bin == "pnpm" {
         for dir in env::split_paths(&env::var_os("PATH").unwrap_or_default()) {
             for ext in ["exe", "cmd", "bat"] {
                 let path = dir.join(bin).with_extension(ext);
@@ -55,18 +55,20 @@ fn installed(dir: &Path, bin: &str) -> Result<bool> {
 }
 
 pub(super) fn tools(root: &Path) -> Result {
-    for name in [
-        "cargo-nextest",
-        "cargo-deny",
-        "cargo-machete",
-        "ast-grep",
-        "knip",
-    ] {
+    for name in ["cargo-nextest", "cargo-deny"] {
         if installed(root, name)? {
             eprintln!("[AVAILABLE] {name}");
         }
     }
+    run(root, "cargo-machete", &["--version"])?;
+    for name in ["ast-grep", "knip"] {
+        run(&root.join("frontend"), "pnpm", &["exec", name, "--version"])?;
+    }
     Ok(())
+}
+
+pub(super) fn migration(root: &Path) -> Result {
+    run(&root.join("frontend"), "pnpm", &["run", "check:migration"])
 }
 
 pub(super) fn tier1(root: &Path) -> Result {
@@ -74,6 +76,7 @@ pub(super) fn tier1(root: &Path) -> Result {
     budgets::check(root)?;
     shell::check(root)?;
     contracts::check(root)?;
+    migration(root)?;
     run(root, "cargo", &["check", "--workspace", "--locked"])?;
     if installed(root, "cargo-nextest")? {
         run(
@@ -121,6 +124,7 @@ pub(super) fn rust_checks(root: &Path) -> Result {
     budgets::check(root)?;
     shell::check(root)?;
     contracts::check(root)?;
+    migration(root)?;
     run(root, "cargo", &["fmt", "--all", "--check"])?;
     run(
         root,
@@ -139,14 +143,8 @@ pub(super) fn rust_checks(root: &Path) -> Result {
     if installed(root, "cargo-deny")? {
         run(root, "cargo", &["deny", "--locked", "check"])?;
     }
-    if installed(root, "cargo-machete")? {
-        run(root, "cargo", &["machete"])?;
-    }
-    let fe = root.join("frontend");
-    if installed(&fe, "knip")? {
-        run(&fe, "knip", &[])?;
-    }
-    Ok(())
+    run(root, "cargo-machete", &[])?;
+    run(&root.join("frontend"), "pnpm", &["run", "check:unused"])
 }
 
 fn host_triple(root: &Path) -> Result<String> {

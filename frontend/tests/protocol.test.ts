@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  AgentStatusSchema,
   ApprovalRequestSchema,
+  DesignAssetsSchema,
+  ErrorCodeSchema,
   NonBlankStrSchema,
+  RiskLevelSchema,
   SafeIdSchema,
+  TaskStatusSchema,
   TerminalClientFrameSchema,
   WsEventSchema,
 } from "../src/types/protocol";
@@ -14,10 +19,27 @@ import {
 } from "../src/types/requests";
 
 describe("protocol schemas", () => {
+  it.each([".lockbay", ".harness"])("accepts only confined %s design links", (root) => {
+    const note = `${root}/design-notes/dn-abcdef123456.md`;
+    const screenshot = `${root}/design-captures/cap-123456abcdef.png`;
+    expect(DesignAssetsSchema.safeParse({ note, screenshot }).success).toBe(true);
+    expect(DesignAssetsSchema.safeParse({ note: `../${note}`, screenshot }).success).toBe(false);
+    expect(DesignAssetsSchema.safeParse({ note, screenshot: `${screenshot}:stream` }).success).toBe(
+      false,
+    );
+  });
+
+  it("rejects unknown or cross-domain wire states", () => {
+    expect(AgentStatusSchema.safeParse("PENDING").success).toBe(false);
+    expect(TaskStatusSchema.safeParse("IDLE").success).toBe(false);
+    expect(RiskLevelSchema.safeParse("ALLOW").success).toBe(false);
+    expect(ErrorCodeSchema.safeParse("PORT_CONFLICT").success).toBe(false);
+  });
+
   it("validates HealthResponse fingerprint", () => {
     const valid = HealthResponseSchema.safeParse({
       status: "ok",
-      app: "agent-harness",
+      app: "lockbay",
       workspaces_count: 1,
       total_active_agents: 0,
       active_workspace_id: "ws-repo1",
@@ -35,7 +57,7 @@ describe("protocol schemas", () => {
 
     const missingParentPid = HealthResponseSchema.safeParse({
       status: "ok",
-      app: "agent-harness",
+      app: "lockbay",
       workspaces_count: 1,
       total_active_agents: 0,
       active_workspace_id: "ws-repo1",

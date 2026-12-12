@@ -140,7 +140,7 @@ describe("Phase 1b auth, ws-ticket, storage migration, and close guard", () => {
     const headers = new Headers(init?.headers);
     expect(headers.get("Authorization")).toBe("Bearer mem-secret-token-xyz");
     expect(headers.get("X-Lockbay-Client")).toBe("desktop-ui");
-    expect(headers.get("X-Harness-Client")).toBe("desktop-ui");
+    expect(headers.has("X-Harness-Client")).toBe(false);
     // 严禁把控制面 Token 写入 localStorage 或 sessionStorage。
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);

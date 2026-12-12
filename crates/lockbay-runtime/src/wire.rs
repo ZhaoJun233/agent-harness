@@ -48,7 +48,7 @@ pub struct Snapshot {
 #[derive(Serialize, JsonSchema)]
 pub struct Health {
     pub status: Healthy,
-    pub app: CompatApp,
+    pub app: Product,
     pub workspaces_count: usize,
     pub total_active_agents: usize,
     pub active_workspace_id: Option<String>,
@@ -70,9 +70,7 @@ pub enum Healthy {
 }
 
 #[derive(Clone, Copy, Serialize, JsonSchema)]
-pub enum CompatApp {
-    #[serde(rename = "agent-harness")]
-    Harness,
+pub enum Product {
     #[serde(rename = "lockbay")]
     Lockbay,
 }

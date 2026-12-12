@@ -26,13 +26,40 @@ fn ws_status(err: WsError) -> Option<u16> {
 }
 
 #[tokio::test]
+async fn retired_switch_is_unknown_even_in_dev_mode() -> TestResult {
+    let tmp = tempdir()?;
+    let data = tmp.path().join("data");
+    for dev in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_lockbayd"));
+        cmd.kill_on_drop(true)
+            .args(["--port", "0", "--data-dir"])
+            .arg(&data);
+        if dev {
+            cmd.arg("--allow-dev-origin");
+        }
+        let result = timeout(
+            Duration::from_secs(10),
+            cmd.arg("--compat-no-auth").output(),
+        )
+        .await??;
+        assert_eq!(result.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("unexpected argument '--compat-no-auth'")
+        );
+        assert!(!data.exists());
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn bearer_auth_ws_ticket_single_use_origin_and_cli() -> TestResult {
     let tmp = tempdir()?;
     let repo = tmp.path().join("repo");
     let data = tmp.path().join("data");
     init_repo(&repo)?;
-    let d = Daemon::start(&repo, &data, false).await?;
-    let token = d.token.clone().ok_or("missing token")?;
+    let d = Daemon::start(&repo, &data).await?;
+    let token = d.token.clone();
     assert_eq!(token.len(), 64);
 
     // Health 返回 lockbay 指纹；伪造 Host 返回 403；CORS 放行开发源并拒绝 null。
@@ -133,6 +160,28 @@ async fn bearer_auth_ws_ticket_single_use_origin_and_cli() -> TestResult {
         .await?;
     assert_eq!(hook.status, 200);
     assert_eq!(hook.json()?["allowed"], true);
+    let legacy = d
+        .req(
+            "POST",
+            "/api/policy/check",
+            Some(json!({"agent_id": "agent-1", "cwd": repo, "command": "git status"})),
+            &[("x-harness-client", "cli-hook")],
+        )
+        .await?;
+    assert_eq!(legacy.status, 200);
+    assert_eq!(legacy.json()?["allowed"], true);
+    let denied = d
+        .req(
+            "POST",
+            "/api/policy/check",
+            Some(json!({"agent_id": "agent-1", "cwd": repo, "command": "git status"})),
+            &[
+                ("x-harness-client", "cli-hook"),
+                ("authorization", "Bearer invalid"),
+            ],
+        )
+        .await?;
+    assert_eq!(denied.status, 401);
 
     // WS 拒绝 null Origin（403）、缺票据与直接传长效 daemon.token（401）。
     let null_ws = ws_connect(&d.ws_url("/ws/events"), "null").await;
@@ -141,10 +190,7 @@ async fn bearer_auth_ws_ticket_single_use_origin_and_cli() -> TestResult {
         "/ws/events".to_owned(),
         format!("/ws/events?ticket={token}"),
         format!("/ws/terminal/{}/agent-1", d.ws_id),
-        format!(
-            "/ws/workspaces/{}/agents/agent-1/terminal?ticket={token}",
-            d.ws_id
-        ),
+        format!("/ws/terminal/{}/agent-1?ticket={token}", d.ws_id),
     ] {
         let res = ws_connect(&d.ws_url(&bad), "http://localhost:5173").await;
         assert_eq!(
@@ -173,10 +219,16 @@ async fn bearer_auth_ws_ticket_single_use_origin_and_cli() -> TestResult {
     );
 
     let t2 = d.ws_ticket().await?;
-    let term_path = format!(
+    let removed_path = format!(
         "/ws/workspaces/{}/agents/agent-1/terminal?ticket={t2}",
         d.ws_id
     );
+    let removed = ws_connect(&d.ws_url(&removed_path), "http://localhost:5173").await;
+    assert_eq!(
+        ws_status(removed.err().ok_or("expected retired route")?),
+        Some(404)
+    );
+    let term_path = format!("/ws/terminal/{}/agent-1?ticket={t2}", d.ws_id);
     let _term = ws_connect(&d.ws_url(&term_path), "http://localhost:5173").await?;
     let term_replay = ws_connect(
         &d.ws_url(&format!("/ws/terminal/{}/agent-1?ticket={t2}", d.ws_id)),
@@ -219,21 +271,15 @@ async fn bearer_auth_ws_ticket_single_use_origin_and_cli() -> TestResult {
 }
 
 #[tokio::test]
-async fn daemon_lock_env_overrides_compat_flags_and_schema_parity() -> TestResult {
+async fn daemon_lock_env_overrides_and_schema_parity() -> TestResult {
     let tmp = tempdir()?;
     let repo = tmp.path().join("repo");
     let data = tmp.path().join("data");
     init_repo(&repo)?;
 
-    // --compat-no-auth 必须搭配 --allow-dev-origin，且禁止非回环绑定。
     for extra in [
-        vec!["--compat-no-auth"],
-        vec![
-            "--host",
-            "0.0.0.0",
-            "--compat-no-auth",
-            "--allow-dev-origin",
-        ],
+        vec!["--host", "0.0.0.0"],
+        vec!["--host", "0.0.0.0", "--allow-dev-origin"],
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_lockbayd"))
             .args([
@@ -247,7 +293,7 @@ async fn daemon_lock_env_overrides_compat_flags_and_schema_parity() -> TestResul
             .args(extra)
             .output()
             .await?;
-        assert!(!out.status.success());
+        assert_eq!(out.status.code(), Some(2));
         assert!(!data.exists());
     }
 
@@ -321,8 +367,8 @@ async fn restart_rotates_stale_token_before_listening() -> TestResult {
     fs::write(data.join("daemon.token"), &old_token)?;
 
     // 启动新 lockbayd：一旦端口监听就绪，磁盘上的令牌必须已完成轮换为新令牌。
-    let d = Daemon::start(&repo, &data, false).await?;
-    let new_token = d.token.clone().ok_or("missing rotated token")?;
+    let d = Daemon::start(&repo, &data).await?;
+    let new_token = d.token.clone();
     assert_ne!(new_token, old_token);
     assert_eq!(new_token.len(), 64);
     assert!(new_token.chars().all(|c| c.is_ascii_hexdigit()));

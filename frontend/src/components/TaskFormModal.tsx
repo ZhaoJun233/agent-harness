@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type { TaskSpec } from "../types/protocol";
 import type { TaskFormMode } from "../types/requests";
 
-export type { TaskFormMode };
-
 interface TaskFormModalProps {
   readonly mode: TaskFormMode | null;
   readonly existingTasks: readonly TaskSpec[];

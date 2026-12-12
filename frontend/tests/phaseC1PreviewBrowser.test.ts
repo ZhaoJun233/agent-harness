@@ -477,7 +477,7 @@ describe("Phase C1 PreviewBrowserTab + usePreviewSession + Dual-Exit Reflow", ()
     expect(onChangeTab).toHaveBeenCalledWith("files");
   });
 
-  it("routes workspace-scoped preview API calls with X-Harness-Client header", async () => {
+  it("routes workspace-scoped preview API calls with X-Lockbay-Client header", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(JSON.stringify({ ports: [] }), {
         status: 200,
@@ -489,7 +489,7 @@ describe("Phase C1 PreviewBrowserTab + usePreviewSession + Dual-Exit Reflow", ()
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, init] = fetchSpy.mock.calls[0] ?? [];
     expect(url).toBe("http://127.0.0.1:18420/api/workspaces/ws-demo/preview/ports");
-    expect(new Headers(init?.headers).get("X-Harness-Client")).toBe("desktop-ui");
+    expect(new Headers(init?.headers).get("X-Lockbay-Client")).toBe("desktop-ui");
   });
 
   it("does not echo set_mode on bridge_ready and clears selection on selection_cleared or toggle off", async () => {

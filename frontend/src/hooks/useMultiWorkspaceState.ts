@@ -28,10 +28,8 @@ export {
   collectWorkspacesNeedingHydrate,
   EMPTY_MULTI_WORKSPACE_STORE,
   type MultiWorkspaceStore,
-  seedStoreFromHealth,
   selectActiveWorkspacesSummary,
   selectBackgroundApprovals,
-  selectWorkspaceInfo,
   type WorkspaceHydrationPayload,
 };
 

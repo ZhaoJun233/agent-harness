@@ -14,10 +14,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function awaitWithSignal<T>(
-  promise: Promise<T>,
-  signal: AbortSignal | null,
-): Promise<T> {
+async function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal | null): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) throw new DOMException("Aborted", "AbortError");
   return await new Promise<T>((resolve, reject) => {
@@ -124,10 +121,10 @@ export async function throwClassifiedResponseError(
   }
 }
 
-export function hasHarnessFingerprint(raw: unknown): boolean {
+export function hasLockbayFingerprint(raw: unknown): boolean {
   if (typeof raw !== "object" || raw === null || !("app" in raw)) return false;
   const app = (raw as { readonly app?: unknown }).app;
-  return app === "agent-harness" || app === "lockbay";
+  return app === "lockbay";
 }
 
 export function withTimeoutSignal(
@@ -155,9 +152,9 @@ interface LockbayAuthGlobal {
 }
 
 interface TauriBootGlobals {
-  readonly __HARNESS_EXPECTED_PARENT_PID__?: number;
-  readonly __HARNESS_SIDECAR_ERROR__?: string;
-  readonly __HARNESS_SIDECAR_TERMINATED__?: boolean;
+  readonly __LOCKBAY_EXPECTED_PARENT_PID__?: number;
+  readonly __LOCKBAY_DAEMON_ERROR__?: string;
+  readonly __LOCKBAY_DAEMON_TERMINATED__?: boolean;
   readonly __LOCKBAY_AUTH__?: LockbayAuthGlobal;
 }
 
@@ -202,25 +199,25 @@ export function readRuntimeAuthToken(): string | null {
   return null;
 }
 
-export interface InitialSidecarState {
+export interface InitialDaemonState {
   readonly message: string;
   readonly terminated: boolean;
 }
 
 export function readExpectedParentPid(): number | null {
-  const pid = (globalThis as unknown as TauriBootGlobals).__HARNESS_EXPECTED_PARENT_PID__;
+  const pid = (globalThis as unknown as TauriBootGlobals).__LOCKBAY_EXPECTED_PARENT_PID__;
   return typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null;
 }
 
-export function readInitialSidecarError(): string | undefined {
-  const err = (globalThis as unknown as TauriBootGlobals).__HARNESS_SIDECAR_ERROR__;
+function readInitialDaemonError(): string | undefined {
+  const err = (globalThis as unknown as TauriBootGlobals).__LOCKBAY_DAEMON_ERROR__;
   return typeof err === "string" && err.length > 0 ? err : undefined;
 }
 
-export function readInitialSidecarState(): InitialSidecarState | null {
-  const msg = readInitialSidecarError();
+export function readInitialDaemonState(): InitialDaemonState | null {
+  const msg = readInitialDaemonError();
   if (!msg) return null;
-  const term = (globalThis as unknown as TauriBootGlobals).__HARNESS_SIDECAR_TERMINATED__;
+  const term = (globalThis as unknown as TauriBootGlobals).__LOCKBAY_DAEMON_TERMINATED__;
   return { message: msg, terminated: term !== false };
 }
 

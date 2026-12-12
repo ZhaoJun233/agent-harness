@@ -5,9 +5,9 @@
 ## 环境要求
 
 - Rust `1.100.0`（版本及 `clippy` / `rustfmt` 组件由 [rust-toolchain.toml](./rust-toolchain.toml) 锁定）
-- Node.js `22+` 与 `pnpm 12.6.0`
+- Node.js `22.12+` 与 `pnpm 12.6.0`
 - Git `2.38+`
-- Python `3.12+`（仅用于执行 `scripts/dev.py` 与 `scripts/verify.py` 编排脚本，零第三方依赖，不再需要 `uv`）
+- Python `3.12+`（仅用于执行 `scripts/dev.py` 与 `scripts/verify.py`，只依赖标准库）
 
 ## 快速启动
 
@@ -30,10 +30,12 @@ Windows ConPTY 与 Linux POSIX PTY 均支持手动终端和自动任务编排（
 根 Cargo Workspace 管理 `crates/`（`lockbay-core` → `lockbay-store` → `lockbay-runtime` → `lockbay-daemon` / `lockbay-cli` 四层单向依赖）与 `xtask`；`src-tauri/` 保持独立锁文件与薄壳门禁。
 
 ```bash
-# 快速内循环门禁（架构守卫、体量预算、cargo check、lockbay-core 单测、Biome/tsc/TS 预算）
+cargo install cargo-machete --version 0.10.1 --locked
+
+# 快速内循环门禁（含 pnpm 锁定的 ast-grep 规则测试与扫描）
 cargo xtask tier1
 
-# 完整全仓门禁（Rust fmt/clippy/test/deny/machete + 前端检查/Vitest/build + src-tauri fmt/check/clippy）
+# 完整全仓门禁（强制执行 ast-grep、cargo machete、knip，CI 另安装 cargo-deny）
 cargo xtask tier2
 # 或直接执行脚本入口
 python scripts/verify.py

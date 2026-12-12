@@ -5,11 +5,10 @@ import type {
   TaskSpec,
   WsEvent,
 } from "../types/protocol";
-import type { WorkspacesSnapshotResponse } from "../types/workspaces";
 import { upsertAgent, upsertApproval, upsertTask } from "./useWorkbenchLayout";
 import { createMetadataAuthority } from "./workspaceGitMetadata";
 
-export interface HarnessSnapshot {
+export interface LockbaySnapshot {
   readonly tasks: readonly TaskSpec[];
   readonly agents: readonly AgentSlotState[];
   readonly approvals: readonly ApprovalRequest[];
@@ -26,46 +25,10 @@ export interface AgentsSnapshotPayload {
   readonly auto_fix_enabled: boolean;
 }
 
-export interface WsEventDispatchers {
-  readonly onAgentStatus: (slot: AgentSlotState, workspaceId: string) => void;
-  readonly onTaskUpdated: (task: TaskSpec, workspaceId: string) => void;
-  readonly onTaskDeleted: (taskId: string, workspaceId: string) => void;
-  readonly onApprovalRequired: (req: ApprovalRequest, workspaceId: string) => void;
-  readonly onApprovalResolved: (requestId: string, workspaceId: string) => void;
-  readonly onWorkspaceChanged: (event: WsEvent & { type: "workspace_changed" }) => void;
-  readonly onWorkspacesChanged?: (snapshot: WorkspacesSnapshotResponse) => void;
-}
-
-export function dispatchWsEvent(event: WsEvent, d: WsEventDispatchers): void {
-  switch (event.type) {
-    case "agent_status":
-      d.onAgentStatus(event.payload, event.workspace_id);
-      break;
-    case "task_updated":
-      d.onTaskUpdated(event.payload, event.workspace_id);
-      break;
-    case "task_deleted":
-      d.onTaskDeleted(event.payload.task_id, event.workspace_id);
-      break;
-    case "approval_required":
-      d.onApprovalRequired(event.payload, event.workspace_id);
-      break;
-    case "approval_resolved":
-      d.onApprovalResolved(event.payload.request_id, event.workspace_id);
-      break;
-    case "workspace_changed":
-      d.onWorkspaceChanged(event);
-      break;
-    case "workspaces_changed":
-      d.onWorkspacesChanged?.(event.payload);
-      break;
-  }
-}
-
 export function replayEventsOnSnapshot(
-  snapshot: HarnessSnapshot,
+  snapshot: LockbaySnapshot,
   events: readonly ScopedWsEvent[],
-): HarnessSnapshot {
+): LockbaySnapshot {
   let tasks = snapshot.tasks;
   let agents = snapshot.agents;
   let approvals = snapshot.approvals;
@@ -93,7 +56,7 @@ export function replayEventsOnSnapshot(
   return { tasks, agents, approvals };
 }
 
-export function replayAgentEvents(
+function replayAgentEvents(
   agents: readonly AgentSlotState[],
   events: readonly AgentSlotState[],
 ): readonly AgentSlotState[] {
@@ -120,7 +83,7 @@ export function createSnapshotCoordinator() {
       agentBuffers.clear();
       return refreshEpoch;
     },
-    finishRefresh(epoch: number, snapshot: HarnessSnapshot | null): HarnessSnapshot | null {
+    finishRefresh(epoch: number, snapshot: LockbaySnapshot | null): LockbaySnapshot | null {
       if (epoch !== refreshEpoch) return null;
       const buffered = refreshBuffer ?? [];
       refreshBuffer = null;

@@ -44,9 +44,9 @@ async fn policy_hook_decision_and_disconnect_revocation() -> TestResult {
     let tmp = tempdir()?;
     let repo = tmp.path().join("repo");
     init_repo(&repo)?;
-    let d = Daemon::start(&repo, &tmp.path().join("data"), false).await?;
+    let d = Daemon::start(&repo, &tmp.path().join("data")).await?;
     let base = format!("/api/workspaces/{}", d.ws_id);
-    let token = d.token.clone().ok_or("missing token")?;
+    let token = &d.token;
 
     // Hook 头不可访问桌面控制接口，未知工作区/槽位返回 403，SAFE/BLOCKED 即时判定。
     assert_eq!(
@@ -123,7 +123,7 @@ async fn manual_approval_terminal_pty_and_orchestrator_guards() -> TestResult {
     let tmp = tempdir()?;
     let repo = tmp.path().join("repo");
     init_repo(&repo)?;
-    let d = Daemon::start(&repo, &tmp.path().join("data"), false).await?;
+    let d = Daemon::start(&repo, &tmp.path().join("data")).await?;
     let base = format!("/api/workspaces/{}", d.ws_id);
     let ev_ticket = d.ws_ticket().await?;
     let mut events = ws_connect(

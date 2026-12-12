@@ -148,7 +148,7 @@ impl NoteResult {
         };
         let shot = png
             .as_ref()
-            .map(|(_, n)| format!(".harness/design-captures/{n}"));
+            .map(|(_, n)| format!(".lockbay/design-captures/{n}"));
         let (note, md) = render::render(root, &self.request, id("dn"), shot, self.capture);
         if let Err(e) = files::publish(&dir, &format!("{}.md", note.note_id), md.as_bytes()) {
             if let Some((d, name)) = png {

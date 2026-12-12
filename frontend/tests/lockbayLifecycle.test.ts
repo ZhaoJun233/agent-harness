@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type HarnessStateResult, useHarnessState } from "../src/hooks/useHarnessState";
+import { type LockbayStateResult, useLockbayState } from "../src/hooks/useLockbayState";
 import type { WsEvent } from "../src/types/protocol";
 
 const mocks = vi.hoisted(() => ({
@@ -35,7 +35,7 @@ vi.mock("../src/services/apiClient", async (load) => ({
     baseUrl: "http://127.0.0.1:18420",
     checkHealth: async () => ({
       status: "ok",
-      app: "agent-harness",
+      app: "lockbay",
       workspaces_count: 1,
       total_active_agents: 1,
       active_workspace_id: "ws-fixture",
@@ -61,10 +61,10 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 
-let state: HarnessStateResult;
+let state: LockbayStateResult;
 let root: Root;
 function Probe() {
-  state = useHarnessState();
+  state = useLockbayState();
   return null;
 }
 beforeEach(async () => {

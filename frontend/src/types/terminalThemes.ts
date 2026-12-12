@@ -92,7 +92,7 @@ function consumeEscAt(chunk: string, i: number): number | null {
   return i + (next ? 2 : 1);
 }
 
-export function stripTerminalControlSequences(chunk: string): string {
+function stripTerminalControlSequences(chunk: string): string {
   let out = "";
   let i = 0;
   while (i < chunk.length) {

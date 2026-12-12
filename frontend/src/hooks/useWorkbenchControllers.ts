@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AgentSlotState, DesignAssets } from "../types/protocol";
 import type { WorkspaceSummary } from "../types/workspaces";
 import { useCodeEditor } from "./useCodeEditor";
-import type { useHarnessActions } from "./useHarnessActions";
-import type { HarnessStateResult } from "./useHarnessState";
 import { useInspectorPanelPrefs } from "./useInspectorPanelPrefs";
 import type { LayoutPreferencesHandle } from "./useLayoutPreferences";
+import type { useLockbayActions } from "./useLockbayActions";
+import type { LockbayStateResult } from "./useLockbayState";
 import { usePreviewSession } from "./usePreviewSession";
 import type { ThemePreferenceState } from "./useThemePreference";
 import { isSlotBusy } from "./useWorkbenchLayout";
@@ -18,8 +18,8 @@ import { createWorkbenchSlotHandlers } from "./workbenchSlotActions";
 
 interface ControllerOptions {
   readonly navigation: ReturnType<typeof useWorkspaceNavigation>;
-  readonly state: HarnessStateResult;
-  readonly actions: ReturnType<typeof useHarnessActions>;
+  readonly state: LockbayStateResult;
+  readonly actions: ReturnType<typeof useLockbayActions>;
   readonly prefs: WorkbenchSessionPrefs;
   readonly theme: ThemePreferenceState;
   readonly layout: LayoutPreferencesHandle;
@@ -29,7 +29,7 @@ interface ControllerOptions {
 }
 
 function computeModalBusy(
-  actions: ReturnType<typeof useHarnessActions>,
+  actions: ReturnType<typeof useLockbayActions>,
   activeWsId: string | null,
 ): boolean {
   if (actions.isBusy("open-workspace") || actions.isScopedBusy("create-task")) return true;

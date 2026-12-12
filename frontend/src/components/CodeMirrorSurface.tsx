@@ -12,8 +12,8 @@ import {
 } from "@codemirror/view";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import {
-  createHarnessEditorTheme,
-  createHarnessHighlightStyle,
+  createLockbayEditorTheme,
+  createLockbayHighlightStyle,
   loadEditorLanguage,
 } from "../types/editorThemes";
 
@@ -23,7 +23,7 @@ export interface EditorSelectionInfo {
   readonly text: string;
 }
 
-export interface CodeMirrorSurfaceProps {
+interface CodeMirrorSurfaceProps {
   readonly docKey: string;
   readonly value: string;
   readonly languageHint: string;
@@ -43,7 +43,7 @@ function readSelectionInfo(state: EditorState): EditorSelectionInfo | null {
   return text.length > 0 ? { startLine, endLine, text } : null;
 }
 
-export function CodeMirrorSurface(props: CodeMirrorSurfaceProps) {
+function CodeMirrorSurface(props: CodeMirrorSurfaceProps) {
   const { docKey, value, languageHint, relPath, editable, onChange, onSave, onSelectionChange } =
     props;
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -86,8 +86,8 @@ export function CodeMirrorSurface(props: CodeMirrorSurfaceProps) {
         highlightActiveLine(),
         history(),
         highlightSelectionMatches(),
-        syntaxHighlighting(createHarnessHighlightStyle(), { fallback: true }),
-        createHarnessEditorTheme(),
+        syntaxHighlighting(createLockbayHighlightStyle(), { fallback: true }),
+        createLockbayEditorTheme(),
         keymap.of([
           {
             key: "Mod-s",

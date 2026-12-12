@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { NonBlankStrSchema, SafeIdSchema } from "./protocol";
 
-export const WorkspaceFileEntrySchema = z
+const WorkspaceFileEntrySchema = z
   .object({
     name: z.string(),
     rel_path: z.string(),

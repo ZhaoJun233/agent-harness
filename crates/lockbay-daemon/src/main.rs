@@ -42,8 +42,6 @@ struct Options {
     ephemeral_parent_pid: Option<NonZeroU32>,
     #[arg(long)]
     allow_dev_origin: bool,
-    #[arg(long, requires = "allow_dev_origin")]
-    compat_no_auth: bool,
     #[arg(long)]
     print_schema: bool,
 }
@@ -178,7 +176,7 @@ async fn serve() -> Result<(), Box<dyn Error>> {
         },
     )
     .map_err(|err| io::Error::other(err.to_string()))?;
-    let auth = auth::AuthState::init(&data, opts.compat_no_auth)?;
+    let auth = auth::AuthState::init(&data)?;
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let address = listener.local_addr()?;
     writeln!(

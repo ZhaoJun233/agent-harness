@@ -16,14 +16,14 @@ import {
   LAYOUT_PREFS_V2_KEY,
   SIDEBAR_TREE_DEFAULT_RATIO,
 } from "../src/hooks/layoutPrefsSchema";
-import type { useHarnessActions } from "../src/hooks/useHarnessActions";
-import type { HarnessStateResult } from "../src/hooks/useHarnessState";
 import {
   computeEffectiveRightPanelMax,
   type LayoutPreferencesHandle,
   resolveThreePaneGeometry,
   useLayoutPreferences,
 } from "../src/hooks/useLayoutPreferences";
+import type { useLockbayActions } from "../src/hooks/useLockbayActions";
+import type { LockbayStateResult } from "../src/hooks/useLockbayState";
 import { useSplitResize } from "../src/hooks/useSplitResize";
 import type { useWorkbenchControllers } from "../src/hooks/useWorkbenchControllers";
 import { useWorkbenchPaneLayout } from "../src/hooks/useWorkbenchPaneLayout";
@@ -204,14 +204,14 @@ function MainAreaHarness(props: {
     hasActiveWork: false,
     backgroundApprovals: [],
     refreshAll: async () => {},
-  } as unknown as HarnessStateResult;
+  } as unknown as LockbayStateResult;
 
   const actions = {
     busyKeys: new Set<string>(),
     isBusy: () => false,
     killAgent: async () => {},
     deleteTask: async () => {},
-  } as unknown as ReturnType<typeof useHarnessActions>;
+  } as unknown as ReturnType<typeof useLockbayActions>;
 
   const prefs = {
     selectedPreset: "shell",

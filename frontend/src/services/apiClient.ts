@@ -45,14 +45,15 @@ import {
 import {
   type CloseWorkspaceResponse,
   CloseWorkspaceResponseSchema,
+  OpenWorkspaceRequestSchema,
   type WorkspacesSnapshotResponse,
   WorkspacesSnapshotResponseSchema,
 } from "../types/workspaces";
-import { ApiError, type ClientErrorCode } from "./apiErrors";
+import { ApiError } from "./apiErrors";
 import { createTransport, DEFAULT_API_BASE_URL } from "./apiTransport";
 import { createPreviewApi } from "./previewApi";
 
-export { ApiError, type ClientErrorCode, DEFAULT_API_BASE_URL };
+export { ApiError, DEFAULT_API_BASE_URL };
 
 function wsPath(wsId: string, suffix: string): string {
   return `/api/workspaces/${encodeURIComponent(wsId)}${suffix}`;
@@ -75,7 +76,11 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
     listWorkspaces: (): Promise<WorkspacesSnapshotResponse> =>
       get("/api/workspaces", WorkspacesSnapshotResponseSchema),
     openWorkspace: (repoRoot: string): Promise<WorkspacesSnapshotResponse> =>
-      post("/api/workspaces", WorkspacesSnapshotResponseSchema, { repo_root: repoRoot }),
+      post(
+        "/api/workspaces",
+        WorkspacesSnapshotResponseSchema,
+        OpenWorkspaceRequestSchema.parse({ repo_root: repoRoot }),
+      ),
     focusWorkspace: (wsId: string): Promise<WorkspacesSnapshotResponse> =>
       post(wsPath(wsId, "/focus"), WorkspacesSnapshotResponseSchema),
     closeWorkspace: (wsId: string): Promise<CloseWorkspaceResponse> =>
@@ -169,4 +174,4 @@ export function createApiClient(baseUrl = DEFAULT_API_BASE_URL) {
   } as const;
 }
 
-export type HarnessApiClient = ReturnType<typeof createApiClient>;
+export type LockbayApiClient = ReturnType<typeof createApiClient>;

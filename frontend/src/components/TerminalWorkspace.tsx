@@ -18,8 +18,6 @@ import type { WorkspaceSlice } from "../types/workspaces";
 import { SlotTabBar } from "./SlotTabBar";
 import { TerminalSplitGrid } from "./TerminalSplitGrid";
 
-export { reconcileMountedTerminalKeys };
-
 const NARROW_WIDTH_BREAKPOINT = 1120;
 
 export interface TerminalWorkspaceProps {

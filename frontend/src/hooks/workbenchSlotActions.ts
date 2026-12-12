@@ -1,16 +1,16 @@
 import type { AgentSlotState, TaskSpec } from "../types/protocol";
-import type { useHarnessActions } from "./useHarnessActions";
-import type { HarnessStateResult } from "./useHarnessState";
 import type { InspectorPanelPrefs } from "./useInspectorPanelPrefs";
 import type { LayoutPreferencesHandle } from "./useLayoutPreferences";
+import type { useLockbayActions } from "./useLockbayActions";
+import type { LockbayStateResult } from "./useLockbayState";
 import type { WorkbenchPaneLayout } from "./useWorkbenchPaneLayout";
 import type { WorkbenchSessionPrefs } from "./useWorkbenchSessionPrefs";
 import type { WorkspaceFilesHandle } from "./useWorkspaceFiles";
 import type { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 
 export interface SlotActionDeps {
-  readonly state: HarnessStateResult;
-  readonly actions: ReturnType<typeof useHarnessActions>;
+  readonly state: LockbayStateResult;
+  readonly actions: ReturnType<typeof useLockbayActions>;
   readonly prefs: WorkbenchSessionPrefs;
   readonly layout: LayoutPreferencesHandle;
   readonly pane: WorkbenchPaneLayout;

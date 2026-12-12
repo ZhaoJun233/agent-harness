@@ -22,12 +22,7 @@ pub(super) struct WsTicket {
 
 #[derive(Clone)]
 pub(super) struct AuthState {
-    inner: Arc<AuthMode>,
-}
-
-enum AuthMode {
-    CompatNoAuth,
-    Bearer(BearerAuth),
+    inner: Arc<BearerAuth>,
 }
 
 struct BearerAuth {
@@ -37,30 +32,18 @@ struct BearerAuth {
 
 impl AuthState {
     /// 初始化控制面鉴权：默认生成 64 位十六进制随机令牌（244-bit 有效熵）并受限落盘到 `<data_dir>/daemon.token`。
-    pub(super) fn init(data_dir: &Path, compat_no_auth: bool) -> io::Result<Self> {
-        if compat_no_auth {
-            return Ok(Self {
-                inner: Arc::new(AuthMode::CompatNoAuth),
-            });
-        }
+    pub(super) fn init(data_dir: &Path) -> io::Result<Self> {
         let raw = random_secret_hex();
         write_restricted_token(data_dir, &raw)?;
         Ok(Self {
-            inner: Arc::new(AuthMode::Bearer(BearerAuth {
+            inner: Arc::new(BearerAuth {
                 token: RedactedSecret::new(raw),
                 tickets: Mutex::new(HashMap::new()),
-            })),
+            }),
         })
     }
 
-    pub(super) fn is_compat_no_auth(&self) -> bool {
-        matches!(self.inner.as_ref(), AuthMode::CompatNoAuth)
-    }
-
     pub(super) fn verify_bearer(&self, headers: &HeaderMap) -> bool {
-        let AuthMode::Bearer(bearer) = self.inner.as_ref() else {
-            return true;
-        };
         let Some(raw) = headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
@@ -70,7 +53,7 @@ impl AuthState {
         let Some(candidate) = raw.strip_prefix("Bearer ").map(str::trim) else {
             return false;
         };
-        !candidate.is_empty() && bearer.token.matches_bytes(candidate.as_bytes())
+        !candidate.is_empty() && self.inner.token.matches_bytes(candidate.as_bytes())
     }
 
     /// 签发短时单次 WebSocket 票据，禁止将长效 daemon.token 拼入 WS URL Query。
@@ -81,9 +64,7 @@ impl AuthState {
     fn issue_ws_ticket_for(&self, ttl: Duration) -> WsTicket {
         let now = Instant::now();
         let ticket = random_secret_hex();
-        if let AuthMode::Bearer(bearer) = self.inner.as_ref()
-            && let Ok(mut guard) = bearer.tickets.lock()
-        {
+        if let Ok(mut guard) = self.inner.tickets.lock() {
             guard.retain(|_, exp| *exp > now);
             while guard.len() >= MAX_PENDING_TICKETS {
                 let Some(oldest) = guard
@@ -105,14 +86,11 @@ impl AuthState {
 
     /// 消费 WebSocket 单次票据：校验存在且未过期并立即移除，防止重放。
     pub(super) fn consume_ws_ticket(&self, candidate: Option<&str>) -> bool {
-        let AuthMode::Bearer(bearer) = self.inner.as_ref() else {
-            return true;
-        };
         let Some(key) = candidate.map(str::trim).filter(|s| !s.is_empty()) else {
             return false;
         };
         let now = Instant::now();
-        let Ok(mut guard) = bearer.tickets.lock() else {
+        let Ok(mut guard) = self.inner.tickets.lock() else {
             return false;
         };
         guard.retain(|_, exp| *exp > now);
@@ -137,7 +115,9 @@ mod tests {
     #[test]
     fn token_rotation_bearer_verification_and_single_use_ticket() -> io::Result<()> {
         let dir = std::env::temp_dir().join(format!("lockbay-auth-test-{}", uuid::Uuid::new_v4()));
-        let auth = AuthState::init(&dir, false)?;
+        let auth = AuthState::init(&dir)?;
+        assert!(!auth.consume_ws_ticket(None));
+        assert!(!auth.consume_ws_ticket(Some("  ")));
         let token = std::fs::read_to_string(dir.join("daemon.token"))?;
         assert_eq!(token.len(), 64);
 

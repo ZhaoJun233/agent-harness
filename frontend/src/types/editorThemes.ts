@@ -3,7 +3,7 @@ import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 
-export function createHarnessEditorTheme(): Extension {
+export function createLockbayEditorTheme(): Extension {
   return EditorView.theme({
     "&": {
       backgroundColor: "var(--bg-terminal)",
@@ -81,7 +81,7 @@ export function createHarnessEditorTheme(): Extension {
   });
 }
 
-export function createHarnessHighlightStyle(): HighlightStyle {
+export function createLockbayHighlightStyle(): HighlightStyle {
   return HighlightStyle.define([
     {
       tag: [t.keyword, t.modifier, t.controlKeyword, t.moduleKeyword],

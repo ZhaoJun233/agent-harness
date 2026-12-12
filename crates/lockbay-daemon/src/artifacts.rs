@@ -23,7 +23,6 @@ pub(super) fn routes() -> Router<App> {
         .route("/api/workspaces/{ws_id}/files", get(list))
         .route("/api/workspaces/{ws_id}/file", get(read).put(write))
         .route("/api/workspaces/{ws_id}/worktrees/{id}/diff", get(diff))
-        .route("/api/workspaces/{ws_id}/agents/{id}/diff", get(agent_diff))
         .route("/api/workspaces/{ws_id}/worktrees/{id}/merge", post(merge))
         .route("/api/workspaces/{ws_id}/worktrees/{id}", delete(remove))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
@@ -130,26 +129,6 @@ async fn diff(
     let wt = id(&raw, "path.worktree_id")?;
     Ok(scope(app, ws, move |s| {
         Ok(Worktree::locate(s.root(), &wt)?.diff()?)
-    })
-    .await?
-    .into_response())
-}
-async fn agent_diff(
-    State(app): State<App>,
-    Path((ws, raw)): Path<(String, String)>,
-) -> Result<Response, ApiError> {
-    let agent = id(&raw, "path.agent_id")?;
-    Ok(scope(app, ws, move |s| {
-        let target = s
-            .agents()
-            .agents
-            .iter()
-            .find(|a| a.agent_id == raw)
-            .and_then(|a| a.worktree_id.as_ref())
-            .map(|r| id(r, "worktree_id"))
-            .transpose()?
-            .unwrap_or(agent);
-        Ok(Worktree::locate(s.root(), &target)?.diff()?)
     })
     .await?
     .into_response())

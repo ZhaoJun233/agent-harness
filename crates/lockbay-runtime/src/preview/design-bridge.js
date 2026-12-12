@@ -2,13 +2,14 @@
 (() => {
   try {
     const u = new URL(window.location.href);
-    if (u.searchParams.has("__harness_preview_token")) {
+    if (u.searchParams.has("__lockbay_preview_token") || u.searchParams.has("__harness_preview_token")) {
+      u.searchParams.delete("__lockbay_preview_token");
       u.searchParams.delete("__harness_preview_token");
       window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
     }
   } catch (_) {}
-  if (window.__HARNESS_DESIGN_BRIDGE__) return;
-  window.__HARNESS_DESIGN_BRIDGE__ = true;
+  if (window.__LOCKBAY_DESIGN_BRIDGE__) return;
+  window.__LOCKBAY_DESIGN_BRIDGE__ = true;
   const CHANNEL = __CHANNEL__, SESSION_TOKEN = __TOKEN__, ALLOWED_ORIGINS = __ORIGINS__;
   const STYLE_KEYS = [
     "display", "position", "width", "height", "marginTop", "marginRight", "marginBottom",
@@ -46,7 +47,7 @@
     return origConsoleError.apply(console, args);
   };
   const mkOverlay = (css) => {
-    const n = document.createElement("div"); n.setAttribute("data-harness-overlay", "1");
+    const n = document.createElement("div"); n.setAttribute("data-lockbay-overlay", "1");
     Object.assign(n.style, { position: "fixed", pointerEvents: "none", display: "none", ...css });
     document.documentElement.appendChild(n); return n;
   };
@@ -154,7 +155,7 @@
       hasChild: Boolean(el.firstElementChild), consoleErrors: consoleErrors.slice()
     };
   };
-  const isOverlay = (t) => !t || t.nodeType !== 1 || t.getAttribute("data-harness-overlay") === "1";
+  const isOverlay = (t) => !t || t.nodeType !== 1 || t.getAttribute("data-lockbay-overlay") === "1";
   const selectElement = (el) => {
     if (isOverlay(el) || !el.isConnected) return;
     selectedEl = el; drawOverlay(el, true);

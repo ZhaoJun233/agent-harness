@@ -25,15 +25,11 @@ import {
 
 export {
   clampNumber,
-  clampRatio,
-  DEFAULT_LAYOUT_PREFS_V2,
   type InspectorTab,
   type LayoutPreferences,
   type RepoLayoutPrefs,
   type TerminalViewMode,
 };
-
-export const DEFAULT_LAYOUT_PREFS = DEFAULT_LAYOUT_PREFS_V2;
 
 export interface ThreePaneGeometryInput {
   readonly viewportWidth: number;
@@ -56,13 +52,6 @@ export interface ThreePaneGeometry {
   readonly effectiveRightPanelWidth: number;
   readonly rightPanelMinPx: number;
   readonly rightPanelMaxPx: number;
-}
-
-export function computeMaxRightPanelWidth(viewportWidth?: number): number {
-  const vw =
-    viewportWidth ??
-    (typeof window !== "undefined" && window.innerWidth > 0 ? window.innerWidth : 1440);
-  return Math.max(TERMINAL_MIN_PX, Math.round(vw * 0.75));
 }
 
 export function computeEffectiveRightPanelMax(

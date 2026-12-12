@@ -163,7 +163,7 @@ impl Pump<'_> {
                 self.timed_out = true;
                 s.output(
                     self.id,
-                    "\r\n[Harness] Process timeout, terminating.\r\n".into(),
+                    "\r\n[Lockbay] Process timeout, terminating.\r\n".into(),
                 );
                 return Ok(124);
             }

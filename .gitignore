@@ -1,4 +1,4 @@
-# Multi-Agent Harness 运行时工作目录
+.lockbay/
 .harness/
 
 # Python / uv / 测试与构建产物

@@ -15,18 +15,7 @@ import {
   TaskSpecSchema,
 } from "./protocol";
 
-export {
-  type CloseWorkspaceResponse,
-  CloseWorkspaceResponseSchema,
-  type HealthResponse,
-  HealthResponseSchema,
-  type OpenWorkspaceRequest,
-  OpenWorkspaceRequestSchema,
-  type WorkspaceSummary,
-  WorkspaceSummarySchema,
-  type WorkspacesSnapshotResponse,
-  WorkspacesSnapshotResponseSchema,
-} from "./workspaces";
+export { HealthResponseSchema } from "./workspaces";
 
 export type TaskFormMode =
   | {
@@ -82,7 +71,7 @@ export const CreateTaskRequestSchema = z
   .readonly();
 export type CreateTaskRequest = z.infer<typeof CreateTaskRequestSchema>;
 
-export const RetryTaskRequestSchema = z
+const RetryTaskRequestSchema = z
   .object({
     prompt: NonBlankStrSchema.nullish(),
     verify_cmd: z.string().nullish(),
@@ -192,7 +181,7 @@ export const RemoveWorktreeResponseSchema = z
   .readonly();
 export type RemoveWorktreeResponse = z.infer<typeof RemoveWorktreeResponseSchema>;
 
-export const ResolveApprovalRequestSchema = z
+const ResolveApprovalRequestSchema = z
   .object({
     approved: z.boolean(),
     allow_task_similar: z.boolean().optional(),
@@ -206,7 +195,6 @@ export const ApprovalListResponseSchema = z.array(ApprovalRequestSchema).readonl
 
 export {
   type WorkspaceFileEntry,
-  WorkspaceFileEntrySchema,
   type WorkspaceFilePreviewResponse,
   WorkspaceFilePreviewResponseSchema,
   type WorkspaceFilesResponse,

@@ -10,9 +10,9 @@ fn git_identity(t: &Worktree) -> Result<Vec<String>> {
     }
     Ok([
         "-c",
-        "user.name=Agent Harness",
+        "user.name=Lockbay",
         "-c",
-        "user.email=harness@localhost",
+        "user.email=lockbay@localhost",
     ]
     .map(String::from)
     .to_vec())
@@ -66,7 +66,7 @@ pub(super) fn snapshot(t: &Worktree, extra: &[String]) -> Result<()> {
             args.extend([
                 "commit".into(),
                 "-m".into(),
-                format!("chore(harness): snapshot {}", t.id),
+                format!("chore(lockbay): snapshot {}", t.id),
             ]);
             git::text(&t.path, &args)?;
         }

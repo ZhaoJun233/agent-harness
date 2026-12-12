@@ -59,7 +59,6 @@ export const OpenWorkspaceRequestSchema = z
     repo_root: NonBlankWorkspacePathSchema,
   })
   .readonly();
-export type OpenWorkspaceRequest = z.infer<typeof OpenWorkspaceRequestSchema>;
 
 export const CloseWorkspaceResponseSchema = z
   .object({
@@ -73,7 +72,7 @@ export type CloseWorkspaceResponse = z.infer<typeof CloseWorkspaceResponseSchema
 export const HealthResponseSchema = z
   .object({
     status: z.literal("ok"),
-    app: z.enum(["agent-harness", "lockbay"]),
+    app: z.literal("lockbay"),
     workspaces_count: z.number().int().nonnegative(),
     total_active_agents: z.number().int().nonnegative(),
     active_workspace_id: z.string().nullable(),
@@ -89,7 +88,6 @@ export const WsTicketResponseSchema = z
     expires_in_secs: z.number().int().positive(),
   })
   .readonly();
-export type WsTicketResponse = z.infer<typeof WsTicketResponseSchema>;
 
 export interface WorkspaceSlice {
   readonly summary: WorkspaceSummary;

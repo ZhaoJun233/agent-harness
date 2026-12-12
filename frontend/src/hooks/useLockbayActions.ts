@@ -17,7 +17,7 @@ import {
   type WorkspaceFocusOrder,
 } from "./workspaceFocusOrder";
 
-export interface HarnessActionOptions {
+export interface LockbayActionOptions {
   readonly focusOrder: WorkspaceFocusOrder;
   readonly activeWorkspaceId: string | null;
   readonly onError: (err: unknown) => void;
@@ -26,7 +26,7 @@ export interface HarnessActionOptions {
   readonly onWorkspacesUpdated: (update: FocusUpdate) => Promise<void>;
 }
 
-export function useHarnessActions(options: HarnessActionOptions) {
+export function useLockbayActions(options: LockbayActionOptions) {
   const { activeWorkspaceId, onError, onAfterRefresh, onHydrateWorkspace, onWorkspacesUpdated } =
     options;
   const api = useMemo(() => createApiClient(), []);

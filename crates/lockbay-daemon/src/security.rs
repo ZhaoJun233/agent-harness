@@ -151,7 +151,7 @@ pub(super) fn desktop(
     if client_header(headers) != Some("desktop-ui") {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            "Missing or invalid X-Harness-Client header",
+            "Missing or invalid X-Lockbay-Client header",
         ));
     }
     let raw = headers
@@ -166,7 +166,7 @@ pub(super) fn desktop(
         )),
         Err(()) => Err(ApiError::new(
             StatusCode::BAD_REQUEST,
-            "Invalid X-Harness-Parent-Pid header",
+            "Invalid X-Lockbay-Parent-Pid header",
         )),
     }
 }

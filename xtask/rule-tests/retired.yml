@@ -1,0 +1,38 @@
+id: retired-control-plane
+valid:
+  - 'fn main() { route("/api/workspaces/{ws_id}/worktrees/{id}/diff"); }'
+  - 'fn main() { read("HARNESS_DATA_DIR", "x-harness-client"); }'
+invalid:
+  - 'struct Options { compat_no_auth: bool }'
+  - 'fn main() { route("/api/workspaces/{ws_id}/agents/{id}/diff"); }'
+  - 'fn main() { route("/ws/workspaces/{ws_id}/agents/{id}/terminal"); }'
+---
+id: retired-dev-option
+valid:
+  - 'env.get("HARNESS_DATA_DIR")'
+invalid:
+  - 'parser.add_argument("--compat-no-auth")'
+  - 'if args.compat_no_auth: pass'
+---
+id: retired-client
+valid:
+  - 'const url = import.meta.env.VITE_HARNESS_API_URL;'
+invalid:
+  - 'const app = "agent-harness";'
+  - 'const state = useHarnessState();'
+---
+id: retired-view
+valid:
+  - '<div>Lockbay</div>'
+invalid:
+  - '<div>Agent Harness</div>'
+---
+id: retired-script
+valid:
+  - 'window.__LOCKBAY_DESIGN_BRIDGE__ = true;'
+  - 'if (u.searchParams.has("__harness_preview_token")) u.searchParams.delete("__harness_preview_token");'
+invalid:
+  - 'if (window.__HARNESS_DESIGN_BRIDGE__) return;'
+  - 'window.__HARNESS_DESIGN_BRIDGE__ = true;'
+  - 'window["__HARNESS_DESIGN_BRIDGE__"] = true;'
+  - 'const channel = "agent-harness-design-mode";'

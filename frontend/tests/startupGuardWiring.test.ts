@@ -6,12 +6,12 @@ import { App } from "../src/App";
 
 const exitAppMock = vi.fn(async () => {});
 
-vi.mock("../src/hooks/useHarnessState", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/hooks/useHarnessState")>();
+vi.mock("../src/hooks/useLockbayState", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/hooks/useLockbayState")>();
   return {
     ...actual,
-    useHarnessState: () => ({
-      bootPhase: "sidecar_failed" as const,
+    useLockbayState: () => ({
+      bootPhase: "daemon_failed" as const,
       bootAttempt: 2,
       bootMessage: "后端引擎异常退出",
       wsStatus: "closed" as const,

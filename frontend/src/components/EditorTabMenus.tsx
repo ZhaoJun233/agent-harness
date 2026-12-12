@@ -3,7 +3,7 @@ import type { EditorBatchCloseMode, EditorTab } from "../hooks/editorTabsState";
 
 const fileBasename = (relPath: string): string => relPath.split("/").pop() || relPath;
 
-export function formatConfirmPrompt(pendingTabs: readonly EditorTab[]): string {
+function formatConfirmPrompt(pendingTabs: readonly EditorTab[]): string {
   const first = pendingTabs[0];
   if (!first) return "";
   const firstName = fileBasename(first.relPath);

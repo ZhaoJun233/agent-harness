@@ -13,11 +13,11 @@ export type EditorCallOutcome<T> =
   | { readonly ok: true; readonly data: T }
   | { readonly ok: false; readonly err: unknown };
 
-export function formatEditorError(err: unknown, fallback: string): string {
+function formatEditorError(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
-export function buildSaveErrorPatch(
+function buildSaveErrorPatch(
   err: unknown,
 ): Pick<EditorTab, "saving" | "conflictMessage" | "saveFeedback"> {
   if (err instanceof ApiError && err.code === "CONFLICT") {
@@ -120,7 +120,7 @@ export interface EditorWorkspaceState {
 
 export type EditorBuckets = Readonly<Record<string, EditorWorkspaceState>>;
 
-export const EMPTY_EDITOR_WORKSPACE_STATE: EditorWorkspaceState = {
+const EMPTY_EDITOR_WORKSPACE_STATE: EditorWorkspaceState = {
   tabs: [],
   activeTabKey: null,
   error: null,

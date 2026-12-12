@@ -102,6 +102,11 @@ jobs:
           )
           EOF
 
+      - name: Install dependency policy checks
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3,cargo-machete@0.10.1
+
       - name: Install frozen Node dependencies
         run: pnpm --dir frontend install --frozen-lockfile
 

@@ -1,0 +1,60 @@
+id: retired-control-plane
+language: Rust
+severity: error
+message: Use authenticated Lockbay routes and a single health fingerprint.
+rule:
+  any:
+    - kind: identifier
+      regex: '^(is_)?compat_no_auth$|^CompatNoAuth$'
+    - kind: field_identifier
+      regex: '^compat_no_auth$'
+    - kind: type_identifier
+      regex: '^CompatApp$'
+    - kind: string_literal
+      regex: 'compat-no-auth|/agents/[^/]+/diff|/ws/workspaces/|^"agent-harness"$|__HARNESS_|harness://'
+---
+id: retired-dev-option
+language: Python
+severity: error
+message: Development requires the same daemon authentication as desktop.
+rule:
+  any:
+    - kind: identifier
+      regex: '^compat_no_auth$'
+    - kind: string
+      regex: 'compat-no-auth|^[''\"]agent-harness[''\"]$'
+---
+id: retired-client
+language: TypeScript
+severity: error
+message: Use Lockbay identifiers, desktop events and fingerprint.
+rule:
+  any:
+    - kind: identifier
+    - kind: type_identifier
+    - kind: property_identifier
+    - kind: string_fragment
+  regex: 'Harness|agent-harness|__HARNESS_|harness://|/agents/.*/diff|/ws/workspaces/'
+---
+id: retired-view
+language: Tsx
+severity: error
+message: Use Lockbay identifiers and UI copy.
+rule:
+  any:
+    - kind: identifier
+    - kind: type_identifier
+    - kind: string_fragment
+    - kind: jsx_text
+  regex: 'Harness|agent-harness|__HARNESS_|harness://'
+---
+id: retired-script
+language: JavaScript
+severity: error
+message: Use Lockbay identifiers and bridge markers in JavaScript.
+rule:
+  any:
+    - kind: identifier
+    - kind: property_identifier
+    - kind: string_fragment
+  regex: 'Harness|agent-harness|__HARNESS_|harness://'

@@ -174,7 +174,7 @@ impl PreviewPool {
         let proxy = Arc::new(Proxy {
             target,
             origin,
-            cookie: format!("__harness_preview_auth_{port}"),
+            cookie: format!("__lockbay_preview_auth_{port}"),
             auth,
             active: AtomicBool::new(false),
             bridge: bridge::Bridge::new(&token, &self.origins)?,

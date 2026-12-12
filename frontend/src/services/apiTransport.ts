@@ -4,7 +4,7 @@ import {
   ApiError,
   classifyHealthFailure,
   fetchOrNetworkError,
-  hasHarnessFingerprint,
+  hasLockbayFingerprint,
   parseErrorResponse,
   readExpectedParentPid,
   readJsonBodyOrThrow,
@@ -21,11 +21,9 @@ const DESKTOP_CLIENT_HEADER = "desktop-ui";
 const HEALTH_TIMEOUT_MS = 3000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
-export function buildControlPlaneHeaders(extra?: HeadersInit): Headers {
+function buildControlPlaneHeaders(extra?: HeadersInit): Headers {
   const headers = new Headers(extra);
-  // 同时附带 X-Lockbay-Client 与兼容头 X-Harness-Client，保证双后端过渡期平滑兼容。
   headers.set("X-Lockbay-Client", DESKTOP_CLIENT_HEADER);
-  headers.set("X-Harness-Client", DESKTOP_CLIENT_HEADER);
   const token = readRuntimeAuthToken();
   if (token !== null && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
@@ -33,7 +31,6 @@ export function buildControlPlaneHeaders(extra?: HeadersInit): Headers {
   const expectedPid = readExpectedParentPid();
   if (expectedPid !== null) {
     headers.set("X-Lockbay-Parent-Pid", String(expectedPid));
-    headers.set("X-Harness-Parent-Pid", String(expectedPid));
   }
   return headers;
 }
@@ -80,7 +77,7 @@ export async function requestJson<T>(
   }
 }
 
-export async function checkHealthRequest(
+async function checkHealthRequest(
   baseUrl: string,
   externalSignal?: AbortSignal,
 ): Promise<HealthResponse> {
@@ -107,10 +104,10 @@ export async function checkHealthRequest(
     );
     const parsed = HealthResponseSchema.safeParse(raw);
     if (!parsed.success) {
-      if (hasHarnessFingerprint(raw)) {
+      if (hasLockbayFingerprint(raw)) {
         throw new ApiError(response.status, "SCHEMA_ERROR", "后端健康检查响应与前端协议不兼容");
       }
-      throw new ApiError(response.status, "PORT_CONFLICT", "目标服务缺少 Lockbay/Harness 身份指纹");
+      throw new ApiError(response.status, "PORT_CONFLICT", "目标服务缺少 Lockbay 身份指纹");
     }
     return parsed.data;
   } finally {

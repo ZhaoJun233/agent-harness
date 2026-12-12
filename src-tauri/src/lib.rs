@@ -46,7 +46,7 @@ fn record_sidecar_issue(app_handle: &AppHandle, reason: String, is_terminated: b
 fn issue_script(reason: &str, terminated: bool) -> String {
     let escaped = escape_js_string(reason);
     format!(
-        "window.__HARNESS_SIDECAR_TERMINATED__ = {terminated}; window.__HARNESS_SIDECAR_ERROR__ = \"{escaped}\";"
+        "window.__LOCKBAY_DAEMON_TERMINATED__ = {terminated}; window.__LOCKBAY_DAEMON_ERROR__ = \"{escaped}\";"
     )
 }
 

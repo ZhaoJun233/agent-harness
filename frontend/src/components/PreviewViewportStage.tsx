@@ -14,7 +14,7 @@ export interface PreviewViewportStageProps {
   readonly onResetFreeSize?: () => void;
 }
 
-export function computeViewportScale(stageWidth: number, targetWidth: number): number {
+function computeViewportScale(stageWidth: number, targetWidth: number): number {
   if (stageWidth <= 0 || targetWidth <= 0) return 1;
   const available = Math.max(160, stageWidth - 24);
   return Math.min(1, Math.max(0.25, available / targetWidth));

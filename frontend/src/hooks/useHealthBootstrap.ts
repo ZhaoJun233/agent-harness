@@ -1,19 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, type HarnessApiClient } from "../services/apiClient";
+import { ApiError, type LockbayApiClient } from "../services/apiClient";
 import {
-  type InitialSidecarState,
+  type InitialDaemonState,
   isAwaitingShellAuthToken,
   readExpectedParentPid,
-  readInitialSidecarState,
+  readInitialDaemonState,
 } from "../services/apiErrors";
 import type { HealthResponse } from "../types/workspaces";
 
-export type BootPhase =
-  | "connecting"
-  | "port_conflict"
-  | "sidecar_failed"
-  | "sidecar_error"
-  | "ready";
+export type BootPhase = "connecting" | "port_conflict" | "daemon_failed" | "daemon_error" | "ready";
 
 export function validateHealthOwnership(
   health: HealthResponse,
@@ -21,7 +16,7 @@ export function validateHealthOwnership(
 ): string | null {
   if (expectedParentPid == null) return null;
   if (health.parent_pid === expectedParentPid) return null;
-  return "检测到本地 18420 端口已由另一个 Agent Harness 实例占用，当前窗口无法绑定独立后端。请关闭已有实例或切换到原窗口后重试。";
+  return "当前窗口与 Lockbay 守护进程的归属不匹配，请检查服务地址后重试。";
 }
 
 export interface HealthBootstrapResult {
@@ -36,23 +31,23 @@ export function shouldRunBootstrapProbe(phase: BootPhase, probeNonce: number): b
   return phase === "connecting" && probeNonce >= 0;
 }
 
-function resolveInitialBootPhase(initial: InitialSidecarState | null): BootPhase {
+function resolveInitialBootPhase(initial: InitialDaemonState | null): BootPhase {
   if (!initial) return "connecting";
-  return initial.terminated ? "sidecar_failed" : "sidecar_error";
+  return initial.terminated ? "daemon_failed" : "daemon_error";
 }
 
 export function useHealthBootstrap(
-  api: HarnessApiClient,
+  api: LockbayApiClient,
   onReady: (health: HealthResponse) => void,
   onInactive?: () => void,
 ): HealthBootstrapResult {
-  const initialSidecar = readInitialSidecarState();
+  const initialDaemon = readInitialDaemonState();
   const [bootPhase, setBootPhase] = useState<BootPhase>(() =>
-    resolveInitialBootPhase(initialSidecar),
+    resolveInitialBootPhase(initialDaemon),
   );
   const [bootAttempt, setBootAttempt] = useState(0);
   const [bootMessage, setBootMessage] = useState(
-    initialSidecar?.message ?? "正在连接本地 Harness 引擎...",
+    initialDaemon?.message ?? "正在连接本地 Lockbay 守护进程...",
   );
   const [probeNonce, setProbeNonce] = useState(0);
   const onReadyRef = useRef(onReady);
@@ -62,13 +57,13 @@ export function useHealthBootstrap(
 
   const failOwnership = useCallback((reason: string): void => {
     onInactiveRef.current?.();
-    setBootPhase("sidecar_failed");
+    setBootPhase("daemon_failed");
     setBootMessage(reason);
   }, []);
 
-  const reportSidecarError = useCallback((reason: string): void => {
+  const reportDaemonError = useCallback((reason: string): void => {
     setBootPhase((prev) =>
-      prev === "sidecar_failed" || prev === "port_conflict" ? prev : "sidecar_error",
+      prev === "daemon_failed" || prev === "port_conflict" ? prev : "daemon_error",
     );
     setBootMessage(reason);
   }, []);
@@ -76,7 +71,7 @@ export function useHealthBootstrap(
   const retryBootstrap = useCallback((): void => {
     setBootAttempt(0);
     setBootPhase("connecting");
-    setBootMessage("正在重新探测本地 Harness 引擎...");
+    setBootMessage("正在重新探测本地 Lockbay 守护进程...");
     setProbeNonce((prev) => prev + 1);
   }, []);
 
@@ -86,7 +81,7 @@ export function useHealthBootstrap(
     const unlisteners: Array<() => void> = [];
     void import("@tauri-apps/api/event")
       .then(async ({ listen }) => {
-        const u1 = await listen<string>("harness://sidecar-failed", (event) => {
+        const u1 = await listen<string>("lockbay://daemon-failed", (event) => {
           if (!disposed) failOwnership(event.payload);
         });
         if (disposed) {
@@ -94,8 +89,8 @@ export function useHealthBootstrap(
           return;
         }
         unlisteners.push(u1);
-        const u2 = await listen<string>("harness://sidecar-error", (event) => {
-          if (!disposed) reportSidecarError(event.payload);
+        const u2 = await listen<string>("lockbay://daemon-error", (event) => {
+          if (!disposed) reportDaemonError(event.payload);
         });
         if (disposed) {
           u2();
@@ -108,7 +103,7 @@ export function useHealthBootstrap(
       disposed = true;
       for (const unlisten of unlisteners) unlisten();
     };
-  }, [failOwnership, reportSidecarError]);
+  }, [failOwnership, reportDaemonError]);
 
   useEffect(() => {
     if (!shouldRunBootstrapProbe(bootPhase, probeNonce)) return;
@@ -147,7 +142,7 @@ export function useHealthBootstrap(
     };
 
     const probe = async (): Promise<void> => {
-      const failure = readInitialSidecarState();
+      const failure = readInitialDaemonState();
       if (failure?.terminated && isAwaitingShellAuthToken()) {
         failOwnership(failure.message);
         return;

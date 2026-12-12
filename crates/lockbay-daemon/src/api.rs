@@ -11,7 +11,7 @@ use axum::{
     routing::{delete, get, post},
 };
 use lockbay_core::SafeId;
-use lockbay_runtime::{Agents, Change, CompatApp, Health, Mutation, Registry, Snapshot};
+use lockbay_runtime::{Agents, Change, Health, Mutation, Registry, Snapshot};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
@@ -159,10 +159,6 @@ pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
             "/ws/terminal/{ws_id}/{agent_id}",
             get(crate::terminal::upgrade),
         )
-        .route(
-            "/ws/workspaces/{ws_id}/agents/{agent_id}/terminal",
-            get(crate::terminal::upgrade),
-        )
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "Not Found") })
         .method_not_allowed_fallback(|| async {
             ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
@@ -194,12 +190,7 @@ async fn ws_ticket(State(app): State<App>) -> Json<WsTicket> {
 
 async fn health(State(app): State<App>) -> Result<Json<Health>, ApiError> {
     let pid = app.parent_pid;
-    let fp = if app.auth.is_compat_no_auth() {
-        CompatApp::Harness
-    } else {
-        CompatApp::Lockbay
-    };
-    app.access(move |r| Ok(Json(r.health(pid, fp)))).await
+    app.access(move |r| Ok(Json(r.health(pid)))).await
 }
 
 async fn snapshot(State(app): State<App>) -> Result<Json<Snapshot>, ApiError> {

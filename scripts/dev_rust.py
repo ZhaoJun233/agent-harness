@@ -85,16 +85,6 @@ async def wait_for_daemon_token(
     raise RuntimeError(f"Timed out waiting for rotated daemon token at {token_path}")
 
 
-async def prepare_rust_cmd(
-    cargo: str, root: Path, env: dict[str, str], compat_no_auth: bool
-) -> list[str]:
-    cmd = [await build_daemon(cargo, root, env)]
-    if compat_no_auth:
-        cmd.append("--compat-no-auth")
-    cmd.extend(["--ephemeral-parent-pid", str(os.getpid())])
-    return cmd
-
-
 async def inject_dev_token(
     proc: asyncio.subprocess.Process | None,
     env: dict[str, str],
@@ -114,7 +104,7 @@ async def build_backend_cmd(
     repo_root: Path,
     cargo_bin: str,
 ) -> list[str]:
-    cmd = await prepare_rust_cmd(cargo_bin, repo_root, env, bool(args.compat_no_auth))
+    cmd = [await build_daemon(cargo_bin, repo_root, env), "--ephemeral-parent-pid", str(os.getpid())]
     cmd.extend(["--host", str(args.host), "--port", str(args.port), "--allow-dev-origin"])
     if args.workspace:
         cmd.extend(["--workspace", str(args.workspace)])

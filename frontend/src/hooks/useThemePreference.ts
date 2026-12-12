@@ -35,7 +35,7 @@ export function resolveThemeMode(mode: ThemeMode, systemPrefersDark: boolean): R
   return mode;
 }
 
-export function applyDocumentTheme(resolved: ResolvedTheme): void {
+function applyDocumentTheme(resolved: ResolvedTheme): void {
   if (typeof document === "undefined") return;
   document.documentElement.dataset.theme = resolved;
   document.documentElement.classList.toggle("dark", resolved === "dark");

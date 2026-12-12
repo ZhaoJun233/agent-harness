@@ -79,7 +79,7 @@ async fn preview_proxy_http_hmr_ssrf_and_design_note_redaction() -> TestResult {
     let repo = tmp.path().join("repo");
     init_repo(&repo)?;
     let (upstream, up_task) = spawn_mock_upstream().await?;
-    let d = Daemon::start(&repo, &tmp.path().join("data"), false).await?;
+    let d = Daemon::start(&repo, &tmp.path().join("data")).await?;
     let base = format!("/api/workspaces/{}", d.ws_id);
 
     // 探测接口返回有效结构：presets、cdp-status、preview/ports、browse。
@@ -141,7 +141,7 @@ async fn preview_proxy_http_hmr_ssrf_and_design_note_redaction() -> TestResult {
     let parsed = Url::parse(&proxy_url)?;
     let auth_tok = parsed
         .query_pairs()
-        .find(|(k, _)| k == "__harness_preview_token")
+        .find(|(k, _)| k == "__lockbay_preview_token")
         .map(|(_, v)| v.into_owned())
         .ok_or("missing preview auth token")?;
     assert_ne!(auth_tok, session_token);
@@ -158,8 +158,9 @@ async fn preview_proxy_http_hmr_ssrf_and_design_note_redaction() -> TestResult {
     assert!(
         entry
             .text
-            .contains("data-harness-bridge=\"design-mode-bridge\"")
+            .contains("data-lockbay-bridge=\"design-mode-bridge\"")
     );
+    assert!(entry.text.contains("lockbay-design-mode"));
     assert!(entry.text.contains(&session_token) && !entry.text.contains(&auth_tok));
     assert!(!entry.headers.contains_key("x-frame-options"));
     let cookie = extract_cookie(&entry.headers).ok_or("missing set-cookie")?;
@@ -222,6 +223,7 @@ async fn preview_proxy_http_hmr_ssrf_and_design_note_redaction() -> TestResult {
     assert_eq!(note_res.status, 200, "{}", note_res.text);
     let note = note_res.json()?;
     let rel = note["rel_path"].as_str().ok_or("missing rel_path")?;
+    assert!(rel.starts_with(".lockbay/design-notes/"));
     let md = fs::read_to_string(repo.join(rel))?;
     assert!(!md.contains(&auth_tok) && !md.contains(&session_token) && !md.contains(".env.local"));
     assert!(!note_res.text.contains(&auth_tok) && !note_res.text.contains(&session_token));
@@ -302,8 +304,7 @@ async fn preview_proxy_http_hmr_ssrf_and_design_note_redaction() -> TestResult {
         404
     );
 
-    // 符号链接/Junction 指向外部目录的 .harness/design-notes 必须被 403 拒绝。
-    let notes_dir = repo.join(".harness/design-notes");
+    let notes_dir = repo.join(".lockbay/design-notes");
     fs::remove_dir_all(&notes_dir)?;
     let outside = tmp.path().join("outside");
     fs::create_dir_all(&outside)?;

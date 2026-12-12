@@ -95,8 +95,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let mut request = agent
         .get(format!("{base}/api/{route}"))
-        .header("X-Lockbay-Client", "desktop-ui")
-        .header("X-Harness-Client", "desktop-ui");
+        .header("X-Lockbay-Client", "desktop-ui");
     if let Some(bearer) = token {
         request = request.header("Authorization", format!("Bearer {bearer}"));
     }

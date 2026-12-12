@@ -13,7 +13,9 @@ pub(super) fn for_origin(s: &str, origin: &str) -> bool {
     s == origin || s.strip_prefix(origin).is_some_and(|p| p.starts_with('/'))
 }
 fn reserved(name: &str) -> bool {
-    name == "__harness_preview_auth" || name.starts_with("__harness_preview_auth_")
+    matches!(name, "__lockbay_preview_auth" | "__harness_preview_auth")
+        || name.starts_with("__lockbay_preview_auth_")
+        || name.starts_with("__harness_preview_auth_")
 }
 fn hops(h: &HeaderMap) -> HashSet<String> {
     let mut s: HashSet<_> = [

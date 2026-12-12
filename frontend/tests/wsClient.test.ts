@@ -49,10 +49,31 @@ describe("wsClient", () => {
     vi.useRealTimers();
   });
 
-  it("defers close on CONNECTING dispose, stops on 1008, and tracks reconnects", () => {
+  it("never falls back to a ticketless socket on 401", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    const fetchTicket = vi.fn(async () =>
+      Response.json({ code: "UNAUTHORIZED", message: "missing" }, { status: 401 }),
+    );
+    vi.stubGlobal("fetch", fetchTicket);
+    const handle = createTerminalSocket({
+      workspaceId: "ws-alpha",
+      agentId: "agent-1",
+      baseUrl: "http://127.0.0.1:18420",
+      onData: () => {},
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    expect(fetchTicket).toHaveBeenCalledTimes(2);
+    expect(MockWebSocket.instances).toHaveLength(0);
+    handle.dispose();
+  });
+
+  it("defers close on CONNECTING dispose, stops on 1008, and tracks reconnects", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", globalThis);
     globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket;
+    vi.stubGlobal("fetch", async () => Response.json({ ticket: "once", expires_in_secs: 30 }));
 
     const opens: boolean[] = [];
     const statuses: string[] = [];
@@ -65,9 +86,10 @@ describe("wsClient", () => {
       onOpen: (isReconnect) => opens.push(isReconnect),
     });
 
+    await vi.advanceTimersByTimeAsync(0);
     const first = MockWebSocket.instances[0];
     expect(first).toBeDefined();
-    expect(first?.url).toBe("ws://127.0.0.1:18420/ws/terminal/ws-alpha/agent-1");
+    expect(first?.url).toBe("ws://127.0.0.1:18420/ws/terminal/ws-alpha/agent-1?ticket=once");
     handle1.dispose();
     expect(first?.closed).toBe(false);
     first?.triggerOpen();
@@ -82,6 +104,7 @@ describe("wsClient", () => {
       onStatusChange: (st) => statuses.push(st),
       onOpen: (isReconnect) => opens.push(isReconnect),
     });
+    await vi.advanceTimersByTimeAsync(0);
     const sock2 = MockWebSocket.instances[1];
     sock2?.triggerOpen();
     handle2.sendResize(0, 24);
@@ -93,7 +116,7 @@ describe("wsClient", () => {
     ]);
 
     sock2?.triggerClose(1006);
-    vi.advanceTimersByTime(600);
+    await vi.advanceTimersByTimeAsync(600);
     const sock3 = MockWebSocket.instances[2];
     sock3?.triggerOpen();
     expect(opens).toEqual([false, true]);

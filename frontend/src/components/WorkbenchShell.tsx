@@ -1,7 +1,7 @@
 import { resolveStartAllSlotIds } from "../hooks/terminalSplitLayout";
-import type { useHarnessActions } from "../hooks/useHarnessActions";
-import type { HarnessStateResult } from "../hooks/useHarnessState";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
+import type { useLockbayActions } from "../hooks/useLockbayActions";
+import type { LockbayStateResult } from "../hooks/useLockbayState";
 import type { ThemePreferenceState } from "../hooks/useThemePreference";
 import { useWorkbenchControllers } from "../hooks/useWorkbenchControllers";
 import { SLOT_IDS } from "../hooks/useWorkbenchLayout";
@@ -15,8 +15,8 @@ import { WorkbenchModals } from "./WorkbenchModals";
 import { useWorkspaceClosePrompt } from "./WorkspaceClosePrompt";
 
 export interface WorkbenchShellProps {
-  readonly state: HarnessStateResult;
-  readonly actions: ReturnType<typeof useHarnessActions>;
+  readonly state: LockbayStateResult;
+  readonly actions: ReturnType<typeof useLockbayActions>;
   readonly prefs: WorkbenchSessionPrefs;
   readonly theme: ThemePreferenceState;
   readonly layout: LayoutPreferencesHandle;

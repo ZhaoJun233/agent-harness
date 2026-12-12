@@ -1,4 +1,4 @@
-import type { HarnessApiClient } from "../services/apiClient";
+import type { LockbayApiClient } from "../services/apiClient";
 import {
   type CdpStatusResponse,
   type DesignElementSelection,
@@ -9,7 +9,7 @@ import {
 import { readMigratedStorageItem } from "./storageMigration";
 
 export type PreviewApi = Pick<
-  HarnessApiClient,
+  LockbayApiClient,
   | "probePreviewPorts"
   | "getPreviewCdpStatus"
   | "listPreviewSessions"

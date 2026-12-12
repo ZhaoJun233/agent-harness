@@ -66,7 +66,7 @@ const approval = {
   created_at: "2026-01-01T00:00:00Z",
 };
 const health = {
-  app: "agent-harness",
+  app: "lockbay",
   status: "ok",
   active_workspace_id: "A",
   active_workspace: { ...workspace("A"), recent_workspaces: [] },

@@ -12,7 +12,6 @@ import {
   type PreviewApi,
   type PreviewFeedback,
   type PreviewRuntimeState,
-  type PreviewSessionRefs,
   readRecentPreviewUrls,
   resetPreviewRefsForWorkspace,
   saveRecentPreviewUrl,
@@ -25,7 +24,6 @@ export {
   type PreviewApi,
   type PreviewFeedback,
   type PreviewRuntimeState,
-  type PreviewSessionRefs,
   readRecentPreviewUrls,
   resetPreviewRefsForWorkspace,
   saveRecentPreviewUrl,
@@ -60,7 +58,7 @@ export function closeOrphanedSession(
   void api.closePreviewSession(workspaceId, result.session.session_id).catch(() => undefined);
 }
 
-export function formatPreviewError(err: unknown, fallback: string): string {
+function formatPreviewError(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
 
@@ -76,7 +74,7 @@ export function buildConnectOutcomePatch(
       };
 }
 
-export function formatDesignNoteFeedback(res: DesignNoteResponse): PreviewFeedback {
+function formatDesignNoteFeedback(res: DesignNoteResponse): PreviewFeedback {
   if (res.capture_status === "captured" && res.screenshot_rel_path) {
     return { ok: true, text: `已保存批注与元素截图 (${res.screenshot_rel_path})` };
   }

@@ -19,7 +19,8 @@ fn run() -> Result {
             architecture::check(root)?;
             budgets::check(root)?;
             shell::check(root)?;
-            contracts::check(root)
+            contracts::check(root)?;
+            gates::migration(root)
         }
         [cmd] if cmd == "tier1" => gates::tier1(root),
         [cmd] if cmd == "tier2" => gates::tier2(root),

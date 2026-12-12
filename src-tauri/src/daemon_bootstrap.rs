@@ -82,7 +82,7 @@ pub fn build_auth_init_script(
 ) -> String {
     let mut script = String::new();
     if let Some(pid) = expected_parent_pid {
-        script.push_str(&format!("window.__HARNESS_EXPECTED_PARENT_PID__ = {pid};"));
+        script.push_str(&format!("window.__LOCKBAY_EXPECTED_PARENT_PID__ = {pid};"));
     }
     match token {
         Some(secret) => {
@@ -181,9 +181,9 @@ pub fn ensure_backend_running(app: &App) -> Result<BootstrapResult, String> {
 
 pub fn emit_issue(app_handle: &AppHandle, reason: String, is_terminated: bool) {
     let event_name = if is_terminated {
-        "harness://sidecar-failed"
+        "lockbay://daemon-failed"
     } else {
-        "harness://sidecar-error"
+        "lockbay://daemon-error"
     };
     let _ = app_handle.emit(event_name, reason);
 }

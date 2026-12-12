@@ -7,14 +7,14 @@ import {
 } from "./layoutPrefsSchema";
 import { SLOT_IDS } from "./useWorkbenchLayout";
 
-export const SPLIT_RATIO_MIN = 0.2;
-export const SPLIT_RATIO_MAX = 0.8;
+const SPLIT_RATIO_MIN = 0.2;
+const SPLIT_RATIO_MAX = 0.8;
 export const SPLIT_RATIO_DEFAULT = 0.5;
 export const MIN_PANE_WIDTH_PX = 200;
 export const MIN_PANE_HEIGHT_PX = 140;
-export const SASH_PX = 1;
+const SASH_PX = 1;
 
-export type TerminalSplitMode =
+type TerminalSplitMode =
   | "single"
   | "split-2-h"
   | "split-2-v"
@@ -22,13 +22,13 @@ export type TerminalSplitMode =
   | "split-3-top"
   | "split-4";
 
-export interface PaneGridPlacement {
+interface PaneGridPlacement {
   readonly slotId: string;
   readonly gridColumn: string;
   readonly gridRow: string;
 }
 
-export interface SplitSashPlacement {
+interface SplitSashPlacement {
   readonly kind: "col" | "row";
   readonly gridColumn: string;
   readonly gridRow: string;

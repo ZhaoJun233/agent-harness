@@ -112,7 +112,7 @@ describe("Batch 1 & Batch 2 adversarial regressions", () => {
     expect(files[2]?.path).toBe("y.ts");
   });
 
-  it("falls back clampNumber to default on NaN and handles 1008 close without reason", () => {
+  it("falls back clampNumber to default on NaN and handles 1008 close without reason", async () => {
     expect(clampNumber(Number.NaN, 240, 420, 280)).toBe(280);
     expect(clampNumber(Number.POSITIVE_INFINITY, 320, 680, 440)).toBe(440);
 
@@ -125,6 +125,7 @@ describe("Batch 1 & Batch 2 adversarial regressions", () => {
     }
     vi.stubGlobal("window", globalThis);
     globalThis.WebSocket = MinimalWs as unknown as typeof WebSocket;
+    vi.stubGlobal("fetch", async () => Response.json({ ticket: "once", expires_in_secs: 30 }));
     let instance: MinimalWs | undefined;
     const OrigCtor = globalThis.WebSocket;
     globalThis.WebSocket = class extends (OrigCtor as unknown as typeof MinimalWs) {
@@ -138,6 +139,7 @@ describe("Batch 1 & Batch 2 adversarial regressions", () => {
       onEvent: () => {},
       onStatusChange: (s) => statuses.push(s),
     });
+    await vi.waitFor(() => expect(instance).toBeDefined());
     expect(() => instance?.onclose?.({ code: 1008 })).not.toThrow();
     expect(statuses[statuses.length - 1]).toBe("closed");
     handle.dispose();

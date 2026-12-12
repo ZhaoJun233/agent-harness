@@ -37,7 +37,7 @@ pub(super) async fn check(
     ) {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            "Missing or invalid X-Harness-Client header",
+            "Missing or invalid X-Lockbay-Client header",
         ));
     }
     if *app.stopping.borrow() {

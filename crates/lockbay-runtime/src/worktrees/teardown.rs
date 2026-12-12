@@ -110,7 +110,7 @@ fn absent(t: &Worktree, reg: Registration, m: Option<Manifest>, oid: Option<&str
             .is_none_or(|m| m.worktree_id != t.id.to_string() || m.teardown_oid != oid)
     {
         return Err(E::Conflict(if m.is_some() {
-            format!("Cannot verify Harness ownership of branch '{}'", t.branch())
+            format!("Cannot verify Lockbay ownership of branch '{}'", t.branch())
         } else {
             format!("Git branch '{}' still exists", t.branch())
         }));

@@ -21,7 +21,7 @@ pub enum RegistryError {
     Capacity,
     #[error("Cannot close workspace while orchestrator or agents are active")]
     Active,
-    #[error("Workspace '{0}' is already active in another Harness instance")]
+    #[error("Workspace '{0}' is already active in another Lockbay instance")]
     Busy(String),
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -154,7 +154,7 @@ impl Registry {
         }
     }
 
-    pub fn health(&mut self, parent_pid: Option<u32>, app: CompatApp) -> Health {
+    pub fn health(&mut self, parent_pid: Option<u32>) -> Health {
         let active = self
             .state
             .mounts
@@ -175,7 +175,7 @@ impl Registry {
         });
         Health {
             status: Healthy::Ok,
-            app,
+            app: Product::Lockbay,
             workspaces_count: self.state.mounts.len(),
             total_active_agents: self
                 .state

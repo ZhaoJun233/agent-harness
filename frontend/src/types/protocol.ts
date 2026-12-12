@@ -5,9 +5,9 @@ import {
   WorkspacesSnapshotResponseSchema,
 } from "./workspaces";
 
-export { type WorkspaceInfo, WorkspaceInfoSchema };
+export type { WorkspaceInfo };
 
-export const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 export const SafeIdSchema = z.string().regex(SAFE_ID_RE, "Invalid identifier format");
 export const NonBlankStrSchema = z
   .string()
@@ -32,7 +32,6 @@ export const ErrorResponseSchema = z
     message: z.string(),
   })
   .readonly();
-export type ErrorResponse = z.infer<typeof ErrorResponseSchema>;
 
 export const TaskStatusSchema = z.enum([
   "PENDING",
@@ -55,17 +54,16 @@ export const AgentStatusSchema = z.enum([
 export type AgentStatus = z.infer<typeof AgentStatusSchema>;
 
 export const RiskLevelSchema = z.enum(["SAFE", "REQUIRES_APPROVAL", "BLOCKED"]);
-export type RiskLevel = z.infer<typeof RiskLevelSchema>;
 
 export const CliPresetIdSchema = z.enum(["claude", "codex", "gemini", "shell", "custom"]);
 export type CliPresetId = z.infer<typeof CliPresetIdSchema>;
 
 export const DesignAssetsSchema = z
   .object({
-    note: z.string().regex(/^\.harness\/design-notes\/dn-[0-9a-f]{12}\.md$/),
+    note: z.string().regex(/^\.(?:lockbay|harness)\/design-notes\/dn-[0-9a-f]{12}\.md$/),
     screenshot: z
       .string()
-      .regex(/^\.harness\/design-captures\/cap-[0-9a-f]{12}\.png$/)
+      .regex(/^\.(?:lockbay|harness)\/design-captures\/cap-[0-9a-f]{12}\.png$/)
       .nullable(),
   })
   .readonly();
@@ -92,17 +90,6 @@ export const TaskSpecSchema = z
   })
   .readonly();
 export type TaskSpec = z.infer<typeof TaskSpecSchema>;
-
-export const WorktreeInfoSchema = z
-  .object({
-    worktree_id: z.string(),
-    branch: z.string(),
-    worktree_path: z.string(),
-    base_commit: z.string(),
-    grafted_paths: z.array(z.string()).readonly(),
-  })
-  .readonly();
-export type WorktreeInfo = z.infer<typeof WorktreeInfoSchema>;
 
 export const DiffFileStatSchema = z
   .object({
@@ -162,7 +149,6 @@ export const DirectoryEntrySchema = z
     is_git_repo: z.boolean(),
   })
   .readonly();
-export type DirectoryEntry = z.infer<typeof DirectoryEntrySchema>;
 
 export const CliPresetStatusSchema = z
   .object({

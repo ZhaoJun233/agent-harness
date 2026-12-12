@@ -11,7 +11,7 @@ export interface DiffLine {
   readonly content: string;
 }
 
-export interface DiffHunk {
+interface DiffHunk {
   readonly id: string;
   readonly header: string;
   readonly lines: readonly DiffLine[];

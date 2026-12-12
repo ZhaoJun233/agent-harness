@@ -2,7 +2,8 @@ use crate::artifacts::{ArtifactError as E, Result};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use url::{Position, Url, form_urlencoded};
 
-pub(super) const TOKEN: &str = "__harness_preview_token";
+pub(super) const TOKEN: &str = "__lockbay_preview_token";
+const LEGACY_TOKEN: &str = "__harness_preview_token";
 
 #[derive(Clone)]
 pub(super) struct Target {
@@ -97,9 +98,11 @@ pub(super) fn clean_query(raw: &str) -> (Option<String>, String) {
     let mut kept = vec![];
     for part in raw.split('&') {
         if let Some((key, value)) = form_urlencoded::parse(part.as_bytes()).next()
-            && key == TOKEN
+            && matches!(key.as_ref(), TOKEN | LEGACY_TOKEN)
         {
-            token = Some(value.into_owned());
+            if key == TOKEN {
+                token = Some(value.into_owned());
+            }
             continue;
         }
         kept.push(part);
@@ -110,7 +113,10 @@ pub(super) fn clean_query(raw: &str) -> (Option<String>, String) {
 pub(super) fn entry_url(origin: &str, target: &Target, token: &str) -> Result<String> {
     let url = Url::parse(&target.normalized).map_err(|_| forbidden("Invalid target URL"))?;
     let mut qp = form_urlencoded::Serializer::new(String::new());
-    qp.extend_pairs(url.query_pairs().filter(|(k, _)| k != TOKEN));
+    qp.extend_pairs(
+        url.query_pairs()
+            .filter(|(key, _)| !matches!(key.as_ref(), TOKEN | LEGACY_TOKEN)),
+    );
     qp.append_pair(TOKEN, token);
     Ok(format!(
         "{origin}{}?{}{}",
@@ -118,4 +124,21 @@ pub(super) fn entry_url(origin: &str, target: &Target, token: &str) -> Result<St
         qp.finish(),
         &url[Position::AfterQuery..]
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_query;
+
+    #[test]
+    fn removes_both_query_keys_but_only_accepts_lockbay() {
+        let (token, rest) =
+            clean_query("__lockbay_preview_token=new&x=1&__harness_preview_token=old");
+        assert_eq!(token.as_deref(), Some("new"));
+        assert_eq!(rest, "x=1");
+        assert_eq!(
+            clean_query("__harness_preview_token=old"),
+            (None, String::new())
+        );
+    }
 }

@@ -28,7 +28,7 @@ function formatBareSafePath(relPath: string): string | null {
 /**
  * 清洗并截断单行终端回流片段，彻底移除 C0/C1 控制字符与 Unicode 换行分隔符，防止 PTY 自动执行或终端注入。
  */
-export function sanitizeTerminalSnippet(
+function sanitizeTerminalSnippet(
   raw: string,
   maxChars: number = DEFAULT_SNIPPET_MAX_CHARS,
 ): string {

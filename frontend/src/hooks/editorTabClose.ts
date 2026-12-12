@@ -5,7 +5,7 @@ import {
   makeScopedTabKey,
 } from "./editorWorkspaceStore";
 
-export function partitionBatchCloseTabs(opts: {
+function partitionBatchCloseTabs(opts: {
   readonly workspaceId: string;
   readonly tabs: readonly EditorTab[];
   readonly keys: readonly string[];

@@ -20,7 +20,7 @@ export function computeEffectiveActiveWork(
   orchestratorRunning: boolean,
   agents: readonly AgentSlotState[],
 ): boolean {
-  if (bootPhase === "sidecar_failed" || bootPhase === "port_conflict") return false;
+  if (bootPhase === "daemon_failed" || bootPhase === "port_conflict") return false;
   return orchestratorRunning || agents.some(isSlotBusy);
 }
 
@@ -28,7 +28,7 @@ export function computeEffectiveActiveWorkspaces(
   bootPhase: BootPhase,
   summaries: readonly ActiveWorkspaceWorkSummary[],
 ): readonly ActiveWorkspaceWorkSummary[] {
-  if (bootPhase === "sidecar_failed" || bootPhase === "port_conflict") return [];
+  if (bootPhase === "daemon_failed" || bootPhase === "port_conflict") return [];
   return summaries;
 }
 

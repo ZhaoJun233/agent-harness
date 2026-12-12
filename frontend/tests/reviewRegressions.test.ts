@@ -98,10 +98,10 @@ describe("reviewRegressions", () => {
   });
 
   it("S15: rejects mismatched parent_pid and stops probing on sidecar_failed", () => {
-    expect(shouldRunBootstrapProbe("sidecar_failed", 0)).toBe(false);
+    expect(shouldRunBootstrapProbe("daemon_failed", 0)).toBe(false);
     const health = {
       status: "ok" as const,
-      app: "agent-harness" as const,
+      app: "lockbay" as const,
       workspaces_count: 1,
       total_active_agents: 0,
       active_workspace_id: "ws-1",
@@ -144,8 +144,8 @@ describe("reviewRegressions", () => {
     expect(staleFirst).toBeNull();
   });
 
-  it("S15: injects X-Harness-Parent-Pid header and WS query param when desktop PID is set", async () => {
-    const host = globalThis as unknown as { __HARNESS_EXPECTED_PARENT_PID__?: number };
+  it("S15: injects X-Lockbay-Parent-Pid header and WS query param when desktop PID is set", async () => {
+    const host = globalThis as unknown as { __LOCKBAY_EXPECTED_PARENT_PID__?: number };
     const origFetch = globalThis.fetch;
     const origWs = globalThis.WebSocket;
     const fetchMock = vi.fn<typeof fetch>(
@@ -169,19 +169,21 @@ describe("reviewRegressions", () => {
       close(): void {}
       send(): void {}
     }
-    host.__HARNESS_EXPECTED_PARENT_PID__ = 43210;
+    host.__LOCKBAY_EXPECTED_PARENT_PID__ = 43210;
     globalThis.fetch = fetchMock;
     globalThis.WebSocket = FakeWs as unknown as typeof WebSocket;
     try {
       const api = createApiClient("http://127.0.0.1:18420");
       await api.listTasks("ws-1");
       const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
-      expect(headers.get("X-Harness-Parent-Pid")).toBe("43210");
+      expect(headers.get("X-Lockbay-Parent-Pid")).toBe("43210");
+      fetchMock.mockResolvedValueOnce(Response.json({ ticket: "once", expires_in_secs: 30 }));
       const sock = createEventsSocket({ baseUrl: "http://127.0.0.1:18420", onEvent: () => {} });
+      await vi.waitFor(() => expect(openedUrls).toHaveLength(1));
       sock.dispose();
-      expect(openedUrls[0]).toBe("ws://127.0.0.1:18420/ws/events?parent_pid=43210");
+      expect(openedUrls[0]).toBe("ws://127.0.0.1:18420/ws/events?parent_pid=43210&ticket=once");
     } finally {
-      delete host.__HARNESS_EXPECTED_PARENT_PID__;
+      delete host.__LOCKBAY_EXPECTED_PARENT_PID__;
       globalThis.fetch = origFetch;
       globalThis.WebSocket = origWs;
     }

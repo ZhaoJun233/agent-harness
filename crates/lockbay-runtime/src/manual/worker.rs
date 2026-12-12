@@ -140,7 +140,7 @@ impl Job {
                 return Ok(false);
             }
             let g = s.worker_gate(id, cmd, cwd)?;
-            s.output(id, format!("\r\n[Harness] Running verify_cmd: {cmd}\r\n"));
+            s.output(id, format!("\r\n[Lockbay] Running verify_cmd: {cmd}\r\n"));
             g
         };
         Ok(self.permitted(gate))

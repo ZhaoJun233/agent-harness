@@ -52,7 +52,7 @@ pub(super) fn render(
     shot: Option<String>,
     cap: Capture,
 ) -> (DesignNote, String) {
-    let rel = format!(".harness/design-notes/{id}.md");
+    let rel = format!(".lockbay/design-notes/{id}.md");
     let page = md(&r.page_url, 2048);
     let selector = md(&r.selector, 2048);
     let hint = r.source_hint.as_ref().map(source);

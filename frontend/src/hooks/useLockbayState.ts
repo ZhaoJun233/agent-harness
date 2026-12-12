@@ -21,8 +21,8 @@ import {
   computeEffectiveActiveWorkspaces,
   useCloseGuard,
 } from "./useCloseGuard";
-import { useHarnessSync } from "./useHarnessSync";
 import { type BootPhase, useHealthBootstrap } from "./useHealthBootstrap";
+import { useLockbaySync } from "./useLockbaySync";
 import {
   collectWorkspacesNeedingHydrate,
   selectActiveWorkspacesSummary,
@@ -34,10 +34,9 @@ import type { FocusProjection, FocusUpdate } from "./workspaceFocusOrder";
 export type { BootPhase };
 export { isSlotBusy };
 
-const OWNERSHIP_CONFLICT_MSG =
-  "检测到本地 18420 端口已由另一个 Agent Harness 实例占用，当前窗口已断开连接。";
+const OWNERSHIP_CONFLICT_MSG = "当前窗口与 Lockbay 守护进程的归属不匹配，已断开连接。";
 
-export interface HarnessStateResult {
+export interface LockbayStateResult {
   readonly bootPhase: BootPhase;
   readonly bootAttempt: number;
   readonly bootMessage: string;
@@ -69,7 +68,7 @@ export interface HarnessStateResult {
   readonly dismissError: () => void;
 }
 
-export function useHarnessState(focusOrder?: FocusProjection): HarnessStateResult {
+export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResult {
   const api = useMemo(() => createApiClient(), []);
   const [wsStatus, setWsStatus] = useState<WsConnectionState>("closed");
   const [presets, setPresets] = useState<readonly CliPresetStatus[]>([]);
@@ -112,7 +111,7 @@ export function useHarnessState(focusOrder?: FocusProjection): HarnessStateResul
 
   const dismissError = useCallback((): void => setBannerError(null), []);
 
-  const sync = useHarnessSync({
+  const sync = useLockbaySync({
     api,
     registry,
     applySnapshot,
@@ -193,13 +192,13 @@ export function useHarnessState(focusOrder?: FocusProjection): HarnessStateResul
   );
   const totalActiveWork = effectiveActiveWorkspaces.length > 0;
   const hasActiveWork =
-    bootstrap.bootPhase !== "sidecar_failed" &&
+    bootstrap.bootPhase !== "daemon_failed" &&
     bootstrap.bootPhase !== "port_conflict" &&
     multi.activeWorkspaceHasWork;
 
   const forceStopAll = useCallback(async (): Promise<void> => {
     registry.advanceAllAgentSeq();
-    if (bootstrap.bootPhase === "sidecar_failed" || bootstrap.bootPhase === "port_conflict") {
+    if (bootstrap.bootPhase === "daemon_failed" || bootstrap.bootPhase === "port_conflict") {
       clearAll();
       return;
     }

@@ -3,7 +3,6 @@ import { ApiError, createApiClient } from "../services/apiClient";
 import { type ParsedDiffFile, parseUnifiedDiff } from "../types/diff";
 import {
   type DiffDrawerTarget,
-  type DrawerFeedback,
   type DrawerSyncDecision,
   type DrawerSyncSnapshot,
   type DrawerTab,
@@ -12,14 +11,7 @@ import {
 } from "../types/diffPath";
 import { useWorktreeMutations } from "./useWorktreeMutations";
 
-export {
-  type DiffDrawerTarget,
-  type DrawerFeedback,
-  type DrawerSyncDecision,
-  type DrawerSyncSnapshot,
-  type DrawerTab,
-  decideDrawerSyncAction,
-};
+export { type DiffDrawerTarget, type DrawerSyncDecision, type DrawerTab, decideDrawerSyncAction };
 
 const formatErr = (reason: unknown, fb: string) =>
   reason instanceof ApiError ? reason.message : fb;

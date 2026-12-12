@@ -4,8 +4,6 @@ import { repoDisplayName, type WorkspaceSummary } from "../types/workspaces";
 import { ChevronIcon, FolderIcon } from "./Icons";
 import { StatusDot } from "./StatusDot";
 
-export { repoDisplayName };
-
 export interface WorkspaceSwitcherProps {
   readonly workspace: WorkspaceInfo | null;
   readonly workspaces?: readonly WorkspaceSummary[];

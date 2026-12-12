@@ -170,7 +170,7 @@ describe("Phase C2 CDP capture schemas & API routing", () => {
     expect(parsedReq.include_cdp_logs).toBe(true);
   });
 
-  it("calls GET /api/workspaces/{ws_id}/preview/cdp-status with X-Harness-Client header", async () => {
+  it("calls GET /api/workspaces/{ws_id}/preview/cdp-status with X-Lockbay-Client header", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -186,7 +186,7 @@ describe("Phase C2 CDP capture schemas & API routing", () => {
     expect(status.browser_name).toBe("Microsoft Edge");
     const [url, init] = fetchSpy.mock.calls[0] ?? [];
     expect(url).toBe("http://127.0.0.1:18420/api/workspaces/ws-demo/preview/cdp-status");
-    expect(new Headers(init?.headers).get("X-Harness-Client")).toBe("desktop-ui");
+    expect(new Headers(init?.headers).get("X-Lockbay-Client")).toBe("desktop-ui");
     fetchSpy.mockRestore();
   });
 });

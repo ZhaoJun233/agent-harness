@@ -45,13 +45,13 @@ function buildWorktreeOptions(
     seen.add(slot.worktree_id);
     items.push({
       id: slot.worktree_id,
-      label: `${formatAgentWithId(slot.agent_id, aliases)} · harness/${slot.worktree_id}`,
+      label: `${formatAgentWithId(slot.agent_id, aliases)} · 隔离区 ${slot.worktree_id}`,
     });
   }
   for (const task of tasks) {
     if (!task.worktree_id || seen.has(task.worktree_id)) continue;
     seen.add(task.worktree_id);
-    items.push({ id: task.worktree_id, label: `${task.title} · harness/${task.worktree_id}` });
+    items.push({ id: task.worktree_id, label: `${task.title} · 隔离区 ${task.worktree_id}` });
   }
   return items;
 }

@@ -69,7 +69,7 @@ function sanitizeFreeSize(raw: unknown): PreviewFreeSize | null {
   return { width: clampNumber(w, 280, 2400, 1024), height: clampNumber(h, 240, 1600, 720) };
 }
 
-export function sanitizeRepoLayoutPrefs(
+function sanitizeRepoLayoutPrefs(
   raw: Partial<RepoLayoutPrefs> | Record<string, unknown>,
 ): RepoLayoutPrefs {
   const rec = raw as Record<string, unknown>;
@@ -139,7 +139,7 @@ function sanitizeRecordToV2(r: Record<string, unknown>): LayoutPreferences {
 export const sanitizeLayoutPrefsV2 = (next: LayoutPreferences): LayoutPreferences =>
   sanitizeRecordToV2(next as unknown as Record<string, unknown>);
 
-export function migrateLayoutPrefsV1ToV2(
+function migrateLayoutPrefsV1ToV2(
   rawV1: Record<string, unknown>,
   viewportWidth = 1440,
 ): LayoutPreferences {

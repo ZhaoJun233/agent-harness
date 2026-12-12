@@ -63,7 +63,7 @@ impl Execution<'_> {
                 s.status(&w.agent, "VERIFYING");
                 s.output(
                     &w.agent,
-                    format!("\r\n[Harness] Running verify_cmd: {cmd}\r\n"),
+                    format!("\r\n[Lockbay] Running verify_cmd: {cmd}\r\n"),
                 );
             }
             self.summary()?;

@@ -205,7 +205,7 @@ describe("agentRenameAndSidebarTree", () => {
     await act(async () => {
       expandAgent1?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    expect(container.textContent).toContain("harness/wt-1");
+    expect(container.textContent).toContain("隔离区 wt-1");
 
     const recentBtn = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("最近工作区"),

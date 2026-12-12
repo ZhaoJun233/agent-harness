@@ -33,7 +33,7 @@ describe("apiClient", () => {
     fetchMock.mockResolvedValueOnce(
       jsonResponse({
         status: "ok",
-        app: "agent-harness",
+        app: "lockbay",
         workspaces_count: 1,
         total_active_agents: 0,
         active_workspace_id: "ws-main123",
@@ -42,13 +42,13 @@ describe("apiClient", () => {
       }),
     );
     const ok = await api.checkHealth();
-    expect(ok.app).toBe("agent-harness");
+    expect(ok.app).toBe("lockbay");
     expect(ok.parent_pid).toBeNull();
 
     fetchMock.mockResolvedValueOnce(
       jsonResponse({
         status: "ok",
-        app: "agent-harness",
+        app: "lockbay",
         workspaces_count: 1,
         total_active_agents: 0,
         active_workspace_id: "ws-main123",
@@ -75,11 +75,26 @@ describe("apiClient", () => {
       message: "git busy",
     });
 
-    fetchMock.mockResolvedValueOnce(jsonResponse({ app: "agent-harness", status: "broken" }));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ app: "lockbay", status: "broken" }));
     await expect(api.checkHealth()).rejects.toMatchObject({ code: "SCHEMA_ERROR" });
   });
 
-  it("sends X-Harness-Client, omits empty JSON body, and respects timeoutMs", async () => {
+  it("rejects a legacy service before accepting a workspace", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({
+        app: "agent-harness",
+        status: "ok",
+        workspaces_count: 0,
+        total_active_agents: 0,
+        active_workspace_id: null,
+        active_workspace: null,
+        parent_pid: null,
+      }),
+    );
+    await expect(createApiClient().checkHealth()).rejects.toMatchObject({ code: "PORT_CONFLICT" });
+  });
+
+  it("sends X-Lockbay-Client, omits empty JSON body, and respects timeoutMs", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     globalThis.fetch = fetchMock;
     const api = createApiClient("http://127.0.0.1:18420");
@@ -95,7 +110,7 @@ describe("apiClient", () => {
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(url).toBe("http://127.0.0.1:18420/api/workspaces/ws-main123/orchestrator/stop");
     const headers = new Headers(init?.headers);
-    expect(headers.get("X-Harness-Client")).toBe("desktop-ui");
+    expect(headers.get("X-Lockbay-Client")).toBe("desktop-ui");
     expect(init?.body).toBeUndefined();
 
     fetchMock.mockImplementationOnce(

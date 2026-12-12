@@ -18,7 +18,7 @@ impl Bridge {
         let origins = serde_json::to_string(origins).map_err(io::Error::other)?;
         let js = include_str!("design-bridge.js")
             .replace("\r\n", "\n")
-            .replace("__CHANNEL__", "\"agent-harness-design-mode\"")
+            .replace("__CHANNEL__", "\"lockbay-design-mode\"")
             .replace("__TOKEN__", &format!("\"{token}\""))
             .replace("__ORIGINS__", &origins)
             .replace("</", "<\\/");
@@ -27,7 +27,7 @@ impl Bridge {
                 "'sha256-{}'",
                 STANDARD.encode(Sha256::digest(js.as_bytes()))
             ),
-            tag: format!("<script data-harness-bridge=\"design-mode-bridge\">{js}</script>"),
+            tag: format!("<script data-lockbay-bridge=\"design-mode-bridge\">{js}</script>"),
         })
     }
     pub(super) fn inject(

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createApiClient, type HarnessApiClient } from "../services/apiClient";
+import { createApiClient, type LockbayApiClient } from "../services/apiClient";
 import { applyCloseTabsBatch, tryCloseSingleEditorTab } from "./editorTabClose";
 import {
   canSaveTab,
@@ -26,7 +26,7 @@ import {
   updateWorkspaceEditorBucket,
 } from "./editorWorkspaceStore";
 
-export type CodeEditorApi = Pick<HarnessApiClient, "readWorkspaceFile" | "writeWorkspaceFile">;
+export type CodeEditorApi = Pick<LockbayApiClient, "readWorkspaceFile" | "writeWorkspaceFile">;
 
 export interface UseCodeEditorOptions {
   readonly workspaceId: string | null;

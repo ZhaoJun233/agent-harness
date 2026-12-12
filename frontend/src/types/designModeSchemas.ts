@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { NonBlankStrSchema, SafeIdSchema } from "./protocol";
 
-export const DESIGN_MODE_CHANNEL = "agent-harness-design-mode" as const;
+export const DESIGN_MODE_CHANNEL = "lockbay-design-mode" as const;
 export const MAX_DESIGN_VIEWPORT_DIM = 16384;
 export const MAX_DESIGN_BOUNDING_COORD = 100_000;
 export const MAX_DESIGN_USER_NOTE_LEN = 8000;
@@ -9,7 +9,6 @@ export const MAX_DESIGN_USER_NOTE_LEN = 8000;
 export const CreatePreviewSessionRequestSchema = z
   .object({ target_url: NonBlankStrSchema })
   .readonly();
-export type CreatePreviewSessionRequest = z.infer<typeof CreatePreviewSessionRequestSchema>;
 
 export const PreviewSessionInfoSchema = z
   .object({
@@ -30,7 +29,7 @@ export const ClosePreviewSessionResponseSchema = z
   .readonly();
 export type ClosePreviewSessionResponse = z.infer<typeof ClosePreviewSessionResponseSchema>;
 
-export const LocalPortCandidateSchema = z
+const LocalPortCandidateSchema = z
   .object({ port: z.number().int().positive(), url: z.string(), label: z.string() })
   .readonly();
 export type LocalPortCandidate = z.infer<typeof LocalPortCandidateSchema>;
@@ -41,7 +40,6 @@ export const PreviewPortsResponseSchema = z
 export type PreviewPortsResponse = z.infer<typeof PreviewPortsResponseSchema>;
 
 export const CdpCaptureStatusSchema = z.enum(["skipped", "captured", "unavailable", "failed"]);
-export type CdpCaptureStatus = z.infer<typeof CdpCaptureStatusSchema>;
 
 export const CdpStatusResponseSchema = z
   .object({
@@ -52,17 +50,15 @@ export const CdpStatusResponseSchema = z
   .readonly();
 export type CdpStatusResponse = z.infer<typeof CdpStatusResponseSchema>;
 
-export const DesignViewportSchema = z
+const DesignViewportSchema = z
   .object({ width: z.number().int().nonnegative(), height: z.number().int().nonnegative() })
   .readonly();
-export type DesignViewport = z.infer<typeof DesignViewportSchema>;
 
-export const DesignBoundingRectSchema = z
+const DesignBoundingRectSchema = z
   .object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
   .readonly();
-export type DesignBoundingRect = z.infer<typeof DesignBoundingRectSchema>;
 
-export const DesignSourceHintSchema = z
+const DesignSourceHintSchema = z
   .object({
     file_name: z.string(),
     line_number: z.number().int().nullable(),
@@ -70,7 +66,6 @@ export const DesignSourceHintSchema = z
     component_name: z.string().nullable(),
   })
   .readonly();
-export type DesignSourceHint = z.infer<typeof DesignSourceHintSchema>;
 
 export const CreateDesignNoteRequestSchema = z
   .object({
@@ -109,7 +104,7 @@ export const DesignNoteResponseSchema = z
   .readonly();
 export type DesignNoteResponse = z.infer<typeof DesignNoteResponseSchema>;
 
-export const DesignElementSourceHintSchema = z
+const DesignElementSourceHintSchema = z
   .object({
     fileName: z.string(),
     lineNumber: z.number().int().nullable(),
