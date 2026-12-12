@@ -1,5 +1,6 @@
 export const LAYOUT_PREFS_V1_KEY = "ah.layoutPrefs.v1";
-export const LAYOUT_PREFS_V2_KEY = "ah.layoutPrefs.v2";
+export const LEGACY_LAYOUT_PREFS_V2_KEY = "ah.layoutPrefs.v2";
+export const LAYOUT_PREFS_V2_KEY = "lockbay.layoutPrefs.v2";
 export const MAX_REPO_LAYOUT_ENTRIES = 16;
 
 export const SIDEBAR_MIN_WIDTH = 180;

@@ -93,13 +93,23 @@ fn inspect(source: &str) -> Result<Vec<String>> {
     Ok(audit.errors)
 }
 
+/// 判断路径是否为 Cargo 集成测试目录（crates/<member>/tests 或 xtask/tests），与 #[cfg(test)] 保持同等豁免口径。
+fn is_integration_test_dir(root: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    let parts: Vec<_> = rel.components().map(|c| c.as_os_str()).collect();
+    matches!(parts.as_slice(), [a, _, c] if *a == "crates" && *c == "tests")
+        || matches!(parts.as_slice(), [a, b] if *a == "xtask" && *b == "tests")
+}
+
 pub(super) fn check(root: &Path) -> Result {
     let mut errors = Vec::new();
     for dir in ["crates", "xtask"] {
-        for entry in WalkDir::new(root.join(dir))
-            .into_iter()
-            .filter_entry(|e| e.file_name() != "target")
-        {
+        for entry in WalkDir::new(root.join(dir)).into_iter().filter_entry(|e| {
+            e.file_name() != "target"
+                && !(e.file_type().is_dir() && is_integration_test_dir(root, e.path()))
+        }) {
             let entry = entry?;
             let path = entry.path();
             if !entry.file_type().is_file() || path.extension().is_none_or(|e| e != "rs") {
@@ -149,5 +159,26 @@ mod tests {
         assert_eq!(errors.len(), 2);
         assert!(errors.iter().all(|e| e.contains("(6 > 5)")));
         Ok(())
+    }
+
+    #[test]
+    fn exempts_only_crate_and_xtask_integration_test_dirs() {
+        let root = Path::new("/repo");
+        assert!(is_integration_test_dir(
+            root,
+            Path::new("/repo/crates/lockbay-daemon/tests")
+        ));
+        assert!(is_integration_test_dir(
+            root,
+            Path::new("/repo/xtask/tests")
+        ));
+        assert!(!is_integration_test_dir(
+            root,
+            Path::new("/repo/crates/lockbay-daemon/src/tests")
+        ));
+        assert!(!is_integration_test_dir(
+            root,
+            Path::new("/repo/crates/lockbay-daemon/src")
+        ));
     }
 }

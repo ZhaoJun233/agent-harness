@@ -69,8 +69,10 @@ pub enum Healthy {
     Ok,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Clone, Copy, Serialize, JsonSchema)]
 pub enum CompatApp {
     #[serde(rename = "agent-harness")]
     Harness,
+    #[serde(rename = "lockbay")]
+    Lockbay,
 }

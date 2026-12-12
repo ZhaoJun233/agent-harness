@@ -19,12 +19,33 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time", "signal"] }
 tower-http = { version = "0.6", features = ["cors"] }
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.30", features = ["signal"] }
+
+[dev-dependencies]
+futures-util = { version = "0.3", features = ["sink"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "client-legacy", "http1"] }
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "process"] }
+tokio-tungstenite = "0.29"
+url = "2"
+
+[target.'cfg(windows)'.dev-dependencies]
+junction = { version = "2", default-features = false }
 
 [lints]
 workspace = true

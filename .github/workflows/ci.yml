@@ -55,10 +55,9 @@ jobs:
       - name: Configure Git default branch
         run: git config --global init.defaultBranch main
 
-      - name: Set up uv & Python 3.12
-        uses: astral-sh/setup-uv@v5
+      - name: Set up Python 3.12 (stdlib script runner)
+        uses: actions/setup-python@v5
         with:
-          enable-cache: true
           python-version: "3.12"
 
       - name: Set up pnpm
@@ -88,37 +87,8 @@ jobs:
         with:
           tool: cargo-deny@0.22.3,cargo-machete@0.10.1
 
-      - name: Install frozen Python dependencies
-        run: uv sync --project backend --dev --frozen
-
       - name: Install frozen Node dependencies
         run: pnpm --dir frontend install --frozen-lockfile
 
       - name: Run full verification gate
-        env:
-          RUFF_NO_CACHE: "true"
         run: cargo xtask tier2
-
-      - name: Check relative Markdown links in core docs
-        if: runner.os == 'Linux'
-        run: |
-          uv run --project backend python -B - << 'EOF'
-          import pathlib, re
-          docs = sorted(pathlib.Path(".").glob("*.md"))
-          docs_dir = pathlib.Path("docs")
-          if docs_dir.is_dir():
-              docs.extend(sorted(p for p in docs_dir.rglob("*.md") if "plans" not in p.parts))
-          pat = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)")
-          broken = []
-          checked = 0
-          for d in docs:
-              text = d.read_text(encoding="utf-8")
-              for m in pat.findall(text):
-                  if m.startswith(("http://", "https://", "mailto:")):
-                      continue
-                  checked += 1
-                  if not (d.parent / m).resolve().exists():
-                      broken.append((d.as_posix(), m))
-          print(f"checked={checked} broken={len(broken)}", broken)
-          raise SystemExit(1 if broken else 0)
-          EOF

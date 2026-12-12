@@ -16,6 +16,7 @@ export const NonBlankStrSchema = z
 
 export const ErrorCodeSchema = z.enum([
   "VALIDATION_ERROR",
+  "UNAUTHORIZED",
   "FORBIDDEN",
   "NOT_FOUND",
   "CONFLICT",

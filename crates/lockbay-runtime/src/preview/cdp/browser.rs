@@ -7,6 +7,12 @@ use std::{
     path::PathBuf,
     thread,
 };
+fn should_strip_control_env(key: &OsStr) -> bool {
+    // 同时剥离 HARNESS_* 与 LOCKBAY_* 控制面环境变量，避免泄露给无头浏览器子进程。
+    let upper = key.to_string_lossy().to_ascii_uppercase();
+    upper.starts_with("HARNESS_") || upper.starts_with("LOCKBAY_")
+}
+
 pub(super) struct Browser {
     process: Option<Process>,
     reader: Option<thread::JoinHandle<()>>,
@@ -48,11 +54,7 @@ impl Browser {
             args,
             cwd: profile.path().into(),
             env: std::env::vars_os()
-                .filter(|(k, _)| {
-                    !k.to_string_lossy()
-                        .to_ascii_uppercase()
-                        .starts_with("HARNESS_")
-                })
+                .filter(|(k, _)| !should_strip_control_env(k))
                 .collect(),
             #[cfg(windows)]
             shell_line: None,
@@ -113,5 +115,20 @@ impl Drop for Browser {
         if let Some(h) = self.reader.take() {
             let _ = h.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_strip_control_env;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn strips_both_lockbay_and_harness_env_prefixes() {
+        assert!(should_strip_control_env(OsStr::new("LOCKBAY_TOKEN")));
+        assert!(should_strip_control_env(OsStr::new("lockbay_api_url")));
+        assert!(should_strip_control_env(OsStr::new("HARNESS_API_URL")));
+        assert!(should_strip_control_env(OsStr::new("harness_workspace_id")));
+        assert!(!should_strip_control_env(OsStr::new("PATH")));
     }
 }

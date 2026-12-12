@@ -8,15 +8,35 @@ import {
   parseErrorResponse,
   readExpectedParentPid,
   readJsonBodyOrThrow,
+  readRuntimeAuthToken,
   throwClassifiedResponseError,
   withTimeoutSignal,
 } from "./apiErrors";
 
 export const DEFAULT_API_BASE_URL =
-  import.meta.env.VITE_HARNESS_API_URL ?? "http://127.0.0.1:18420";
+  import.meta.env.VITE_LOCKBAY_API_URL ??
+  import.meta.env.VITE_HARNESS_API_URL ??
+  "http://127.0.0.1:18420";
 const DESKTOP_CLIENT_HEADER = "desktop-ui";
 const HEALTH_TIMEOUT_MS = 3000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+export function buildControlPlaneHeaders(extra?: HeadersInit): Headers {
+  const headers = new Headers(extra);
+  // 同时附带 X-Lockbay-Client 与兼容头 X-Harness-Client，保证双后端过渡期平滑兼容。
+  headers.set("X-Lockbay-Client", DESKTOP_CLIENT_HEADER);
+  headers.set("X-Harness-Client", DESKTOP_CLIENT_HEADER);
+  const token = readRuntimeAuthToken();
+  if (token !== null && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const expectedPid = readExpectedParentPid();
+  if (expectedPid !== null) {
+    headers.set("X-Lockbay-Parent-Pid", String(expectedPid));
+    headers.set("X-Harness-Parent-Pid", String(expectedPid));
+  }
+  return headers;
+}
 
 export async function requestJson<T>(
   baseUrl: string,
@@ -25,12 +45,7 @@ export async function requestJson<T>(
   schema: z.ZodType<T>,
   timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set("X-Harness-Client", DESKTOP_CLIENT_HEADER);
-  const expectedPid = readExpectedParentPid();
-  if (expectedPid !== null) {
-    headers.set("X-Harness-Parent-Pid", String(expectedPid));
-  }
+  const headers = buildControlPlaneHeaders(init.headers);
   if (init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -39,7 +54,7 @@ export async function requestJson<T>(
     const response = await fetchOrNetworkError(
       `${baseUrl}${path}`,
       { ...init, headers, signal },
-      "无法连接到本地 Harness 后端服务",
+      "无法连接到本地 Lockbay 后端服务",
     );
     if (!response.ok) {
       try {
@@ -95,7 +110,7 @@ export async function checkHealthRequest(
       if (hasHarnessFingerprint(raw)) {
         throw new ApiError(response.status, "SCHEMA_ERROR", "后端健康检查响应与前端协议不兼容");
       }
-      throw new ApiError(response.status, "PORT_CONFLICT", "目标服务缺少 agent-harness 身份指纹");
+      throw new ApiError(response.status, "PORT_CONFLICT", "目标服务缺少 Lockbay/Harness 身份指纹");
     }
     return parsed.data;
   } finally {

@@ -1,4 +1,4 @@
-"""跨阶段一键质量门禁与源码物理体量静态扫描脚本。"""
+"""纯 Rust + Frontend 跨阶段一键质量门禁与源码物理体量静态扫描脚本（零第三方 Python 依赖）。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from dev_probe import ensure_tauri_sidecar_placeholder
+from dev_probe import ensure_tauri_binary_placeholders
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MAX_FILE_LINES = 250
@@ -26,9 +26,8 @@ IGNORED_PARTS = frozenset(
         "dist",
         "build",
         "target",
-        ".pytest_cache",
-        ".ruff_cache",
         ".harness",
+        ".lockbay",
     }
 )
 PROPERTY_NAMES = frozenset({"property", "cached_property"})
@@ -83,9 +82,7 @@ def _check_python_ast(rel: str, source: str) -> list[str]:
 
 
 def _scan_budgets() -> tuple[int, list[str]]:
-    py_files = _iter_files(REPO_ROOT / "backend", (".py",)) + _iter_files(
-        REPO_ROOT / "scripts", (".py",)
-    )
+    py_files = _iter_files(REPO_ROOT / "scripts", (".py",))
     ts_files = [
         p
         for p in _iter_files(REPO_ROOT / "frontend" / "src", (".ts", ".tsx"))
@@ -106,21 +103,16 @@ def _scan_budgets() -> tuple[int, list[str]]:
 
 def _build_env() -> dict[str, str]:
     env = os.environ.copy()
-    py_bin = Path(sys.executable).resolve().parent
-    venv_root = py_bin.parent
-    if (venv_root / "pyvenv.cfg").is_file():
-        env["VIRTUAL_ENV"] = str(venv_root)
     extra_bins = [
-        str(py_bin),
+        str(Path(sys.executable).resolve().parent),
         str(Path.home() / ".cargo" / "bin"),
     ]
-    current_path = env.get("PATH", "")
-    env["PATH"] = os.pathsep.join([*extra_bins, current_path])
+    env["PATH"] = os.pathsep.join([*extra_bins, env.get("PATH", "")])
     return env
 
 
 def _resolve_cmd(binary: str, args: Sequence[str], env: dict[str, str]) -> list[str]:
-    # Windows 下 pnpm/npx 等工具为 .cmd 包装脚本，create_subprocess_exec 需传入解析后的完整路径
+    # Windows 下 pnpm 等工具为 .cmd 包装脚本，create_subprocess_exec 需传入解析后的完整路径。
     resolved = shutil.which(binary, path=env.get("PATH"))
     if resolved is None:
         raise RuntimeError(f"Required executable not found in PATH: {binary}")
@@ -134,43 +126,21 @@ async def _exec_step(label: str, cmd: Sequence[str], cwd: Path, env: dict[str, s
 
 
 def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
-    cfg = "backend/pyproject.toml"
-    steps: list[tuple[str, list[str], Path]] = [
-        (
-            "lockbay-workspace",
-            _resolve_cmd("cargo", ["xtask", "rust-checks"], env),
-            REPO_ROOT,
-        ),
-        (
-            "ruff-check",
-            _resolve_cmd("ruff", ["check", "backend", "scripts", "--config", cfg], env),
-            REPO_ROOT,
-        ),
-        (
-            "ruff-format",
-            _resolve_cmd(
-                "ruff",
-                ["format", "--check", "backend", "scripts", "--config", cfg],
-                env,
-            ),
-            REPO_ROOT,
-        ),
-        (
-            "pyright",
-            _resolve_cmd("pyright", ["--project", cfg, "backend", "scripts"], env),
-            REPO_ROOT,
-        ),
-        ("pytest", _resolve_cmd("pytest", ["-v"], env), REPO_ROOT / "backend"),
-    ]
     fe_dir = REPO_ROOT / "frontend"
     if not (fe_dir / "package.json").is_file() or not (fe_dir / "src").is_dir():
         raise RuntimeError("Required frontend/package.json or frontend/src is missing")
+    tauri_dir = REPO_ROOT / "src-tauri"
+    if not (tauri_dir / "Cargo.toml").is_file():
+        raise RuntimeError("Required src-tauri/Cargo.toml is missing")
     tsc_args = (
         ["exec", "tsc", "-p", "tsconfig.app.json", "--noEmit"]
         if (fe_dir / "tsconfig.app.json").is_file()
         else ["exec", "tsc", "--noEmit"]
     )
-    steps.append(("tsc", _resolve_cmd("pnpm", tsc_args, env), fe_dir))
+    steps: list[tuple[str, list[str], Path]] = [
+        ("lockbay-workspace", _resolve_cmd("cargo", ["xtask", "rust-checks"], env), REPO_ROOT),
+        ("tsc", _resolve_cmd("pnpm", tsc_args, env), fe_dir),
+    ]
     if (fe_dir / "tsconfig.test.json").is_file():
         steps.append(
             (
@@ -181,28 +151,30 @@ def _collect_steps(env: dict[str, str]) -> list[tuple[str, list[str], Path]]:
         )
     has_tests = (fe_dir / "tests").is_dir()
     biome_targets = ["src", "tests"] if has_tests else ["src"]
-    biome = _resolve_cmd("pnpm", ["exec", "biome", "check", *biome_targets], env)
-    steps.append(("biome", biome, fe_dir))
+    steps.append(("biome", _resolve_cmd("pnpm", ["exec", "biome", "check", *biome_targets], env), fe_dir))
     if has_tests:
-        # Bound transform contention on many-core Windows hosts; keep all assertions and timeouts.
-        tests = _resolve_cmd("pnpm", ["test", "--maxWorkers=2", "--minWorkers=1"], env)
-        steps.append(("vitest", tests, fe_dir))
-    budgets = _resolve_cmd("node", ["scripts/check_ts_budgets.mjs"], env)
-    steps.append(("ts-budgets", budgets, REPO_ROOT))
+        # 限制多核 Windows 宿主上的并行转译争用，保持全部断言与超时不降级。
+        steps.append(
+            ("vitest", _resolve_cmd("pnpm", ["test", "--maxWorkers=2", "--minWorkers=1"], env), fe_dir)
+        )
+    steps.append(("ts-budgets", _resolve_cmd("node", ["scripts/check_ts_budgets.mjs"], env), REPO_ROOT))
     steps.append(("vite-build", _resolve_cmd("pnpm", ["exec", "vite", "build"], env), fe_dir))
-    tauri_dir = REPO_ROOT / "src-tauri"
-    if not (tauri_dir / "Cargo.toml").is_file():
-        raise RuntimeError("Required src-tauri/Cargo.toml is missing")
-    steps.append(("cargo-check", _resolve_cmd("cargo", ["check", "--locked"], env), tauri_dir))
+    steps.append(("tauri-fmt", _resolve_cmd("cargo", ["fmt", "--check"], env), tauri_dir))
+    steps.append(("tauri-check", _resolve_cmd("cargo", ["check", "--locked"], env), tauri_dir))
+    steps.append(
+        (
+            "tauri-clippy",
+            _resolve_cmd(
+                "cargo", ["clippy", "--locked", "--all-targets", "--", "-D", "warnings"], env
+            ),
+            tauri_dir,
+        )
+    )
     return steps
 
 
 async def _run_steps(steps: Sequence[tuple[str, list[str], Path]], env: dict[str, str]) -> int:
-    stub = (
-        await ensure_tauri_sidecar_placeholder(REPO_ROOT, env)
-        if any(label == "cargo-check" for label, _, _ in steps)
-        else None
-    )
+    stubs = await ensure_tauri_binary_placeholders(REPO_ROOT, env)
     try:
         first_failure = 0
         for label, cmd, cwd in steps:
@@ -215,7 +187,7 @@ async def _run_steps(steps: Sequence[tuple[str, list[str], Path]], env: dict[str
                 first_failure = first_failure or code
         return first_failure
     finally:
-        if stub is not None:
+        for stub in stubs:
             await asyncio.to_thread(stub.unlink, True)
 
 

@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    agent_harness_lib::run();
+    lockbay_desktop_lib::run();
 }

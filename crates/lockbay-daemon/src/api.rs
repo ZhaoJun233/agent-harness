@@ -1,4 +1,7 @@
-use crate::security::{self, ApiError};
+use crate::{
+    auth::{AuthState, WsTicket},
+    security::{self, ApiError},
+};
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
@@ -8,9 +11,16 @@ use axum::{
     routing::{delete, get, post},
 };
 use lockbay_core::SafeId;
-use lockbay_runtime::{Agents, Change, Health, Mutation, Registry, Snapshot};
+use lockbay_runtime::{Agents, Change, CompatApp, Health, Mutation, Registry, Snapshot};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
+
+pub(super) struct ServeConfig {
+    pub(super) parent_pid: Option<u32>,
+    pub(super) api_port: u16,
+    pub(super) auth: AuthState,
+    pub(super) allow_dev_origin: bool,
+}
 
 #[derive(Clone)]
 pub(super) struct App {
@@ -18,6 +28,8 @@ pub(super) struct App {
     pub(super) events: broadcast::Sender<crate::events::Event>,
     pub(super) parent_pid: Option<u32>,
     pub(super) api_port: u16,
+    pub(super) auth: AuthState,
+    pub(super) allow_dev_origin: bool,
     pub(super) preview: Arc<lockbay_runtime::preview::PreviewPool>,
     pub(super) stopping: tokio::sync::watch::Sender<bool>,
 }
@@ -88,7 +100,7 @@ impl App {
                     }
                 };
                 let gone = retired.as_ref().map(|(id, _)| preview.retire(Some(id)));
-                // Under the registry lock: subscribers observe commit order even with concurrent HTTP clients.
+                // 在注册表锁内广播，确保并发 HTTP 客户端看到一致的提交顺序。
                 let _ = events.send(crate::events::Event::WorkspacesChanged { payload: snapshot });
                 if let Some((id, slots)) = retired {
                     for slot in slots {
@@ -108,19 +120,23 @@ impl App {
     }
 }
 
-pub(super) fn router(registry: Registry, parent_pid: Option<u32>, api_port: u16) -> (Router, App) {
+pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
+    let origins = security::allowed_origins(cfg.allow_dev_origin);
     let state = App {
         registry: Arc::new(Mutex::new(registry)),
         events: broadcast::channel(1024).0,
-        parent_pid,
-        api_port,
+        parent_pid: cfg.parent_pid,
+        api_port: cfg.api_port,
+        auth: cfg.auth,
+        allow_dev_origin: cfg.allow_dev_origin,
         preview: Arc::new(lockbay_runtime::preview::PreviewPool::new(
-            api_port,
-            &security::ORIGINS,
+            cfg.api_port,
+            origins,
         )),
         stopping: tokio::sync::watch::channel(false).0,
     };
     let protected = Router::new()
+        .route("/api/auth/ws-ticket", post(ws_ticket))
         .route("/api/workspaces", get(snapshot).post(open))
         .route("/api/workspaces/{ws_id}/focus", post(focus))
         .route("/api/workspaces/{ws_id}", delete(close))
@@ -143,11 +159,15 @@ pub(super) fn router(registry: Registry, parent_pid: Option<u32>, api_port: u16)
             "/ws/terminal/{ws_id}/{agent_id}",
             get(crate::terminal::upgrade),
         )
+        .route(
+            "/ws/workspaces/{ws_id}/agents/{agent_id}/terminal",
+            get(crate::terminal::upgrade),
+        )
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "Not Found") })
         .method_not_allowed_fallback(|| async {
             ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
         })
-        .layer(security::cors())
+        .layer(security::cors(cfg.allow_dev_origin))
         .layer(middleware::from_fn(security::local_host))
         .with_state(state.clone());
     (router, state)
@@ -158,7 +178,7 @@ async fn require_desktop(
     req: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    security::desktop(req.headers(), app.parent_pid)?;
+    security::desktop(req.headers(), app.parent_pid, &app.auth)?;
     if *app.stopping.borrow() {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -168,9 +188,18 @@ async fn require_desktop(
     Ok(next.run(req).await)
 }
 
+async fn ws_ticket(State(app): State<App>) -> Json<WsTicket> {
+    Json(app.auth.issue_ws_ticket())
+}
+
 async fn health(State(app): State<App>) -> Result<Json<Health>, ApiError> {
     let pid = app.parent_pid;
-    app.access(move |r| Ok(Json(r.health(pid)))).await
+    let fp = if app.auth.is_compat_no_auth() {
+        CompatApp::Harness
+    } else {
+        CompatApp::Lockbay
+    };
+    app.access(move |r| Ok(Json(r.health(pid, fp)))).await
 }
 
 async fn snapshot(State(app): State<App>) -> Result<Json<Snapshot>, ApiError> {
@@ -191,27 +220,7 @@ async fn open(
     let fields = body.as_object().ok_or_else(|| {
         bad("body: Input should be a valid dictionary or object to extract fields from")
     })?;
-    let value = fields
-        .get("repo_root")
-        .ok_or_else(|| bad("body.repo_root: Field required"))?;
-    let root = value
-        .as_str()
-        .ok_or_else(|| bad("body.repo_root: Input should be a valid string"))?;
-    if root.is_empty() {
-        return Err(bad(
-            "body.repo_root: String should have at least 1 character",
-        ));
-    }
-    if root.trim().is_empty() {
-        return Err(bad(
-            "body.repo_root: Value error, Value must not be empty or whitespace-only",
-        ));
-    }
-    if root.chars().count() > 4096 {
-        return Err(bad(
-            "body.repo_root: String should have at most 4096 characters",
-        ));
-    }
+    let root = crate::task_request::non_blank_str(fields, "repo_root", 4096)?;
     app.change(Change::Open(root.into())).await
 }
 

@@ -81,7 +81,7 @@ describe("rereviewAb5fd0a", () => {
         onConfirmForceClose: async () => {},
       }),
     );
-    expect(modalHtml).toContain("强制停止并退出");
+    expect(modalHtml).toContain("停止活跃任务并退出");
 
     let busy = false;
     const destroyWindow = vi.fn(async () => {});

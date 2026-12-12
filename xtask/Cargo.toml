@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 cargo_metadata = "0.19"
 proc-macro2 = { version = "1", features = ["span-locations"] }
+regex = "1"
+serde_json.workspace = true
 syn = { version = "2", features = ["full", "visit"] }
 walkdir = "2"
 

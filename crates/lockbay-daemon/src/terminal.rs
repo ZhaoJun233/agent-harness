@@ -33,9 +33,7 @@ pub(super) async fn upgrade(
     upgrade: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
     let denied = || ApiError::new(StatusCode::FORBIDDEN, "WebSocket policy violation");
-    if !events::trusted(&headers, &owner, &app) || *app.stopping.borrow() {
-        return Err(denied());
-    }
+    events::verify_ws(&headers, &owner, &app)?;
     let (ws, id) = (
         ws.parse::<SafeId>().map_err(|_| denied())?,
         aid.parse::<SafeId>().map_err(|_| denied())?,

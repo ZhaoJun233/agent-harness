@@ -1123,14 +1123,24 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "junction",
  "lockbay-core",
  "lockbay-runtime",
  "nix",
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "tower-http",
+ "url",
+ "uuid",
  "windows-sys",
 ]
 
@@ -2449,6 +2459,8 @@ version = "0.1.0"
 dependencies = [
  "cargo_metadata",
  "proc-macro2",
+ "regex",
+ "serde_json",
  "syn 2.0.119",
  "walkdir",
 ]

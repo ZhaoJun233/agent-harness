@@ -154,7 +154,7 @@ impl Registry {
         }
     }
 
-    pub fn health(&mut self, parent_pid: Option<u32>) -> Health {
+    pub fn health(&mut self, parent_pid: Option<u32>, app: CompatApp) -> Health {
         let active = self
             .state
             .mounts
@@ -175,7 +175,7 @@ impl Registry {
         });
         Health {
             status: Healthy::Ok,
-            app: CompatApp::Harness,
+            app,
             workspaces_count: self.state.mounts.len(),
             total_active_agents: self
                 .state

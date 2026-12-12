@@ -73,7 +73,7 @@ export type CloseWorkspaceResponse = z.infer<typeof CloseWorkspaceResponseSchema
 export const HealthResponseSchema = z
   .object({
     status: z.literal("ok"),
-    app: z.literal("agent-harness"),
+    app: z.enum(["agent-harness", "lockbay"]),
     workspaces_count: z.number().int().nonnegative(),
     total_active_agents: z.number().int().nonnegative(),
     active_workspace_id: z.string().nullable(),
@@ -82,6 +82,14 @@ export const HealthResponseSchema = z
   })
   .readonly();
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
+
+export const WsTicketResponseSchema = z
+  .object({
+    ticket: z.string().min(1),
+    expires_in_secs: z.number().int().positive(),
+  })
+  .readonly();
+export type WsTicketResponse = z.infer<typeof WsTicketResponseSchema>;
 
 export interface WorkspaceSlice {
   readonly summary: WorkspaceSummary;

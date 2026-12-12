@@ -117,8 +117,9 @@ async def is_backend_healthy(host: str, port: int) -> bool:
         payload: object = json.loads(body)
     except (ValueError, RecursionError):
         return False
-    return (
-        isinstance(payload, dict) and cast(dict[str, object], payload).get("app") == "agent-harness"
+    return isinstance(payload, dict) and cast(dict[str, object], payload).get("app") in (
+        "agent-harness",
+        "lockbay",
     )
 
 
@@ -155,10 +156,16 @@ def touch_placeholder_sync(target: Path) -> bool:
     return True
 
 
-async def ensure_tauri_sidecar_placeholder(repo_root: Path, env: Mapping[str, str]) -> Path | None:
+TAURI_EXTERNAL_BINS = ("lockbayd", "lockbay")
+
+
+async def ensure_tauri_binary_placeholders(
+    repo_root: Path, env: Mapping[str, str]
+) -> list[Path]:
+    """按宿主目标三元组补齐缺失的 Tauri externalBin 占位文件，仅返回本次新建的路径。"""
     rustc = shutil.which("rustc", path=env.get("PATH"))
     if rustc is None:
-        return None
+        return []
     try:
         proc = await asyncio.create_subprocess_exec(
             rustc,
@@ -168,17 +175,20 @@ async def ensure_tauri_sidecar_placeholder(repo_root: Path, env: Mapping[str, st
             env=dict(env),
         )
     except OSError:
-        return None
+        return []
     stdout_bytes, _ = await proc.communicate()
     if proc.returncode != 0:
-        return None
+        return []
     for line in stdout_bytes.decode("utf-8", errors="replace").splitlines():
         if line.startswith("host:") and (triple := line.split(":", 1)[1].strip()):
             suffix = ".exe" if "windows" in triple.lower() else ""
-            name = f"agent-harness-backend-{triple}{suffix}"
-            target = repo_root / "src-tauri" / "binaries" / name
-            return target if await asyncio.to_thread(touch_placeholder_sync, target) else None
-    return None
+            created: list[Path] = []
+            for base in TAURI_EXTERNAL_BINS:
+                target = repo_root / "src-tauri" / "binaries" / f"{base}-{triple}{suffix}"
+                if await asyncio.to_thread(touch_placeholder_sync, target):
+                    created.append(target)
+            return created
+    return []
 
 
 async def terminate_tree(proc: _TerminableProc, job: _ClosableJob | None = None) -> None:
@@ -189,7 +199,13 @@ async def terminate_tree(proc: _TerminableProc, job: _ClosableJob | None = None)
             try:
                 devnull = asyncio.subprocess.DEVNULL
                 killer = await asyncio.create_subprocess_exec(
-                    "taskkill", "/F", "/T", "/PID", str(proc.pid), stdout=devnull, stderr=devnull
+                    "taskkill",
+                    "/F",
+                    "/T",
+                    "/PID",
+                    str(proc.pid),
+                    stdout=devnull,
+                    stderr=devnull,
                 )
                 await asyncio.shield(killer.wait())
             except OSError:

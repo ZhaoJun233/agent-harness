@@ -5,65 +5,16 @@ import {
   WsEventSchema,
 } from "../types/protocol";
 import { DEFAULT_API_BASE_URL } from "./apiClient";
-import { readExpectedParentPid } from "./apiErrors";
+import {
+  closeSocketSafely,
+  handlePolicyClose,
+  nextBackoffMs,
+  openAuthenticatedSocket,
+} from "./wsTicket";
 
 export type { WsConnectionState };
 
-const BASE_RETRY_MS = 500;
-const MAX_RETRY_MS = 5000;
 const MAX_TERMINAL_DIM = 1000;
-const WS_POLICY_VIOLATION_CODE = 1008;
-
-function toWsBaseUrl(httpBase: string): string {
-  return httpBase.replace(/\/+$/, "").replace(/^http/i, "ws");
-}
-
-function appendOwnershipQuery(url: string): string {
-  const pid = readExpectedParentPid();
-  return pid === null ? url : `${url}?parent_pid=${pid}`;
-}
-
-function nextBackoffMs(attempt: number): number {
-  return Math.min(MAX_RETRY_MS, BASE_RETRY_MS * 2 ** Math.min(attempt, 4));
-}
-
-function closeSocketSafely(socket: WebSocket | null): void {
-  if (socket === null) return;
-  socket.onmessage = null;
-  socket.onclose = null;
-  socket.onerror = null;
-  if (socket.readyState === WebSocket.OPEN) {
-    socket.onopen = null;
-    socket.close(1000, "client dispose");
-  }
-}
-
-type SocketStatusCallbacks = {
-  readonly onStatusChange?: (status: WsConnectionState) => void;
-  readonly onOwnershipConflict?: (reason: string) => void;
-};
-
-function handlePolicyClose(event: CloseEvent, options: SocketStatusCallbacks): boolean {
-  if (event.code !== WS_POLICY_VIOLATION_CODE) return false;
-  options.onStatusChange?.("closed");
-  const reason = typeof event.reason === "string" ? event.reason : "";
-  if (reason.includes("parent_pid")) options.onOwnershipConflict?.(reason);
-  return true;
-}
-
-function safeNewWebSocket(
-  wsUrl: string,
-  onStatusChange: ((status: WsConnectionState) => void) | undefined,
-  scheduleReconnect: () => void,
-): WebSocket | null {
-  try {
-    return new WebSocket(wsUrl);
-  } catch {
-    onStatusChange?.("reconnecting");
-    scheduleReconnect();
-    return null;
-  }
-}
 
 export interface EventsSocketOptions {
   readonly baseUrl?: string;
@@ -74,14 +25,13 @@ export interface EventsSocketOptions {
 }
 
 export function createEventsSocket(options: EventsSocketOptions): { readonly dispose: () => void } {
-  const wsUrl = appendOwnershipQuery(
-    `${toWsBaseUrl(options.baseUrl ?? DEFAULT_API_BASE_URL)}/ws/events`,
-  );
+  const httpBase = options.baseUrl ?? DEFAULT_API_BASE_URL;
   let socket: WebSocket | null = null;
   let timer: number | null = null;
   let disposed = false;
   let attempt = 0;
   let hasOpenedOnce = false;
+  let connectSeq = 0;
 
   const scheduleReconnect = (): void => {
     if (timer !== null) window.clearTimeout(timer);
@@ -90,13 +40,8 @@ export function createEventsSocket(options: EventsSocketOptions): { readonly dis
     timer = window.setTimeout(connect, delay);
   };
 
-  const connect = (): void => {
-    if (disposed) return;
-    options.onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting");
-    const ws = safeNewWebSocket(wsUrl, options.onStatusChange, scheduleReconnect);
-    if (ws === null) return;
+  const bindSocket = (ws: WebSocket): void => {
     socket = ws;
-
     ws.onopen = () => {
       if (disposed || socket !== ws) {
         ws.close(1000, "client dispose");
@@ -106,34 +51,42 @@ export function createEventsSocket(options: EventsSocketOptions): { readonly dis
       hasOpenedOnce = true;
       attempt = 0;
       options.onStatusChange?.("open");
-      if (isReconnect) {
-        options.onReconnect?.();
-      }
+      if (isReconnect) options.onReconnect?.();
     };
-
     ws.onmessage = (msg) => {
       if (disposed || socket !== ws || typeof msg.data !== "string") return;
       try {
-        const raw: unknown = JSON.parse(msg.data);
-        const parsed = WsEventSchema.safeParse(raw);
-        if (parsed.success) {
-          options.onEvent(parsed.data);
-        }
+        const parsed = WsEventSchema.safeParse(JSON.parse(msg.data));
+        if (parsed.success) options.onEvent(parsed.data);
       } catch {
         // 忽略非法 JSON 帧
       }
     };
-
     ws.onclose = (event) => {
       if (disposed || socket !== ws) return;
       if (handlePolicyClose(event, options)) return;
       options.onStatusChange?.("reconnecting");
       scheduleReconnect();
     };
-
     ws.onerror = () => {
       if (!disposed && socket === ws && ws.readyState === WebSocket.OPEN) ws.close();
     };
+  };
+
+  const connect = (): void => {
+    if (disposed) return;
+    const seq = ++connectSeq;
+    options.onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting");
+    openAuthenticatedSocket(
+      httpBase,
+      "/ws/events",
+      () => !disposed && seq === connectSeq,
+      bindSocket,
+      () => {
+        options.onStatusChange?.("reconnecting");
+        scheduleReconnect();
+      },
+    );
   };
 
   connect();
@@ -167,14 +120,14 @@ export interface TerminalSocketHandle {
 }
 
 export function createTerminalSocket(options: TerminalSocketOptions): TerminalSocketHandle {
-  const wsBase = toWsBaseUrl(options.baseUrl ?? DEFAULT_API_BASE_URL);
+  const httpBase = options.baseUrl ?? DEFAULT_API_BASE_URL;
   const wsPath = `/ws/terminal/${encodeURIComponent(options.workspaceId)}/${encodeURIComponent(options.agentId)}`;
-  const wsUrl = appendOwnershipQuery(`${wsBase}${wsPath}`);
   let socket: WebSocket | null = null;
   let timer: number | null = null;
   let disposed = false;
   let attempt = 0;
   let hasOpenedOnce = false;
+  let connectSeq = 0;
 
   const sendFrame = (frame: TerminalClientFrame): void => {
     if (!disposed && socket !== null && socket.readyState === WebSocket.OPEN) {
@@ -189,13 +142,8 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
     timer = window.setTimeout(connect, delay);
   };
 
-  const connect = (): void => {
-    if (disposed) return;
-    options.onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting");
-    const ws = safeNewWebSocket(wsUrl, options.onStatusChange, scheduleReconnect);
-    if (ws === null) return;
+  const bindSocket = (ws: WebSocket): void => {
     socket = ws;
-
     ws.onopen = () => {
       if (disposed || socket !== ws) {
         ws.close(1000, "client dispose");
@@ -207,21 +155,34 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
       options.onStatusChange?.("open");
       options.onOpen?.(isReconnect);
     };
-
     ws.onmessage = (msg) => {
       if (!disposed && socket === ws && typeof msg.data === "string") options.onData(msg.data);
     };
-
     ws.onclose = (event) => {
       if (disposed || socket !== ws) return;
       if (handlePolicyClose(event, options)) return;
       options.onStatusChange?.("reconnecting");
       scheduleReconnect();
     };
-
     ws.onerror = () => {
       if (!disposed && socket === ws && ws.readyState === WebSocket.OPEN) ws.close();
     };
+  };
+
+  const connect = (): void => {
+    if (disposed) return;
+    const seq = ++connectSeq;
+    options.onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting");
+    openAuthenticatedSocket(
+      httpBase,
+      wsPath,
+      () => !disposed && seq === connectSeq,
+      bindSocket,
+      () => {
+        options.onStatusChange?.("reconnecting");
+        scheduleReconnect();
+      },
+    );
   };
 
   connect();

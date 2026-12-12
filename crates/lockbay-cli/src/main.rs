@@ -2,7 +2,9 @@ use clap::{Parser, Subcommand};
 use std::{
     env,
     error::Error,
+    fs,
     io::{self, Write},
+    path::PathBuf,
     time::Duration,
 };
 use ureq::{Agent, http::Uri};
@@ -10,9 +12,12 @@ use ureq::{Agent, http::Uri};
 #[derive(Parser)]
 #[command(version, about = "Inspect the local Lockbay runtime")]
 struct Options {
-    /// Override LOCKBAY_API_URL (or the legacy HARNESS_API_URL).
+    /// 覆盖 LOCKBAY_API_URL（回退 HARNESS_API_URL）。
     #[arg(long, global = true)]
     api_url: Option<String>,
+    /// 指定读取 daemon.token 的数据目录（优先 LOCKBAY_TOKEN）。
+    #[arg(long, global = true)]
+    data_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -43,6 +48,32 @@ fn origin(raw: &str) -> Result<String, Box<dyn Error>> {
     Ok(format!("http://127.0.0.1:{port}"))
 }
 
+fn resolve_token(explicit_data_dir: Option<PathBuf>) -> Option<String> {
+    if let Ok(token) = env::var("LOCKBAY_TOKEN") {
+        let trimmed = token.trim().to_owned();
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    let dir = explicit_data_dir
+        .or_else(|| {
+            env::var("LOCKBAY_DATA_DIR")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| {
+            env::var("HARNESS_DATA_DIR")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| env::home_dir().map(|h| h.join(".lockbay")))?;
+    let raw = fs::read_to_string(dir.join("daemon.token")).ok()?;
+    let trimmed = raw.trim().to_owned();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let opts = Options::parse();
     let raw = opts
@@ -51,20 +82,25 @@ fn main() -> Result<(), Box<dyn Error>> {
         .or_else(|| env::var("HARNESS_API_URL").ok())
         .unwrap_or_else(|| "http://127.0.0.1:18420".into());
     let base = origin(&raw)?;
+    let token = resolve_token(opts.data_dir);
     let agent: Agent = Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(5)))
+        .timeout_global(Some(Duration::from_secs(15)))
         .build()
         .into();
     let route = match opts.command {
         Command::Health => "health",
         Command::Workspaces => "workspaces",
     };
-    let mut response = agent
+    let mut request = agent
         .get(format!("{base}/api/{route}"))
-        .header("X-Harness-Client", "desktop-ui")
-        .call()?;
+        .header("X-Lockbay-Client", "desktop-ui")
+        .header("X-Harness-Client", "desktop-ui");
+    if let Some(bearer) = token {
+        request = request.header("Authorization", format!("Bearer {bearer}"));
+    }
+    let mut response = request.call()?;
     if !response.status().is_success() {
         return Err(format!("daemon returned {}", response.status()).into());
     }

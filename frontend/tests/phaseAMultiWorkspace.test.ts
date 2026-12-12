@@ -526,10 +526,9 @@ describe("Phase A Multi-Workspace Architecture", () => {
       resetItem?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
 
-    const stored = JSON.parse(window.localStorage.getItem("ah.agentAliases.v1") ?? "{}") as Record<
-      string,
-      Record<string, string>
-    >;
+    const stored = JSON.parse(
+      window.localStorage.getItem("lockbay.agentAliases.v1") ?? "{}",
+    ) as Record<string, Record<string, string>>;
     expect(stored["E:/repos/repo-a"]?.["agent-1"]).toBe("ActiveAlias");
     expect(stored["E:/repos/repo-b"]).toBeUndefined();
 

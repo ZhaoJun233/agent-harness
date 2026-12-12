@@ -1,6 +1,6 @@
 use crate::Result;
 use cargo_metadata::{DependencyKind, MetadataCommand};
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 
 const MEMBERS: [&str; 5] = [
     "lockbay-core",
@@ -9,8 +9,16 @@ const MEMBERS: [&str; 5] = [
     "lockbay-daemon",
     "lockbay-cli",
 ];
-// An allowlist keeps newly introduced IO frameworks out, including renamed and target-specific deps.
+// 使用白名单约束 lockbay-core 依赖，防止隐式引入重型 IO 或传输框架。
 const PURE_DEPS: &[&str] = &["thiserror", "serde", "sha2", "schemars", "serde_json"];
+const REQUIRED_CLIPPY_DENIES: &[&str] = &[
+    "unwrap_used",
+    "expect_used",
+    "dbg_macro",
+    "todo",
+    "print_stdout",
+];
+const REQUIRED_RUST_DENIES: &[&str] = &["dead_code", "unused_imports", "unreachable_pub"];
 
 fn allowed(owner: &str, dep: &str, local: bool, kind: DependencyKind) -> bool {
     let allowed_layers: &[&str] = match owner {
@@ -83,6 +91,61 @@ pub(super) fn check(root: &Path) -> Result {
         {
             return Err(format!("{}: unclassified crate directory", entry.path().display()).into());
         }
+    }
+    check_workspace_lints(root)
+}
+
+fn toml_section(raw: &str, header: &str) -> String {
+    let mut active = false;
+    let mut out = String::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            active = trimmed == header;
+            continue;
+        }
+        if active {
+            out.push_str(trimmed);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// 校验根 Cargo.toml 的 workspace lints 规则以及全部成员的 lint 继承。
+fn check_workspace_lints(root: &Path) -> Result {
+    let root_toml = fs::read_to_string(root.join("Cargo.toml"))?;
+    let ws_sec = toml_section(&root_toml, "[workspace]");
+    if !ws_sec.contains("exclude") || !ws_sec.contains("\"src-tauri\"") {
+        return Err("Cargo.toml: [workspace] must exclude \"src-tauri\"".into());
+    }
+    let clippy_sec = toml_section(&root_toml, "[workspace.lints.clippy]");
+    for lint in REQUIRED_CLIPPY_DENIES {
+        if !clippy_sec.contains(&format!("{lint} = \"deny\"")) {
+            return Err(format!("Cargo.toml: [workspace.lints.clippy] must deny {lint}").into());
+        }
+    }
+    let rust_sec = toml_section(&root_toml, "[workspace.lints.rust]");
+    for lint in REQUIRED_RUST_DENIES {
+        if !rust_sec.contains(&format!("{lint} = \"deny\"")) {
+            return Err(format!("Cargo.toml: [workspace.lints.rust] must deny {lint}").into());
+        }
+    }
+    for member in MEMBERS {
+        let path = root.join("crates").join(member).join("Cargo.toml");
+        let lints_sec = toml_section(&fs::read_to_string(&path)?, "[lints]");
+        if !lints_sec.contains("workspace = true") {
+            return Err(
+                format!("{}: must inherit [lints] workspace = true", path.display()).into(),
+            );
+        }
+    }
+    let xtask_lints = toml_section(
+        &fs::read_to_string(root.join("xtask/Cargo.toml"))?,
+        "[lints]",
+    );
+    if !xtask_lints.contains("workspace = true") {
+        return Err("xtask/Cargo.toml: must inherit [lints] workspace = true".into());
     }
     Ok(())
 }

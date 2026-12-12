@@ -29,11 +29,23 @@ fn environment(ctx: &Env) -> BTreeMap<OsString, OsString> {
                     | "HARNESS_WORKSPACE_ID"
                     | "HARNESS_TASK_ID"
                     | "HARNESS_PROMPT_FILE"
+                    | "LOCKBAY_API_URL"
+                    | "LOCKBAY_CLIENT_HEADER"
+                    | "LOCKBAY_AGENT_ID"
+                    | "LOCKBAY_WORKSPACE_ID"
+                    | "LOCKBAY_TASK_ID"
+                    | "LOCKBAY_PROMPT_FILE"
             )
         })
         .collect();
+    let api_url = format!("http://127.0.0.1:{}", ctx.port);
+    // 过渡期同时注入 LOCKBAY_* 与兼容 HARNESS_* 环境变量，确保新旧 Hook 脚本均可用。
     for (k, v) in [
-        ("HARNESS_API_URL", format!("http://127.0.0.1:{}", ctx.port)),
+        ("LOCKBAY_API_URL", api_url.clone()),
+        ("LOCKBAY_CLIENT_HEADER", "cli-hook".into()),
+        ("LOCKBAY_AGENT_ID", ctx.agent.clone()),
+        ("LOCKBAY_WORKSPACE_ID", ctx.ws.clone()),
+        ("HARNESS_API_URL", api_url),
         ("HARNESS_CLIENT_HEADER", "cli-hook".into()),
         ("HARNESS_AGENT_ID", ctx.agent.clone()),
         ("HARNESS_WORKSPACE_ID", ctx.ws.clone()),
@@ -41,6 +53,8 @@ fn environment(ctx: &Env) -> BTreeMap<OsString, OsString> {
         env.insert(k.into(), v.into());
     }
     if let Some((id, prompt)) = &ctx.task {
+        env.insert("LOCKBAY_TASK_ID".into(), id.into());
+        env.insert("LOCKBAY_PROMPT_FILE".into(), prompt.as_os_str().into());
         env.insert("HARNESS_TASK_ID".into(), id.into());
         env.insert("HARNESS_PROMPT_FILE".into(), prompt.as_os_str().into());
     }

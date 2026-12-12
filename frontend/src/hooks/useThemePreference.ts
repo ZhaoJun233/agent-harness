@@ -1,26 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { type ResolvedTheme, resolveXtermTheme, type ThemeMode } from "../types/terminalThemes";
+import { readMigratedStorageItem } from "./storageMigration";
 
-const THEME_MODE_KEY = "ah.themeMode";
-const TERMINAL_FORCE_DARK_KEY = "ah.terminalForceDark";
+export const THEME_MODE_KEY = "lockbay.themeMode";
+export const LEGACY_THEME_MODE_KEY = "ah.themeMode";
+export const TERMINAL_FORCE_DARK_KEY = "lockbay.terminalForceDark";
+export const LEGACY_TERMINAL_FORCE_DARK_KEY = "ah.terminalForceDark";
 const MEDIA_DARK_QUERY = "(prefers-color-scheme: dark)";
 
 function readStoredThemeMode(): ThemeMode {
-  try {
-    const raw = window.localStorage.getItem(THEME_MODE_KEY);
-    if (raw === "dark" || raw === "light" || raw === "system") return raw;
-  } catch {
-    // 忽略受限环境下的存储读取异常
-  }
+  const storage = typeof window !== "undefined" ? window.localStorage : null;
+  const raw = readMigratedStorageItem(storage, THEME_MODE_KEY, LEGACY_THEME_MODE_KEY);
+  if (raw === "dark" || raw === "light" || raw === "system") return raw;
   return "dark";
 }
 
 function readStoredForceDark(): boolean {
-  try {
-    return window.localStorage.getItem(TERMINAL_FORCE_DARK_KEY) === "true";
-  } catch {
-    return false;
-  }
+  const storage = typeof window !== "undefined" ? window.localStorage : null;
+  return (
+    readMigratedStorageItem(storage, TERMINAL_FORCE_DARK_KEY, LEGACY_TERMINAL_FORCE_DARK_KEY) ===
+    "true"
+  );
 }
 
 function getSystemDarkMatch(): boolean {

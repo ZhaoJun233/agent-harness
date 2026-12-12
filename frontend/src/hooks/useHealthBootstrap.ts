@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type HarnessApiClient } from "../services/apiClient";
 import {
   type InitialSidecarState,
+  isAwaitingShellAuthToken,
   readExpectedParentPid,
   readInitialSidecarState,
 } from "../services/apiErrors";
@@ -132,27 +133,41 @@ export function useHealthBootstrap(
       }, 800);
     };
 
+    const handleHealth = (health: HealthResponse): void => {
+      const mismatch = validateHealthOwnership(health, readExpectedParentPid());
+      if (mismatch) {
+        failOwnership(mismatch);
+        return;
+      }
+      if (isAwaitingShellAuthToken()) {
+        throw new ApiError(0, "NETWORK_ERROR", "正在等待桌面壳同步控制面令牌...");
+      }
+      onReadyRef.current(health);
+      setBootPhase("ready");
+    };
+
     const probe = async (): Promise<void> => {
+      const failure = readInitialSidecarState();
+      if (failure?.terminated && isAwaitingShellAuthToken()) {
+        failOwnership(failure.message);
+        return;
+      }
       activeController?.abort();
       activeController = new AbortController();
       try {
         const health = await api.checkHealth(activeController.signal);
-        if (cancelled) return;
-        const mismatch = validateHealthOwnership(health, readExpectedParentPid());
-        if (mismatch) {
-          failOwnership(mismatch);
-          return;
-        }
-        onReadyRef.current(health);
-        setBootPhase("ready");
+        if (!cancelled) handleHealth(health);
       } catch (err) {
         handleProbeError(err);
       }
     };
 
+    const onAuthReady = (): void => setProbeNonce((prev) => prev + 1);
+    window.addEventListener("lockbay-auth-ready", onAuthReady);
     void probe();
     return () => {
       cancelled = true;
+      window.removeEventListener("lockbay-auth-ready", onAuthReady);
       activeController?.abort();
       if (timer !== null) window.clearTimeout(timer);
     };

@@ -1,6 +1,9 @@
 mod architecture;
 mod budgets;
+mod contracts;
 mod gates;
+mod parity;
+mod shell;
 
 use std::{env, error::Error, path::Path, process::ExitCode};
 
@@ -14,24 +17,22 @@ fn run() -> Result {
     match args.as_slice() {
         [cmd] if cmd == "arch" => {
             architecture::check(root)?;
-            budgets::check(root)
+            budgets::check(root)?;
+            shell::check(root)?;
+            contracts::check(root)
         }
         [cmd] if cmd == "tier1" => gates::tier1(root),
-        [cmd] if cmd == "tier2" => gates::run(
-            root,
-            "uv",
-            &[
-                "run",
-                "--frozen",
-                "--project",
-                "backend",
-                "python",
-                "scripts/verify.py",
-            ],
-        ),
+        [cmd] if cmd == "tier2" => gates::tier2(root),
         [cmd] if cmd == "rust-checks" => gates::rust_checks(root),
         [cmd] if cmd == "tools" => gates::tools(root),
-        _ => Err("usage: cargo xtask <arch | tier1 | tier2 | rust-checks | tools>".into()),
+        [cmd] if cmd == "stage-binaries" => gates::stage_binaries(root, false),
+        [cmd, flag] if cmd == "stage-binaries" && flag == "--release" => {
+            gates::stage_binaries(root, true)
+        }
+        _ => Err(
+            "usage: cargo xtask <arch | tier1 | tier2 | rust-checks | tools | stage-binaries [--release]>"
+                .into(),
+        ),
     }
 }
 

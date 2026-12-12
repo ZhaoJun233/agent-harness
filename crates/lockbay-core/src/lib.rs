@@ -10,6 +10,7 @@ mod path;
 mod policy;
 mod policy_parse;
 mod policy_shell;
+mod secret;
 mod terminal_line;
 mod terminal_policy;
 
@@ -20,5 +21,6 @@ pub use path::{
     ConfinedRelPath, PathError, content_etag, git_sensitive_name, private_env, sensitive_name,
 };
 pub use policy::is_catastrophic_command;
+pub use secret::RedactedSecret;
 pub use terminal_line::{Line, TerminalLine};
 pub use terminal_policy::{CommandRisk, review_command};

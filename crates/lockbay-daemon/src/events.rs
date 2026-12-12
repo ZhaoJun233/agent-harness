@@ -18,14 +18,29 @@ use tokio::sync::broadcast;
 #[derive(Deserialize)]
 pub(super) struct Owner {
     pub(super) parent_pid: Option<String>,
+    pub(super) ticket: Option<String>,
 }
 
-pub(super) fn trusted(headers: &HeaderMap, owner: &Owner, app: &App) -> bool {
-    headers
+/// 统一校验 WebSocket 握手：先校验受信任 Origin 与 parent_pid，再校验并单次消费短时票据。
+pub(super) fn verify_ws(headers: &HeaderMap, owner: &Owner, app: &App) -> Result<(), ApiError> {
+    let origin_ok = headers
         .get(header::ORIGIN)
         .and_then(|h| h.to_str().ok())
-        .is_some_and(|s| security::ORIGINS.contains(&s))
-        && security::pid_matches(owner.parent_pid.as_deref(), app.parent_pid) == Ok(true)
+        .is_some_and(|s| security::allowed_origins(app.allow_dev_origin).contains(&s));
+    let pid_ok = security::pid_matches(owner.parent_pid.as_deref(), app.parent_pid) == Ok(true);
+    if !origin_ok || !pid_ok || *app.stopping.borrow() {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "WebSocket policy violation",
+        ));
+    }
+    if !app.auth.consume_ws_ticket(owner.ticket.as_deref()) {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "Missing or invalid WebSocket ticket",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) async fn upgrade(
@@ -34,12 +49,7 @@ pub(super) async fn upgrade(
     Query(q): Query<Owner>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, ApiError> {
-    if !trusted(&headers, &q, &app) || *app.stopping.borrow() {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "WebSocket policy violation",
-        ));
-    }
+    verify_ws(&headers, &q, &app)?;
     let rx = app.events.subscribe();
     let done = app.stopping.subscribe();
     Ok(ws.on_upgrade(move |socket| stream(socket, rx, done)))

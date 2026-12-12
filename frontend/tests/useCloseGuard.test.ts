@@ -1,12 +1,60 @@
 import { describe, expect, it, vi } from "vitest";
-import { runForceCloseFlow, shouldInterceptCloseRequest } from "../src/hooks/useCloseGuard";
+import {
+  runForceCloseFlow,
+  runWindowOnlyCloseFlow,
+  shouldInterceptCloseRequest,
+} from "../src/hooks/useCloseGuard";
 
 describe("useCloseGuard helpers", () => {
-  it("intercepts close when active or force-closing unless disposed", () => {
+  it("intercepts close when active, dirty, or force-closing unless disposed", () => {
     expect(shouldInterceptCloseRequest(false, true, false)).toBe(true);
     expect(shouldInterceptCloseRequest(false, false, true)).toBe(true);
-    expect(shouldInterceptCloseRequest(false, false, false)).toBe(false);
-    expect(shouldInterceptCloseRequest(true, true, true)).toBe(false);
+    expect(shouldInterceptCloseRequest(false, false, false, 2)).toBe(true);
+    expect(shouldInterceptCloseRequest(false, false, false, 0)).toBe(false);
+    expect(shouldInterceptCloseRequest(true, true, true, 2)).toBe(false);
+  });
+
+  it("hides window and resets modal/busy state for tray-resident window-only close", async () => {
+    let busy = false;
+    const hideWindow = vi.fn(async () => {});
+    const onResetModal = vi.fn();
+
+    const ok = await runWindowOnlyCloseFlow({
+      isBusy: () => busy,
+      setBusy: (next) => {
+        busy = next;
+      },
+      hideWindow,
+      onResetModal,
+    });
+
+    expect(ok).toBe(true);
+    expect(hideWindow).toHaveBeenCalledTimes(1);
+    expect(onResetModal).toHaveBeenCalledTimes(1);
+    expect(busy).toBe(false);
+  });
+
+  it("reports error and keeps modal open when hideWindow fails", async () => {
+    let busy = false;
+    const onError = vi.fn();
+    const onResetModal = vi.fn();
+
+    const ok = await runWindowOnlyCloseFlow({
+      isBusy: () => busy,
+      setBusy: (next) => {
+        busy = next;
+      },
+      hideWindow: async () => {
+        throw new Error("hide failed");
+      },
+      onError,
+      onResetModal,
+    });
+
+    expect(ok).toBe(false);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onResetModal).not.toHaveBeenCalled();
+    expect(busy).toBe(false);
   });
 
   it("prevents concurrent re-entrant force close calls", async () => {

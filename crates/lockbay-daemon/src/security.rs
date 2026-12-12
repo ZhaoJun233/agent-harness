@@ -1,3 +1,4 @@
+use crate::auth::AuthState;
 use axum::{
     Json,
     extract::Request,
@@ -9,6 +10,12 @@ use lockbay_runtime::RegistryError;
 use serde::Serialize;
 use tower_http::cors::CorsLayer;
 
+pub(super) const TAURI_ORIGINS: [&str; 3] = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
+
 pub(super) const ORIGINS: [&str; 5] = [
     "tauri://localhost",
     "http://tauri.localhost",
@@ -16,6 +23,14 @@ pub(super) const ORIGINS: [&str; 5] = [
     "http://127.0.0.1:5173",
     "http://localhost:5173",
 ];
+
+pub(super) fn allowed_origins(allow_dev_origin: bool) -> &'static [&'static str] {
+    if allow_dev_origin {
+        &ORIGINS
+    } else {
+        &TAURI_ORIGINS
+    }
+}
 
 #[derive(Serialize)]
 struct ErrorBody {
@@ -28,6 +43,7 @@ pub(super) struct ApiError(StatusCode, ErrorBody);
 impl ApiError {
     pub(super) fn new(status: StatusCode, message: impl Into<String>) -> Self {
         let code = match status {
+            StatusCode::UNAUTHORIZED => "UNAUTHORIZED",
             StatusCode::FORBIDDEN => "FORBIDDEN",
             StatusCode::NOT_FOUND => "NOT_FOUND",
             StatusCode::CONFLICT => "CONFLICT",
@@ -108,18 +124,39 @@ pub(super) fn pid_matches(raw: Option<&str>, actual: Option<u32>) -> Result<bool
     }
 }
 
-pub(super) fn desktop(headers: &HeaderMap, actual: Option<u32>) -> Result<(), ApiError> {
-    if headers
-        .get("x-harness-client")
-        .is_none_or(|h| h != "desktop-ui")
-    {
+/// 优先读取 X-Lockbay-Client，兼容过渡期旧头 X-Harness-Client。
+pub(super) fn client_header(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get("x-lockbay-client")
+        .or_else(|| headers.get("x-harness-client"))
+        .and_then(|h| h.to_str().ok())
+}
+
+pub(super) fn bearer(headers: &HeaderMap, auth: &AuthState) -> Result<(), ApiError> {
+    if auth.verify_bearer(headers) {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "Missing or invalid Authorization Bearer token",
+    ))
+}
+
+pub(super) fn desktop(
+    headers: &HeaderMap,
+    actual: Option<u32>,
+    auth: &AuthState,
+) -> Result<(), ApiError> {
+    bearer(headers, auth)?;
+    if client_header(headers) != Some("desktop-ui") {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "Missing or invalid X-Harness-Client header",
         ));
     }
     let raw = headers
-        .get("x-harness-parent-pid")
+        .get("x-lockbay-parent-pid")
+        .or_else(|| headers.get("x-harness-parent-pid"))
         .map(|h| h.to_str().unwrap_or("invalid"));
     match pid_matches(raw, actual) {
         Ok(true) => Ok(()),
@@ -147,9 +184,13 @@ pub(super) async fn local_host(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-pub(super) fn cors() -> CorsLayer {
+pub(super) fn cors(allow_dev_origin: bool) -> CorsLayer {
+    let origins: Vec<HeaderValue> = allowed_origins(allow_dev_origin)
+        .iter()
+        .map(|o| HeaderValue::from_static(o))
+        .collect();
     CorsLayer::new()
-        .allow_origin(ORIGINS.map(HeaderValue::from_static))
+        .allow_origin(origins)
         .allow_credentials(true)
         .allow_methods([
             Method::GET,
@@ -161,7 +202,10 @@ pub(super) fn cors() -> CorsLayer {
             Method::OPTIONS,
         ])
         .allow_headers([
+            header::AUTHORIZATION,
             header::CONTENT_TYPE,
+            header::HeaderName::from_static("x-lockbay-client"),
+            header::HeaderName::from_static("x-lockbay-parent-pid"),
             header::HeaderName::from_static("x-harness-client"),
             header::HeaderName::from_static("x-harness-parent-pid"),
         ])

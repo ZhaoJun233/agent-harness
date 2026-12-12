@@ -1,7 +1,7 @@
 use crate::{
     api::App,
     manual::{id, notifier},
-    security::ApiError,
+    security::{self, ApiError},
     task_request::non_blank_str,
 };
 use axum::{
@@ -30,10 +30,9 @@ pub(super) async fn check(
     headers: HeaderMap,
     body: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<CheckResult>, ApiError> {
+    security::bearer(&headers, &app.auth)?;
     if !matches!(
-        headers
-            .get("x-harness-client")
-            .and_then(|v| v.to_str().ok()),
+        security::client_header(&headers),
         Some("cli-hook" | "desktop-ui")
     ) {
         return Err(ApiError::new(

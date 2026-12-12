@@ -6,6 +6,7 @@ import {
   type LocalPortCandidate,
   type PreviewSessionInfo,
 } from "../types/designMode";
+import { readMigratedStorageItem } from "./storageMigration";
 
 export type PreviewApi = Pick<
   HarnessApiClient,
@@ -100,12 +101,14 @@ export const CLEARED_SESSION_PATCH: Partial<PreviewRuntimeState> = {
   error: null,
 };
 
-const RECENT_URLS_KEY = "ah.previewUrls.v1";
+export const RECENT_URLS_KEY = "lockbay.previewUrls.v1";
+export const LEGACY_RECENT_URLS_KEY = "ah.previewUrls.v1";
 const MAX_RECENT_URLS = 6;
 
 export function readRecentPreviewUrls(): readonly string[] {
   try {
-    const raw = window.localStorage.getItem(RECENT_URLS_KEY);
+    const storage = typeof window !== "undefined" ? window.localStorage : null;
+    const raw = readMigratedStorageItem(storage, RECENT_URLS_KEY, LEGACY_RECENT_URLS_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];

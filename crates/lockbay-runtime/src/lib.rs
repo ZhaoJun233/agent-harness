@@ -17,4 +17,4 @@ pub use artifacts::ArtifactError;
 pub use registry::{Change, Directory, Mutation, Registry, RegistryError};
 pub use session::WorkspaceAccess;
 pub use slots::{AgentSlot, Agents};
-pub use wire::{Closed, Health, Snapshot, WorkspaceInfo};
+pub use wire::{Closed, CompatApp, Health, Snapshot, WorkspaceInfo};

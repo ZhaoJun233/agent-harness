@@ -1,4 +1,4 @@
-"""跨平台开发启动器：端口预检、Sidecar 占位、并行拉起服务与信号树清理。"""
+"""跨平台开发启动器：端口预检、Tauri 占位、纯 Rust lockbayd 鉴权引导与信号树清理。"""
 
 from __future__ import annotations
 
@@ -17,14 +17,12 @@ from types import ModuleType
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from core.win_job import WinJobObject
+    from win_job import WinJobObject
 
 
 @functools.cache
 def _load_sibling(name: str) -> ModuleType:
     path = Path(__file__).resolve().parent / f"{name}.py"
-    if name == "win_job":
-        path = path.parent.parent / "backend" / "core" / "win_job.py"
     spec = importlib.util.spec_from_file_location(f"_dev_{name}", path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
@@ -68,17 +66,16 @@ def _create_win_job() -> WinJobObject:
 
 __all__ = (
     "parse_host_triple",
-    "ensure_sidecar_placeholder",
+    "ensure_binary_placeholders",
     "_attach_win_job",
     "_is_backend_healthy",
 )
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-BACKEND_DIR = REPO_ROOT / "backend"
 FRONTEND_DIR = REPO_ROOT / "frontend"
 BINARIES_DIR = REPO_ROOT / "src-tauri" / "binaries"
-SIDECAR_BASENAME = "agent-harness-backend"
+EXTERNAL_BIN_NAMES = ("lockbayd", "lockbay")
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_BACKEND_PORT = 18420
 FRONTEND_PORT = 5173
@@ -93,15 +90,18 @@ def parse_host_triple(rustc_stdout: str) -> str:
     return fn(rustc_stdout)
 
 
-def ensure_sidecar_placeholder(binaries_dir: Path, triple: str) -> Path:
+def ensure_binary_placeholders(binaries_dir: Path, triple: str) -> list[Path]:
     binaries_dir.mkdir(parents=True, exist_ok=True)
     suffix = ".exe" if "windows" in triple.lower() else ""
-    target = binaries_dir / f"{SIDECAR_BASENAME}-{triple}{suffix}"
-    if not target.exists():
-        target.write_bytes(b"")
-        if os.name != "nt":
-            target.chmod(0o755)
-    return target
+    targets: list[Path] = []
+    for basename in EXTERNAL_BIN_NAMES:
+        target = binaries_dir / f"{basename}-{triple}{suffix}"
+        if not target.exists():
+            target.write_bytes(b"")
+            if os.name != "nt":
+                target.chmod(0o755)
+        targets.append(target)
+    return targets
 
 
 def _build_env() -> dict[str, str]:
@@ -173,54 +173,48 @@ async def _prepare_dev_env(args: argparse.Namespace) -> dict[str, str]:
             raise RuntimeError(f"{name} port {host_chk}:{port_num} is already in use")
     if not args.web_only:
         await asyncio.to_thread(
-            ensure_sidecar_placeholder, BINARIES_DIR, await _detect_host_triple(env)
+            ensure_binary_placeholders, BINARIES_DIR, await _detect_host_triple(env)
         )
     return env
 
 
 async def _run_dev(args: argparse.Namespace) -> int:
     env = await _prepare_dev_env(args)
-    if args.rust_backend:
-        build = cast(
-            Callable[[str, Path, dict[str, str]], Awaitable[str]],
-            _load_sibling("dev_rust").build_daemon,
-        )
-        be_cmd = [await build(_resolve_bin("cargo", env), REPO_ROOT, env), "--compat-no-auth"]
-    else:
-        be_cmd = [sys.executable, str(BACKEND_DIR / "main.py")]
-    owner = "--ephemeral-parent-pid" if args.rust_backend else "--parent-pid"
-    be_cmd.extend(
-        [
-            "--host",
-            args.host,
-            "--port",
-            str(args.port),
-            owner,
-            str(os.getpid()),
-            "--allow-dev-origin",
-        ]
+    rust_mod = _load_sibling("dev_rust")
+    build_cmd = cast(
+        Callable[[argparse.Namespace, dict[str, str], Path, str], Awaitable[list[str]]],
+        rust_mod.build_backend_cmd,
     )
-    if args.workspace:
-        be_cmd.extend(["--workspace", args.workspace])
-    fe_env = {**env, "VITE_HARNESS_API_URL": f"http://{args.host}:{args.port}"}
+    cargo_bin = _resolve_bin("cargo", env)
+    be_cmd = await build_cmd(args, env, REPO_ROOT, cargo_bin)
+    api_url = f"http://{args.host}:{args.port}"
+    fe_env = {**env, "VITE_LOCKBAY_API_URL": api_url, "VITE_HARNESS_API_URL": api_url}
     managed: list[tuple[asyncio.subprocess.Process, WinJobObject | None]] = []
     loop, task = asyncio.get_running_loop(), asyncio.current_task()
     if os.name != "nt" and task is not None:
         with suppress(NotImplementedError):
             loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
-        managed.append(await _spawn(be_cmd, REPO_ROOT, env))
+        prev_token = (
+            None
+            if args.compat_no_auth
+            else await asyncio.to_thread(rust_mod.read_current_token, env)
+        )
+        be_proc, be_job = await _spawn(be_cmd, REPO_ROOT, env)
+        managed.append((be_proc, be_job))
+        if not args.compat_no_auth:
+            check_healthy = functools.partial(_is_backend_healthy, args.host, args.port)
+            await rust_mod.inject_dev_token(be_proc, env, fe_env, check_healthy, prev_token)
         managed.append(await _spawn([_resolve_bin("pnpm", env), "dev"], FRONTEND_DIR, fe_env))
         await _wait_for_ports([p for p, _ in managed], args.host, args.port)
-        print(f"[OK] Backend http://{args.host}:{args.port} & Frontend ready.", flush=True)
+        mode = "compat-no-auth" if args.compat_no_auth else "bearer-auth (Vite memory token)"
+        print(f"[OK] Lockbay {api_url} & Frontend :{FRONTEND_PORT} ready [{mode}].", flush=True)
         if not args.web_only:
             tauri_bin = shutil.which("tauri", path=env.get("PATH"))
-            t_cmd = [tauri_bin] if tauri_bin else [_resolve_bin("cargo", env), "tauri"]
-            t_cmd.append("dev")
-            managed.append(await _spawn(t_cmd, REPO_ROOT, env))
+            t_cmd = [tauri_bin] if tauri_bin else [cargo_bin, "tauri"]
+            managed.append(await _spawn([*t_cmd, "dev"], REPO_ROOT, env))
         done, pending = await asyncio.wait(
-            [asyncio.create_task(p.wait()) for p, _ in managed],
-            return_when=asyncio.FIRST_COMPLETED,
+            [asyncio.create_task(p.wait()) for p, _ in managed], return_when=asyncio.FIRST_COMPLETED
         )
         for pending_task in pending:
             pending_task.cancel()
@@ -234,9 +228,9 @@ async def _run_dev(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Start Agent Harness dev environment")
-    parser.add_argument("--web-only", action="store_true", help="Run without Tauri")
-    parser.add_argument("--rust-backend", action="store_true", help="Use experimental lockbayd")
+    parser = argparse.ArgumentParser(description="Start Lockbay dev environment (pure Rust)")
+    parser.add_argument("--web-only", action="store_true", help="Run without Tauri desktop shell")
+    parser.add_argument("--compat-no-auth", action="store_true", help="Disable auth in lockbayd")
     parser.add_argument("--workspace", default=None, help="Initial workspace path")
     parser.add_argument("--host", choices=(DEFAULT_HOST, "localhost"), default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_BACKEND_PORT)

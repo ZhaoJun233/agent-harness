@@ -1,5 +1,6 @@
 mod api;
 mod artifacts;
+mod auth;
 mod discovery;
 mod edit_request;
 mod events;
@@ -12,6 +13,7 @@ mod security;
 mod task_request;
 mod tasks;
 mod terminal;
+mod token_acl;
 mod watchdog;
 
 use clap::Parser;
@@ -26,17 +28,14 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(
-    version,
-    about = "Lockbay local runtime (Phase 1a development transport)"
-)]
+#[command(version, about = "Lockbay local daemon runtime")]
 struct Options {
-    #[arg(long, default_value = "127.0.0.1", value_parser = ["127.0.0.1", "localhost"])]
-    host: String,
-    #[arg(long, default_value_t = 18420)]
-    port: u16,
-    #[arg(long, default_value = ".")]
-    workspace: PathBuf,
+    #[arg(long, value_parser = ["127.0.0.1", "localhost"])]
+    host: Option<String>,
+    #[arg(long)]
+    port: Option<u16>,
+    #[arg(long)]
+    workspace: Option<PathBuf>,
     #[arg(long)]
     data_dir: Option<PathBuf>,
     #[arg(long)]
@@ -49,8 +48,39 @@ struct Options {
     print_schema: bool,
 }
 
+/// 环境变量优先读取 LOCKBAY_*，未设置时回退到过渡期旧变量 HARNESS_*。
+fn env_prefer(primary: &str, legacy: &str) -> Option<String> {
+    env::var(primary)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| env::var(legacy).ok().filter(|v| !v.trim().is_empty()))
+}
+
+fn resolve_host(explicit: Option<String>) -> Result<String, Box<dyn Error>> {
+    let host = explicit
+        .or_else(|| env_prefer("LOCKBAY_HOST", "HARNESS_HOST"))
+        .unwrap_or_else(|| "127.0.0.1".into());
+    if matches!(host.as_str(), "127.0.0.1" | "localhost") {
+        Ok(host)
+    } else {
+        Err(format!("invalid loopback host: {host}").into())
+    }
+}
+
+fn resolve_port(explicit: Option<u16>) -> Result<u16, Box<dyn Error>> {
+    if let Some(port) = explicit {
+        return Ok(port);
+    }
+    if let Some(raw) = env_prefer("LOCKBAY_PORT", "HARNESS_PORT") {
+        return Ok(raw.parse::<u16>()?);
+    }
+    Ok(18420)
+}
+
 fn directories(explicit: Option<PathBuf>) -> io::Result<(PathBuf, Option<PathBuf>)> {
-    if let Some(data) = explicit {
+    if let Some(data) =
+        explicit.or_else(|| env_prefer("LOCKBAY_DATA_DIR", "HARNESS_DATA_DIR").map(PathBuf::from))
+    {
         return Ok((data, None));
     }
     let home = env::home_dir()
@@ -82,67 +112,88 @@ fn main() -> Result<(), Box<dyn Error>> {
         .build()?
         .block_on(serve())
 }
+
+fn print_schemas() -> Result<(), Box<dyn Error>> {
+    let generator = schemars::generate::SchemaSettings::draft2020_12()
+        .for_serialize()
+        .into_generator();
+    let schemas = serde_json::json!({
+        "health": generator.clone().into_root_schema_for::<lockbay_runtime::Health>(),
+        "ws_ticket": generator.clone().into_root_schema_for::<auth::WsTicket>(),
+        "snapshot": generator.clone().into_root_schema_for::<lockbay_runtime::Snapshot>(),
+        "agents": generator.clone().into_root_schema_for::<lockbay_runtime::Agents>(),
+        "close": generator.clone().into_root_schema_for::<lockbay_runtime::Closed>(),
+        "listing": generator.clone().into_root_schema_for::<lockbay_runtime::files::Listing>(),
+        "preview": generator.clone().into_root_schema_for::<lockbay_runtime::files::Preview>(),
+        "written": generator.clone().into_root_schema_for::<lockbay_runtime::files::Written>(),
+        "diff": generator.clone().into_root_schema_for::<lockbay_runtime::worktrees::Diff>(),
+        "merged": generator.clone().into_root_schema_for::<lockbay_runtime::worktrees::Merged>(),
+        "removed": generator.clone().into_root_schema_for::<lockbay_runtime::worktrees::Removed>(),
+        "task": generator.clone().into_root_schema_for::<lockbay_runtime::tasks::TaskSpec>(),
+        "deleted_task": generator.clone().into_root_schema_for::<lockbay_runtime::tasks::DeletedTask>(),
+        "task_log": generator.clone().into_root_schema_for::<lockbay_runtime::tasks::TaskLog>(),
+        "browse": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::Browse>(),
+        "preset": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::Preset>(),
+        "cdp_status": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::BrowserStatus>(),
+        "ports": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::PortList>(),
+        "preview_session": generator.clone().into_root_schema_for::<lockbay_runtime::preview::SessionInfo>(),
+        "closed_session": generator.clone().into_root_schema_for::<lockbay_runtime::preview::ClosedSession>(),
+        "design_note": generator.clone().into_root_schema_for::<lockbay_runtime::preview::DesignNote>(),
+        "new_session": schemars::schema_for!(lockbay_runtime::preview::CreateSession),
+        "new_note": schemars::schema_for!(lockbay_runtime::preview::NoteRequest),
+        "killed": generator.clone().into_root_schema_for::<lockbay_runtime::manual::Killed>(),
+        "approval": generator.clone().into_root_schema_for::<lockbay_runtime::manual::Approval>(),
+        "schedule_state": generator.clone().into_root_schema_for::<lockbay_runtime::manual::ScheduleState>(),
+        "schedule_config": schemars::schema_for!(lockbay_runtime::manual::ScheduleConfig),
+        "policy_check": generator.into_root_schema_for::<lockbay_runtime::manual::CheckResult>(),
+        "start": schemars::schema_for!(lockbay_runtime::manual::Start),
+        "decision": schemars::schema_for!(lockbay_runtime::manual::Decision),
+        "terminal_frame": schemars::schema_for!(terminal::Frame)
+    });
+    serde_json::to_writer_pretty(io::stdout().lock(), &schemas)?;
+    Ok(())
+}
+
 async fn serve() -> Result<(), Box<dyn Error>> {
     let opts = Options::parse();
     if opts.print_schema {
-        let generator = schemars::generate::SchemaSettings::draft2020_12()
-            .for_serialize()
-            .into_generator();
-        let schemas = serde_json::json!({
-            "health": generator.clone().into_root_schema_for::<lockbay_runtime::Health>(),
-            "snapshot": generator.clone().into_root_schema_for::<lockbay_runtime::Snapshot>(),
-            "agents": generator.clone().into_root_schema_for::<lockbay_runtime::Agents>(),
-            "close": generator.clone().into_root_schema_for::<lockbay_runtime::Closed>(),
-            "listing": generator.clone().into_root_schema_for::<lockbay_runtime::files::Listing>(),
-            "preview": generator.clone().into_root_schema_for::<lockbay_runtime::files::Preview>(),
-            "written": generator.clone().into_root_schema_for::<lockbay_runtime::files::Written>(),
-            "diff": generator.clone().into_root_schema_for::<lockbay_runtime::worktrees::Diff>(),
-            "merged": generator.clone().into_root_schema_for::<lockbay_runtime::worktrees::Merged>(),
-            "removed": generator.clone().into_root_schema_for::<lockbay_runtime::worktrees::Removed>(),
-            "task": generator.clone().into_root_schema_for::<lockbay_runtime::tasks::TaskSpec>(),
-            "deleted_task": generator.clone().into_root_schema_for::<lockbay_runtime::tasks::DeletedTask>(),
-            "task_log": generator.clone().into_root_schema_for::<lockbay_runtime::tasks::TaskLog>(),
-            "browse": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::Browse>(),
-            "preset": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::Preset>(),
-            "cdp_status": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::BrowserStatus>(),
-            "ports": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::PortList>(),
-            "preview_session": generator.clone().into_root_schema_for::<lockbay_runtime::preview::SessionInfo>(),
-            "closed_session": generator.clone().into_root_schema_for::<lockbay_runtime::preview::ClosedSession>(),
-            "design_note": generator.clone().into_root_schema_for::<lockbay_runtime::preview::DesignNote>(),
-            "new_session": schemars::schema_for!(lockbay_runtime::preview::CreateSession),
-            "new_note": schemars::schema_for!(lockbay_runtime::preview::NoteRequest),
-            "killed": generator.clone().into_root_schema_for::<lockbay_runtime::manual::Killed>(),
-            "approval": generator.clone().into_root_schema_for::<lockbay_runtime::manual::Approval>(),
-            "schedule_state": generator.clone().into_root_schema_for::<lockbay_runtime::manual::ScheduleState>(),
-            "schedule_config": schemars::schema_for!(lockbay_runtime::manual::ScheduleConfig),
-            "policy_check": generator.into_root_schema_for::<lockbay_runtime::manual::CheckResult>(),
-            "start": schemars::schema_for!(lockbay_runtime::manual::Start),
-            "decision": schemars::schema_for!(lockbay_runtime::manual::Decision),
-            "terminal_frame": schemars::schema_for!(terminal::Frame)
-        });
-        serde_json::to_writer_pretty(io::stdout().lock(), &schemas)?;
-        return Ok(());
+        return print_schemas();
     }
-    if !opts.compat_no_auth || !opts.allow_dev_origin {
-        return Err("Phase 1a requires both --allow-dev-origin and --compat-no-auth; authenticated service is not enabled".into());
-    }
+    let _host = resolve_host(opts.host)?;
+    let port = resolve_port(opts.port)?;
+    let workspace = opts
+        .workspace
+        .or_else(|| env_prefer("LOCKBAY_WORKSPACE", "HARNESS_WORKSPACE").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
     let parent = opts.ephemeral_parent_pid.map(NonZeroU32::get);
     let watch = watchdog::Parent::open(parent)?;
-    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, opts.port)).await?;
     let (data, legacy) = directories(opts.data_dir)?;
+    // 先由 lockbay-store 抢占 <data_dir>/daemon.lock 单实例锁，再轮换落盘 daemon.token，
+    // 最后绑定监听端口，确保端口就绪时磁盘令牌必然已是本实例最新令牌。
     let registry = Registry::start(
-        &opts.workspace,
+        &workspace,
         Directory {
             data: &data,
             legacy: legacy.as_deref(),
         },
-    )?;
+    )
+    .map_err(|err| io::Error::other(err.to_string()))?;
+    let auth = auth::AuthState::init(&data, opts.compat_no_auth)?;
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let address = listener.local_addr()?;
     writeln!(
         io::stderr().lock(),
         "lockbayd listening on http://{address}"
     )?;
-    let (router, app) = api::router(registry, parent, address.port());
+    let (router, app) = api::router(
+        registry,
+        api::ServeConfig {
+            parent_pid: parent,
+            api_port: address.port(),
+            auth,
+            allow_dev_origin: opts.allow_dev_origin,
+        },
+    );
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             watch.shutdown().await;

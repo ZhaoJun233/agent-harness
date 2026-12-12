@@ -2,7 +2,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
-    io,
+    io::{self, Write},
     path::Path,
 };
 
@@ -34,13 +34,17 @@ pub struct RegistryDisk {
 impl RegistryDisk {
     pub fn open(data: &Path) -> Result<Self, StoreError> {
         fs::create_dir_all(data)?;
-        let lock = File::options()
+        let mut lock = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(data.join("daemon.lock"))?;
         lock.try_lock()?;
+        // 写入当前进程 PID 便于定位占用单实例锁的常驻守护进程。
+        let _ = lock.set_len(0);
+        let _ = writeln!(lock, "{}", std::process::id());
+        let _ = lock.flush();
         let connection = Connection::open(data.join("registry.db"))?;
         connection.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS registry (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL);")?;
         Ok(Self {

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Agent Harness",
+  "productName": "Lockbay",
   "version": "0.1.0",
   "identifier": "com.agentharness.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Agent Harness",
+        "title": "Lockbay",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
@@ -36,7 +36,8 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/agent-harness-backend"
+      "binaries/lockbayd",
+      "binaries/lockbay"
     ]
   }
 }

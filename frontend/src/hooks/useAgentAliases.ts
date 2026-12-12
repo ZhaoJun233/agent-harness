@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { readMigratedStorageItem } from "./storageMigration";
 
-const ALIAS_STORAGE_KEY = "ah.agentAliases.v1";
+export const ALIAS_STORAGE_KEY = "lockbay.agentAliases.v1";
+export const LEGACY_ALIAS_STORAGE_KEY = "ah.agentAliases.v1";
 export const MAX_AGENT_ALIAS_LENGTH = 32;
 
 type AliasStore = Readonly<Record<string, Readonly<Record<string, string>>>>;
@@ -19,7 +21,8 @@ function sanitizeRepoAliases(rawMap: unknown): Record<string, string> {
 
 function readAliasStore(): AliasStore {
   try {
-    const raw = window.localStorage.getItem(ALIAS_STORAGE_KEY);
+    const storage = typeof window !== "undefined" ? window.localStorage : null;
+    const raw = readMigratedStorageItem(storage, ALIAS_STORAGE_KEY, LEGACY_ALIAS_STORAGE_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {

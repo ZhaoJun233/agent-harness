@@ -125,12 +125,9 @@ export async function throwClassifiedResponseError(
 }
 
 export function hasHarnessFingerprint(raw: unknown): boolean {
-  return (
-    typeof raw === "object" &&
-    raw !== null &&
-    "app" in raw &&
-    (raw as { readonly app?: unknown }).app === "agent-harness"
-  );
+  if (typeof raw !== "object" || raw === null || !("app" in raw)) return false;
+  const app = (raw as { readonly app?: unknown }).app;
+  return app === "agent-harness" || app === "lockbay";
 }
 
 export function withTimeoutSignal(
@@ -152,10 +149,57 @@ export function withTimeoutSignal(
   return { signal: ctrl.signal, cleanup };
 }
 
+interface LockbayAuthGlobal {
+  readonly token?: string;
+  readonly managedByShell?: boolean;
+}
+
 interface TauriBootGlobals {
   readonly __HARNESS_EXPECTED_PARENT_PID__?: number;
   readonly __HARNESS_SIDECAR_ERROR__?: string;
   readonly __HARNESS_SIDECAR_TERMINATED__?: boolean;
+  readonly __LOCKBAY_AUTH__?: LockbayAuthGlobal;
+}
+
+// 仅驻留进程内存的运行时令牌容器，严禁写入 localStorage 或 sessionStorage。
+const runtimeAuthState: { token: string | null } = { token: null };
+
+/**
+ * 在浏览器开发态一次性消费 URL hash 中的引导令牌并立即清理地址栏，避免历史记录泄露。
+ */
+export function consumeDevBootstrapToken(): string | null {
+  if (typeof window === "undefined" || !window.location?.hash) return null;
+  const rawHash = window.location.hash.replace(/^#/, "");
+  const params = new URLSearchParams(rawHash);
+  const token = params.get("lockbay_token")?.trim() ?? "";
+  if (!token) return null;
+  runtimeAuthState.token = token;
+  params.delete("lockbay_token");
+  const nextHash = params.toString();
+  const nextUrl = `${window.location.pathname}${window.location.search}${nextHash ? `#${nextHash}` : ""}`;
+  try {
+    window.history.replaceState(null, "", nextUrl);
+  } catch {
+    // 忽略受限历史 API 环境异常
+  }
+  return token;
+}
+
+export function setRuntimeAuthToken(token: string | null): void {
+  const cleaned = token?.trim() ?? "";
+  runtimeAuthState.token = cleaned.length > 0 ? cleaned : null;
+}
+
+export function readRuntimeAuthToken(): string | null {
+  if (runtimeAuthState.token) return runtimeAuthState.token;
+  const fromHash = consumeDevBootstrapToken();
+  if (fromHash) return fromHash;
+  const injected = (globalThis as unknown as TauriBootGlobals).__LOCKBAY_AUTH__?.token;
+  if (typeof injected === "string") {
+    const trimmed = injected.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  return null;
 }
 
 export interface InitialSidecarState {
@@ -178,6 +222,12 @@ export function readInitialSidecarState(): InitialSidecarState | null {
   if (!msg) return null;
   const term = (globalThis as unknown as TauriBootGlobals).__HARNESS_SIDECAR_TERMINATED__;
   return { message: msg, terminated: term !== false };
+}
+
+/** 桌面壳托管拉起 lockbayd 期间，等待新轮换的控制面令牌注入内存后再发起业务请求。 */
+export function isAwaitingShellAuthToken(): boolean {
+  const auth = (globalThis as unknown as TauriBootGlobals).__LOCKBAY_AUTH__;
+  return auth?.managedByShell === true && readRuntimeAuthToken() === null;
 }
 
 export function isInstanceMismatchError(err: unknown): boolean {

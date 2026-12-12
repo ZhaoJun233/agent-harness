@@ -44,6 +44,7 @@ pub(super) fn upstream(h: &HeaderMap, p: &Proxy, ws: bool) -> HeaderMap {
         let n = k.as_str();
         if drop.contains(n)
             || n.starts_with("x-harness-")
+            || n.starts_with("x-lockbay-")
             || matches!(
                 n,
                 "host" | "content-length" | "accept-encoding" | "forwarded"

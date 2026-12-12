@@ -14,6 +14,7 @@ import {
   LAYOUT_PREFS_V1_KEY,
   LAYOUT_PREFS_V2_KEY,
   type LayoutPreferences,
+  LEGACY_LAYOUT_PREFS_V2_KEY,
   MAX_REPO_LAYOUT_ENTRIES,
   type PreviewFreeSize,
   type RepoLayoutPrefs,
@@ -171,28 +172,41 @@ export function migrateLayoutPrefsV1ToV2(
   });
 }
 
+function tryParseRecord(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as unknown;
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : null;
+}
+
+function saveMigratedV2(storage: Storage, prefs: LayoutPreferences): void {
+  try {
+    storage.setItem(LAYOUT_PREFS_V2_KEY, JSON.stringify(prefs));
+  } catch {
+    // 忽略受限存储异常
+  }
+}
+
 export function readLayoutPrefsFromStorage(
   storage: Storage | null,
   viewportWidth?: number,
 ): LayoutPreferences {
   if (!storage) return DEFAULT_LAYOUT_PREFS_V2;
   try {
-    const rawV2 = storage.getItem(LAYOUT_PREFS_V2_KEY);
-    const v2Obj = rawV2 ? (JSON.parse(rawV2) as unknown) : null;
-    if (v2Obj && typeof v2Obj === "object" && !Array.isArray(v2Obj)) {
-      return sanitizeRecordToV2(v2Obj as Record<string, unknown>);
+    const primaryV2 = tryParseRecord(storage.getItem(LAYOUT_PREFS_V2_KEY));
+    if (primaryV2) return sanitizeRecordToV2(primaryV2);
+    // 首次加载平滑迁移旧 ah.layoutPrefs.v2 -> lockbay.layoutPrefs.v2，保留用户分屏比例与仓级配置。
+    const legacyV2 = tryParseRecord(storage.getItem(LEGACY_LAYOUT_PREFS_V2_KEY));
+    if (legacyV2) {
+      const migrated = sanitizeRecordToV2(legacyV2);
+      saveMigratedV2(storage, migrated);
+      return migrated;
     }
-    const rawV1 = storage.getItem(LAYOUT_PREFS_V1_KEY);
-    const v1Obj = rawV1 ? (JSON.parse(rawV1) as unknown) : null;
-    if (!v1Obj || typeof v1Obj !== "object" || Array.isArray(v1Obj)) {
-      return DEFAULT_LAYOUT_PREFS_V2;
-    }
-    const migrated = migrateLayoutPrefsV1ToV2(v1Obj as Record<string, unknown>, viewportWidth);
-    try {
-      storage.setItem(LAYOUT_PREFS_V2_KEY, JSON.stringify(migrated));
-    } catch {
-      // 忽略受限存储异常
-    }
+    const v1Obj = tryParseRecord(storage.getItem(LAYOUT_PREFS_V1_KEY));
+    if (!v1Obj) return DEFAULT_LAYOUT_PREFS_V2;
+    const migrated = migrateLayoutPrefsV1ToV2(v1Obj, viewportWidth);
+    saveMigratedV2(storage, migrated);
     return migrated;
   } catch {
     return DEFAULT_LAYOUT_PREFS_V2;

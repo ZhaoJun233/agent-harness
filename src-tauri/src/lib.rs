@@ -1,34 +1,30 @@
-use std::sync::Mutex;
-use tauri::{Emitter, Manager};
-use tauri_plugin_shell::{
-    process::{CommandChild, CommandEvent},
-    ShellExt,
-};
+mod daemon_bootstrap;
 
-// 持有 CommandChild 与预期父 PID，退出/异常时向前端上报失败状态
+use daemon_bootstrap::{
+    attach_sidecar_logs, build_auth_init_script, emit_issue, ensure_backend_running,
+    escape_js_string, probe_daemon_listening, read_daemon_token, wait_for_daemon_token,
+    BootstrapResult, DEFAULT_DAEMON_PORT,
+};
+use std::{sync::Mutex, time::Duration};
+use tauri::{
+    menu::{MenuBuilder, MenuItemBuilder},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager,
+};
+use tauri_plugin_shell::process::CommandChild;
+
+// 持有后端引导状态、确认令牌、预期父 PID 与失败信息，供页面加载时同步给前端。
 #[allow(dead_code)]
 struct SidecarGuard {
     child: Mutex<Option<CommandChild>>,
+    confirmed_token: Mutex<Option<String>>,
     expected_parent_pid: Option<u32>,
+    managed_by_shell: bool,
     failure_reason: Mutex<Option<String>>,
     terminated: Mutex<bool>,
 }
 
-fn escape_js_string(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn record_sidecar_issue(app_handle: &tauri::AppHandle, reason: String, is_terminated: bool) {
+fn record_sidecar_issue(app_handle: &AppHandle, reason: String, is_terminated: bool) {
     if let Some(guard) = app_handle.try_state::<SidecarGuard>() {
         if let Ok(mut slot) = guard.failure_reason.lock() {
             if is_terminated || slot.is_none() {
@@ -39,100 +35,159 @@ fn record_sidecar_issue(app_handle: &tauri::AppHandle, reason: String, is_termin
             if let Ok(mut term) = guard.terminated.lock() {
                 *term = true;
             }
-        }
-    }
-    let event_name = if is_terminated {
-        "harness://sidecar-failed"
-    } else {
-        "harness://sidecar-error"
-    };
-    let _ = app_handle.emit(event_name, reason);
-}
-
-fn spawn_backend_sidecar(
-    app: &tauri::App, pid: u32,
-) -> Result<CommandChild, Box<dyn std::error::Error>> {
-    let parent_pid = pid.to_string();
-    let (mut rx, child) = app
-        .shell()
-        .sidecar("agent-harness-backend")?
-        .args([
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "18420",
-            "--parent-pid",
-            &parent_pid,
-        ])
-        .spawn()?;
-    let app_handle = app.handle().clone();
-    tauri::async_runtime::spawn(async move {
-        while let Some(event) = rx.recv().await {
-            match event {
-                CommandEvent::Stderr(line) => {
-                    eprintln!("[sidecar stderr] {}", String::from_utf8_lossy(&line));
-                }
-                CommandEvent::Error(err) => {
-                    eprintln!("[sidecar error] {err}");
-                    record_sidecar_issue(
-                        &app_handle,
-                        format!("本地后端输出通道异常：{err}"),
-                        false,
-                    );
-                }
-                CommandEvent::Terminated(payload) => {
-                    eprintln!("[sidecar terminated] {:?}", payload);
-                    let msg = format!(
-                        "本地后端引擎意外退出（code={:?}），可能已有另一个 Agent Harness 实例占用 18420 端口",
-                        payload.code
-                    );
-                    record_sidecar_issue(&app_handle, msg, true);
-                    break;
-                }
-                _ => {}
+            if let Some(window) = app_handle.get_webview_window("main") {
+                let _ = window.eval(issue_script(&reason, true));
             }
         }
+    }
+    emit_issue(app_handle, reason, is_terminated);
+}
+
+fn issue_script(reason: &str, terminated: bool) -> String {
+    let escaped = escape_js_string(reason);
+    format!(
+        "window.__HARNESS_SIDECAR_TERMINATED__ = {terminated}; window.__HARNESS_SIDECAR_ERROR__ = \"{escaped}\";"
+    )
+}
+
+fn listening_token() -> Option<String> {
+    probe_daemon_listening(DEFAULT_DAEMON_PORT)
+        .then(read_daemon_token)
+        .flatten()
+}
+
+fn publish_token(app: &AppHandle, token: String) {
+    let guard = app.state::<SidecarGuard>();
+    if let Ok(mut slot) = guard.confirmed_token.lock() {
+        *slot = Some(token.clone());
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let script = build_auth_init_script(Some(&token), guard.expected_parent_pid, true);
+        if window.eval(script).is_err() {
+            record_sidecar_issue(app, "无法向主窗口同步 lockbayd 控制面令牌".into(), true);
+        }
+    }
+}
+
+fn finish_bootstrap(app: &AppHandle, previous: Option<String>) {
+    let guard = app.state::<SidecarGuard>();
+    wait_for_daemon_token(
+        previous.as_deref(),
+        Duration::from_secs(5),
+        listening_token,
+        || guard.terminated.lock().map_or(true, |value| *value),
+        |token| match token {
+            Some(token) => publish_token(app, token),
+            None => continue_bootstrap(app.clone(), previous.clone()),
+        },
+    );
+}
+
+fn continue_bootstrap(app: AppHandle, previous: Option<String>) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = app.state::<SidecarGuard>();
+        wait_for_daemon_token(
+            previous.as_deref(),
+            Duration::from_secs(30),
+            listening_token,
+            || guard.terminated.lock().map_or(true, |value| *value),
+            |token| match token {
+                Some(token) => publish_token(&app, token),
+                None => record_sidecar_issue(
+                    &app,
+                    "等待 lockbayd 监听端口并轮换控制面令牌超时，请检查日志后重启桌面端".into(),
+                    true,
+                ),
+            },
+        );
     });
-    Ok(child)
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItemBuilder::with_id("show", "显示主窗口").build(app)?;
+    let quit_item = MenuItemBuilder::with_id("quit", "退出桌面端").build(app)?;
+    let menu = MenuBuilder::new(app)
+        .item(&show_item)
+        .separator()
+        .item(&quit_item)
+        .build()?;
+
+    let mut tray_builder = TrayIconBuilder::with_id("lockbay-tray")
+        .tooltip("Lockbay")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app_handle, event| match event.id().as_ref() {
+            "show" => show_main_window(app_handle),
+            "quit" => app_handle.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        tray_builder = tray_builder.icon(icon);
+    }
+    let _ = tray_builder.build(app)?;
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut builder = tauri::Builder::default().plugin(tauri_plugin_shell::init());
-    let expected_parent_pid = if !tauri::is_dev() {
-        let pid = std::process::id();
-        builder = builder.plugin(
-            tauri::plugin::Builder::<tauri::Wry, ()>::new("harness-init")
-                .js_init_script(format!("window.__HARNESS_EXPECTED_PARENT_PID__ = {pid};"))
+    let dev_token = tauri::is_dev().then(listening_token).flatten();
+    let initial_script = build_auth_init_script(dev_token.as_deref(), None, !tauri::is_dev());
+
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry, ()>::new("lockbay-init")
+                .js_init_script(initial_script)
                 .build(),
         );
-        Some(pid)
-    } else {
-        None
-    };
 
     builder
         .setup(move |app| {
-            let (child, expected_pid, init_error, init_terminated) =
-                if let Some(pid) = expected_parent_pid {
-                    match spawn_backend_sidecar(app, pid) {
-                        Ok(c) => (Some(c), Some(pid), None, false),
-                        Err(err) => (
-                            None,
-                            Some(pid),
-                            Some(format!("内置后端引擎无法启动：{err}")),
-                            true,
-                        ),
-                    }
-                } else {
-                    (None, None, None, false)
-                };
+            let boot = if tauri::is_dev() {
+                Ok(BootstrapResult {
+                    token: listening_token(),
+                    ..Default::default()
+                })
+            } else {
+                ensure_backend_running(app)
+            };
+            let (boot, error) = match boot {
+                Ok(boot) => (boot, None),
+                Err(error) => (BootstrapResult::default(), Some(error)),
+            };
             app.manage(SidecarGuard {
-                child: Mutex::new(child),
-                expected_parent_pid: expected_pid,
-                failure_reason: Mutex::new(init_error),
-                terminated: Mutex::new(init_terminated),
+                child: Mutex::new(boot.child),
+                confirmed_token: Mutex::new(boot.token),
+                expected_parent_pid: boot.expected_parent_pid,
+                managed_by_shell: boot.managed_by_shell || error.is_some(),
+                terminated: Mutex::new(error.is_some()),
+                failure_reason: Mutex::new(error),
             });
+            if let Some((rx, previous)) = boot.pending {
+                attach_sidecar_logs(app.handle().clone(), rx, record_sidecar_issue);
+                finish_bootstrap(app.handle(), previous);
+            }
+            // 托盘初始化失败时不阻断主窗口启动（兼容无托盘环境的 CI/Linux 会话）。
+            let _ = setup_tray(app);
             Ok(())
         })
         .on_page_load(|webview, payload| {
@@ -141,22 +196,23 @@ pub fn run() {
             }
             let app = webview.app_handle();
             let guard = app.state::<SidecarGuard>();
-            if let Some(pid) = guard.expected_parent_pid {
-                let _ = webview.eval(format!("window.__HARNESS_EXPECTED_PARENT_PID__ = {pid};"));
+            let mut token = guard.confirmed_token.lock().ok().and_then(|s| s.clone());
+            if token.is_none() && !guard.managed_by_shell {
+                token = listening_token();
             }
+            if token.is_some() || !guard.managed_by_shell {
+                let _ = webview.eval(build_auth_init_script(
+                    token.as_deref(),
+                    guard.expected_parent_pid,
+                    guard.managed_by_shell,
+                ));
+            }
+
             let reason_opt = guard.failure_reason.lock().ok().and_then(|s| s.clone());
             let is_terminated = guard.terminated.lock().map(|t| *t).unwrap_or(false);
             if let Some(reason) = reason_opt {
-                let escaped = escape_js_string(&reason);
-                let _ = webview.eval(format!(
-                    "window.__HARNESS_SIDECAR_TERMINATED__ = {is_terminated}; window.__HARNESS_SIDECAR_ERROR__ = \"{escaped}\";"
-                ));
-                let ev = if is_terminated {
-                    "harness://sidecar-failed"
-                } else {
-                    "harness://sidecar-error"
-                };
-                let _ = app.emit(ev, reason);
+                let _ = webview.eval(issue_script(&reason, is_terminated));
+                emit_issue(app, reason, is_terminated);
             }
         })
         .run(tauri::generate_context!())
