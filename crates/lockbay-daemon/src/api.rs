@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
 pub(super) struct ServeConfig {
+    pub(super) personal: lockbay_runtime::personal::Personal,
     pub(super) parent_pid: Option<u32>,
     pub(super) api_port: u16,
     pub(super) auth: AuthState,
@@ -24,6 +25,7 @@ pub(super) struct ServeConfig {
 
 #[derive(Clone)]
 pub(super) struct App {
+    pub(super) personal: Arc<lockbay_runtime::personal::Personal>,
     registry: Arc<Mutex<Registry>>,
     pub(super) events: broadcast::Sender<crate::events::Event>,
     pub(super) parent_pid: Option<u32>,
@@ -123,6 +125,7 @@ impl App {
 pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
     let origins = security::allowed_origins(cfg.allow_dev_origin);
     let state = App {
+        personal: Arc::new(cfg.personal),
         registry: Arc::new(Mutex::new(registry)),
         events: broadcast::channel(1024).0,
         parent_pid: cfg.parent_pid,
@@ -147,6 +150,7 @@ pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
         .merge(crate::manual::routes())
         .merge(crate::scheduler::routes())
         .merge(crate::preview::routes())
+        .merge(crate::personal::routes(state.clone()))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_desktop,
@@ -165,6 +169,7 @@ pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
         })
         .layer(security::cors(cfg.allow_dev_origin))
         .layer(middleware::from_fn(security::local_host))
+        .layer(middleware::from_fn(crate::personal::cache_policy))
         .with_state(state.clone());
     (router, state)
 }

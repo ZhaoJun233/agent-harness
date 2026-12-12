@@ -6,6 +6,7 @@ mod edit_request;
 mod events;
 mod hook;
 mod manual;
+mod personal;
 mod preview;
 mod schedule_request;
 mod scheduler;
@@ -13,7 +14,6 @@ mod security;
 mod task_request;
 mod tasks;
 mod terminal;
-mod token_acl;
 mod watchdog;
 
 use clap::Parser;
@@ -116,6 +116,13 @@ fn print_schemas() -> Result<(), Box<dyn Error>> {
         .for_serialize()
         .into_generator();
     let schemas = serde_json::json!({
+        "discovery":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Discovery>(),
+        "servers":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Servers>(),
+        "jobs":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Jobs>(),
+        "records":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Page>(),
+        "memory_record":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Record>(),
+        "deleted_record":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Deleted>(),
+        "new_record":schemars::schema_for!(lockbay_runtime::personal::NewRecord),
         "health": generator.clone().into_root_schema_for::<lockbay_runtime::Health>(),
         "ws_ticket": generator.clone().into_root_schema_for::<auth::WsTicket>(),
         "snapshot": generator.clone().into_root_schema_for::<lockbay_runtime::Snapshot>(),
@@ -176,6 +183,7 @@ async fn serve() -> Result<(), Box<dyn Error>> {
         },
     )
     .map_err(|err| io::Error::other(err.to_string()))?;
+    let personal = lockbay_runtime::personal::Personal::open(&data)?;
     let auth = auth::AuthState::init(&data)?;
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let address = listener.local_addr()?;
@@ -186,6 +194,7 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     let (router, app) = api::router(
         registry,
         api::ServeConfig {
+            personal,
             parent_pid: parent,
             api_port: address.port(),
             auth,

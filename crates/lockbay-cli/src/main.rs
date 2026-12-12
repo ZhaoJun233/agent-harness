@@ -26,6 +26,7 @@ struct Options {
 enum Command {
     Health,
     Workspaces,
+    Discover,
 }
 
 fn origin(raw: &str) -> Result<String, Box<dyn Error>> {
@@ -75,7 +76,29 @@ fn resolve_token(explicit_data_dir: Option<PathBuf>) -> Option<String> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let opts = Options::parse();
+    let opts = match Options::try_parse() {
+        Ok(opts) => opts,
+        Err(error)
+            if matches!(
+                error.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ) =>
+        {
+            error.exit()
+        }
+        Err(_) => {
+            eprintln!("Invalid usage. Run lockbay --help.");
+            std::process::exit(2);
+        }
+    };
+    let discovery = matches!(opts.command, Command::Discover);
+    match run(opts) {
+        Err(_) if discovery => Err("personal discovery failed".into()),
+        result => result,
+    }
+}
+
+fn run(opts: Options) -> Result<(), Box<dyn Error>> {
     let raw = opts
         .api_url
         .or_else(|| env::var("LOCKBAY_API_URL").ok())
@@ -92,6 +115,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let route = match opts.command {
         Command::Health => "health",
         Command::Workspaces => "workspaces",
+        Command::Discover if token.is_none() => return Err("missing token".into()),
+        Command::Discover => "agents/discover",
     };
     let mut request = agent
         .get(format!("{base}/api/{route}"))
@@ -100,7 +125,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         request = request.header("Authorization", format!("Bearer {bearer}"));
     }
     let mut response = request.call()?;
-    if !response.status().is_success() {
+    if !response.status().is_success()
+        || matches!(opts.command, Command::Discover) && response.status().as_u16() != 200
+    {
         return Err(format!("daemon returned {}", response.status()).into());
     }
     let bytes = response
@@ -108,11 +135,82 @@ fn main() -> Result<(), Box<dyn Error>> {
         .with_config()
         .limit(1024 * 1024)
         .read_to_vec()?;
-    let payload: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let payload: serde_json::Value = if matches!(opts.command, Command::Discover) {
+        discovery(&bytes)?
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
     let mut out = io::stdout().lock();
     serde_json::to_writer_pretty(&mut out, &payload)?;
     writeln!(out)?;
     Ok(())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
+struct Object<T: serde::de::DeserializeOwned>(#[serde(deserialize_with = "object")] T);
+
+fn object<'de, T: serde::de::DeserializeOwned, Decoder: serde::Deserializer<'de>>(
+    decoder: Decoder,
+) -> Result<T, Decoder::Error> {
+    struct MapOnly<T>(std::marker::PhantomData<T>);
+    impl<'de, T: serde::de::DeserializeOwned> serde::de::Visitor<'de> for MapOnly<T> {
+        type Value = T;
+        fn expecting(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            fmt.write_str("object")
+        }
+        fn visit_map<Map: serde::de::MapAccess<'de>>(self, map: Map) -> Result<T, Map::Error> {
+            T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+        }
+    }
+    decoder.deserialize_map(MapOnly(std::marker::PhantomData))
+}
+
+fn discovery(bytes: &[u8]) -> Result<serde_json::Value, Box<dyn Error>> {
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(deny_unknown_fields)]
+    struct Entry {
+        id: String,
+        preset_id: String,
+        source: String,
+        available: bool,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct List {
+        agents: Vec<Object<Entry>>,
+    }
+    let Object(list): Object<List> = serde_json::from_slice(bytes)?;
+    let agents: Vec<_> = list.agents.into_iter().map(|entry| entry.0).collect();
+    if !agents.windows(2).all(|pair| pair[0].id < pair[1].id) {
+        return Err("invalid order".into());
+    }
+    let mut builtins = std::collections::BTreeMap::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for agent in &agents {
+        if !matches!(agent.preset_id.as_str(), "claude" | "codex" | "gemini")
+            || !ids.insert(agent.id.to_ascii_lowercase())
+            || agent.id.parse::<lockbay_core::SafeId>().is_err()
+        {
+            return Err("invalid agent".into());
+        }
+        match agent.source.as_str() {
+            "builtin" if agent.id == agent.preset_id => {
+                builtins.insert(&agent.id, agent.available);
+            }
+            "profile" if !matches!(agent.id.to_ascii_lowercase().as_str(), "shell" | "custom") => {}
+            _ => return Err("invalid source".into()),
+        }
+    }
+    if builtins.len() != 3
+        || agents.len() > 67
+        || agents
+            .iter()
+            .any(|agent| builtins.get(&agent.preset_id) != Some(&agent.available))
+    {
+        return Err("invalid profiles".into());
+    }
+    Ok(serde_json::json!({"agents":agents}))
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@ mod artifacts;
 pub mod discovery;
 pub mod files;
 pub mod manual;
+pub mod personal;
 pub mod preview;
 mod pty;
 mod registry;

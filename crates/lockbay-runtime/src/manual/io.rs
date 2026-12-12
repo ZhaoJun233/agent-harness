@@ -51,6 +51,26 @@ fn read(mut file: impl Read, mut output: impl FnMut(String)) {
     }
 }
 
+pub struct PtyTimeout {
+    limit: Duration,
+    fired: bool,
+}
+impl PtyTimeout {
+    pub fn new(limit: Duration) -> Self {
+        Self {
+            limit,
+            fired: false,
+        }
+    }
+    pub fn poll(&mut self, elapsed: impl FnOnce() -> Duration, mut stop: impl FnMut()) -> bool {
+        if !self.fired && elapsed() >= self.limit {
+            self.fired = true;
+            stop();
+        }
+        self.fired
+    }
+}
+
 pub(super) struct Pump<'a> {
     pub hub: &'a Terminals,
     pub id: &'a str,
@@ -73,7 +93,7 @@ impl Pump<'_> {
             s.channels.get(self.id).map_or(Size::default(), |c| c.size)
         };
         let Spawned {
-            mut process,
+            process,
             input,
             output,
         } = Process::start(launch, size)?;
@@ -127,6 +147,7 @@ impl Pump<'_> {
                 }
             }
         }
+        let mut process = Some(process);
         let result = self.monitor(&mut process, size);
         if let Some(r) = self.hub.state().runs.get_mut(self.id)
             && r.token == token
@@ -135,16 +156,21 @@ impl Pump<'_> {
             r.hook_open = false;
         }
         drop(tx);
-        let ended = process.finish();
+        let ended = process.map(Process::finish).transpose();
         let _ = writer.join();
         let _ = reader.join();
         ended?;
         result
     }
-    fn monitor(&mut self, process: &mut Process, mut current: Size) -> io::Result<i32> {
+    fn monitor(&mut self, process: &mut Option<Process>, mut current: Size) -> io::Result<i32> {
         let start = Instant::now();
+        let mut deadline = PtyTimeout::new(self.timeout);
         loop {
-            if let Some(code) = process.exited()? {
+            if let Some(code) = process
+                .as_mut()
+                .ok_or_else(|| io::Error::other("Process stopped"))?
+                .exited()?
+            {
                 return Ok(code);
             }
             let mut s = self.hub.state();
@@ -159,12 +185,17 @@ impl Pump<'_> {
             {
                 return Err(e);
             }
-            if start.elapsed() >= self.timeout {
+            let mut expired = None;
+            if deadline.poll(|| start.elapsed(), || expired = process.take()) {
                 self.timed_out = true;
                 s.output(
                     self.id,
                     "\r\n[Lockbay] Process timeout, terminating.\r\n".into(),
                 );
+                drop(s);
+                expired
+                    .ok_or_else(|| io::Error::other("Process stopped"))?
+                    .finish()?;
                 return Ok(124);
             }
             if s.pending.iter().any(|p| {
@@ -179,7 +210,10 @@ impl Pump<'_> {
             {
                 // ConPTY can wait for its output reader while applying the new size.
                 current = next;
-                process.resize(current)?;
+                process
+                    .as_mut()
+                    .ok_or_else(|| io::Error::other("Process stopped"))?
+                    .resize(current)?;
             }
             thread::sleep(Duration::from_millis(15));
         }

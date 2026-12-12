@@ -1,0 +1,21 @@
+{
+  "valid": [
+    { "text": "hello" },
+    { "text": "  local notes  " },
+    { "text": "手录" },
+    { "text": "\ufeff note \ufeff" }
+  ],
+  "invalid": [
+    ["local notes"],
+    { "text": "\ufeff \ufeff" },
+    { "text": "" },
+    { "text": "   " },
+    { "text": "bad\nline" },
+    { "text": "Bearer redaction-sentinel" },
+    { "text": "entry", "source": "manual" },
+    { "text": null },
+    { "text": false },
+    { "text": "entry", "state": "ACTIVE" },
+    {}
+  ]
+}

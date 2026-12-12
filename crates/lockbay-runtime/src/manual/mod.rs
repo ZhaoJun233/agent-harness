@@ -21,6 +21,7 @@ use crate::{
 use chrono::Utc;
 pub use hook::{CheckResult, HookDecision};
 pub use hub::Subscription;
+pub use io::PtyTimeout;
 pub use lifecycle::StartContext;
 use lockbay_core::{SafeId, TerminalLine};
 pub use schedule_config::{ScheduleConfig, ScheduleState};

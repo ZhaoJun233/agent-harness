@@ -10,6 +10,8 @@ name = "lockbay"
 path = "src/main.rs"
 
 [dependencies]
+lockbay-core.workspace = true
+serde.workspace = true
 clap = { version = "4", features = ["derive"] }
 serde_json.workspace = true
 ureq = { version = "3", default-features = false }

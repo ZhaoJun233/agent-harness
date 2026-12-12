@@ -24,7 +24,7 @@ function findShape(expr) {
   return findShape(callee.expression);
 }
 
-for (const name of ["workspaces", "requests", "protocol", "workspaceFiles", "designModeSchemas"]) {
+for (const name of ["workspaces", "requests", "protocol", "workspaceFiles", "designModeSchemas", "personal"]) {
   const path = fileURLToPath(new URL(`../frontend/src/types/${name}.ts`, import.meta.url));
   const doc = ts.createSourceFile(path, fs.readFileSync(path, "utf8"), ts.ScriptTarget.Latest);
   for (const stmt of doc.statements.filter(ts.isVariableStatement)) {
@@ -36,6 +36,16 @@ for (const name of ["workspaces", "requests", "protocol", "workspaceFiles", "des
 }
 
 const pairs = [
+  [schemas.discovery, "DiscoverySchema"],
+  [schemas.discovery.$defs.Agent, "PersonalAgentSchema"],
+  [schemas.servers, "ServersSchema"],
+  [schemas.servers.$defs.Server, "ServerSchema"],
+  [schemas.jobs, "JobsSchema"],
+  [schemas.jobs.$defs.Job, "JobSchema"],
+  [schemas.records, "RecordsSchema"],
+  [schemas.memory_record, "MemoryRecordSchema"],
+  [schemas.memory_record.$defs.Provenance, "ProvenanceSchema"],
+  [schemas.deleted_record, "DeletedRecordSchema"],
   [schemas.health, "HealthResponseSchema"],
   [schemas.health.$defs.WorkspaceInfo, "WorkspaceInfoSchema"],
   [schemas.health.$defs.MetadataVersion, "MetadataVersion"],
@@ -75,6 +85,7 @@ for (const [wire, name] of pairs) {
 }
 console.log(`[OK] ${pairs.length} serialized DTO field sets match the frontend.`);
 const requests = [[schemas.start, "StartAgentRequestSchema"], [schemas.decision, "ResolveApprovalRequestSchema"], [schemas.schedule_config, "StartOrchestratorRequestSchema"],
+  [schemas.new_record, "NewRecordSchema"],
   [schemas.new_session, "CreatePreviewSessionRequestSchema"], [schemas.new_note, "CreateDesignNoteRequestSchema"],
   [schemas.new_note.$defs.Viewport, "DesignViewportSchema"], [schemas.new_note.$defs.Rect, "DesignBoundingRectSchema"], [schemas.new_note.$defs.Hint, "DesignSourceHintSchema"]];
 for (const [wire, name] of requests) {

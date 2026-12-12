@@ -1,6 +1,6 @@
-use crate::token_acl::write_restricted_token;
 use axum::http::{HeaderMap, header};
 use lockbay_core::RedactedSecret;
+use lockbay_runtime::personal::write_restricted_token;
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::{

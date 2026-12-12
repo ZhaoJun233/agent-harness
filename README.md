@@ -58,7 +58,10 @@ cargo xtask stage-binaries --release
 ```bash
 cargo run --locked --bin lockbay -- health
 cargo run --locked --bin lockbay -- workspaces
+cargo run --locked --bin lockbay -- discover
 ```
+
+参见[个人中枢 API](./docs/specs/API.md) 与[配置手册](./docs/operations/CONFIGURATION.md)。个人记忆默认关闭，MCP 仅登记，UTC 计划仅预览。缓存依赖后，执行 `cargo test --locked --offline -p lockbay-runtime --test personal_eval -- --nocapture` 可单独运行零云费用 Eval。
 
 内置预设启动子进程时会注入 `LOCKBAY_API_URL`（兼容 `HARNESS_API_URL`，默认 `http://127.0.0.1:18420`）、`LOCKBAY_WORKSPACE_ID`、`LOCKBAY_AGENT_ID`。外部 Hook 需携带控制面 Bearer Token 与 `X-Lockbay-Client: cli-hook`（兼容 `X-Harness-Client`）：
 

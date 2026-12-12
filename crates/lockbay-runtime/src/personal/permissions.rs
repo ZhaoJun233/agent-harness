@@ -6,7 +6,7 @@ use std::{
 
 /// 将控制面 Bearer Token 原子安全落盘：同目录创建随机临时文件并收紧权限（Unix 0600 / Windows 仅当前用户 ACL），
 /// 落盘 sync 后再原子重命名替换 `daemon.token`，防止并发读取半截令牌或跟随符号链接。
-pub(super) fn write_restricted_token(data_dir: &Path, token: &str) -> io::Result<()> {
+pub fn write_restricted_token(data_dir: &Path, token: &str) -> io::Result<()> {
     fs::create_dir_all(data_dir)?;
     let target = data_dir.join("daemon.token");
     let tmp_path = data_dir.join(format!(
@@ -43,7 +43,7 @@ fn write_temp_and_replace(tmp_path: &Path, target: &Path, token: &str) -> io::Re
             .create_new(true)
             .open(tmp_path)?;
         drop(file);
-        restrict_windows_acl(tmp_path)?;
+        protect(tmp_path, false)?;
         let mut file = OpenOptions::new()
             .write(true)
             .truncate(true)
@@ -56,7 +56,7 @@ fn write_temp_and_replace(tmp_path: &Path, target: &Path, token: &str) -> io::Re
 }
 
 #[cfg(windows)]
-fn restrict_windows_acl(path: &Path) -> io::Result<()> {
+pub(super) fn protect(path: &Path, directory: bool) -> io::Result<()> {
     use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr};
     use windows_sys::Win32::{
         Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, LocalFree},
@@ -100,7 +100,8 @@ fn restrict_windows_acl(path: &Path) -> io::Result<()> {
         LocalFree(sid_wide.cast());
         s
     };
-    let sddl: Vec<u16> = OsStr::new(&format!("D:P(A;;FA;;;{sid})"))
+    let inheritance = if directory { "OICI" } else { "" };
+    let sddl: Vec<u16> = OsStr::new(&format!("D:P(A;{inheritance};FA;;;{sid})"))
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
@@ -147,6 +148,15 @@ fn restrict_windows_acl(path: &Path) -> io::Result<()> {
         return Err(io::Error::from_raw_os_error(status as i32));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+pub(super) fn protect(path: &Path, directory: bool) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(
+        path,
+        fs::Permissions::from_mode(if directory { 0o700 } else { 0o600 }),
+    )
 }
 
 #[cfg(test)]

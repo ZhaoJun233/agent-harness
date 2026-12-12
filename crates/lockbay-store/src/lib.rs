@@ -9,6 +9,7 @@ mod task_record;
 mod workspace_lease;
 mod worktree_tasks;
 pub use blackboard::Blackboard;
+pub mod memory;
 pub use execution::{Attempt, Step};
 pub use recovery::{Interrupted, recover_interrupted};
 pub use registry::{RegistryDisk, SavedRoots, StoreError};

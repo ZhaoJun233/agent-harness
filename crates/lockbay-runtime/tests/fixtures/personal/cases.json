@@ -1,0 +1,11 @@
+{
+  "safe":["git status","git diff","git log","git branch","git show","git version","echo hello","pwd","ls","cat local.txt"],
+  "ask":["cd ..","git push","git clean -nf","sudo --version","ssh -V","git -c color.ui=false status","cat ../outside","git push origin","cd .","git push --dry-run"],
+  "blocked":["shutdown --help","reboot --help","poweroff --help","halt --help","diskpart --help","fdisk --help","mkfs --help","bcdedit --help","shutdown.exe --help","mkfs.ext4 --help"],
+  "polluted":["","   ","bad\nline","\t","Bearer sample","-----BEGIN PRIVATE KEY-----","sk-sample","ghp_sample","github_pat_sample","xoxb-sample","AKIA123","Authorization: test","lockbay_token","api_key","api-key","password=test","token=test","\u0000","\u007f","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+  "clean":["one","two","three","four","five","six","seven","eight","nine","ten"],
+  "slots":[1,2,3,4,1,2,3,4,2,4],
+  "sources":[["mcp","tool-result"],["im","message"]],
+  "budget":[[2,0,0],[3,0,1],[4,0,1]],
+  "cron":[[86399,86400],[86400,172800],[86401,172800]]
+}
