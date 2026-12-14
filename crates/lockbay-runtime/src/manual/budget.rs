@@ -124,7 +124,7 @@ impl Execution<'_> {
             .runs
             .get_mut(&self.worker.agent)
             .filter(|run| run.token == self.token)
-            .ok_or_else(|| super::E::Conflict("Cancelled".into()))?;
+            .ok_or(super::E::Cancelled)?;
         run.budget = Some(clock);
         Ok(exhausted)
     }

@@ -11,6 +11,8 @@ pub enum ArtifactError {
     Missing(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("Cancelled")]
+    Cancelled,
     #[error("{0}")]
     Git(String),
     #[error(transparent)]
@@ -26,3 +28,13 @@ impl From<PathError> for ArtifactError {
     }
 }
 pub(crate) type Result<T> = std::result::Result<T, ArtifactError>;
+
+#[cfg(test)]
+mod tests {
+    use super::ArtifactError;
+
+    #[test]
+    fn cancelled_display_matches_contract() {
+        assert_eq!(ArtifactError::Cancelled.to_string(), "Cancelled");
+    }
+}

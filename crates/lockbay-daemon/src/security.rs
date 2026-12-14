@@ -93,7 +93,7 @@ impl From<lockbay_runtime::ArtifactError> for ApiError {
             E::Invalid(_) => StatusCode::BAD_REQUEST,
             E::Forbidden(_) => StatusCode::FORBIDDEN,
             E::Missing(_) => StatusCode::NOT_FOUND,
-            E::Conflict(_) => StatusCode::CONFLICT,
+            E::Conflict(_) | E::Cancelled => StatusCode::CONFLICT,
             E::Git(_) => {
                 return Self(
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -209,4 +209,19 @@ pub(super) fn cors(allow_dev_origin: bool) -> CorsLayer {
             header::HeaderName::from_static("x-harness-client"),
             header::HeaderName::from_static("x-harness-parent-pid"),
         ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ApiError;
+    use axum::http::StatusCode;
+    use lockbay_runtime::ArtifactError;
+
+    #[test]
+    fn cancelled_maps_to_conflict_contract() {
+        let err = ApiError::from(ArtifactError::Cancelled);
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        assert_eq!(err.1.code, "CONFLICT");
+        assert_eq!(err.1.message, "Cancelled");
+    }
 }
