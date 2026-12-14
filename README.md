@@ -37,7 +37,9 @@ cargo xtask tier1
 
 # 完整全仓门禁（强制执行 ast-grep、cargo machete、knip，CI 另安装 cargo-deny）
 cargo xtask tier2
-# 或直接执行脚本入口
+# 或直接执行脚本入口（仓库默认验收命令）
+uv run --project backend python scripts/verify.py
+# 也可在已配好标准 Python 3.12 环境时直接执行
 python scripts/verify.py
 ```
 
@@ -61,7 +63,13 @@ cargo run --locked --bin lockbay -- workspaces
 cargo run --locked --bin lockbay -- discover
 ```
 
-参见[个人中枢 API](./docs/specs/API.md) 与[配置手册](./docs/operations/CONFIGURATION.md)。个人记忆默认关闭，MCP 仅登记，UTC 计划仅预览。缓存依赖后，执行 `cargo test --locked --offline -p lockbay-runtime --test personal_eval -- --nocapture` 可单独运行零云费用 Eval。
+参见[个人中枢 API](./docs/specs/API.md)、[配置手册](./docs/operations/CONFIGURATION.md)、[形式化模型与可执行契约](./models/CONTRACTS.md)与[历史回放及双轨可见语义验收](./tests/loopback/HISTORY_BEHAVIOR.md)。个人记忆默认关闭，MCP 仅登记，UTC 计划仅预览。缓存依赖后，执行 `cargo test --locked --offline -p lockbay-runtime --test personal_eval -- --nocapture` 可单独运行零云费用 Eval。
+
+## 运维工具与专项回环
+
+- **双库备份与跨目录中断恢复**：`scripts/lockbay_backup.py` 与同目录拆分模块 `scripts/lockbay_restore.py` 支持 `hot` / `cold` / `restore` / `recover`（适配 `python -I -B` 隔离模式），配合 `audit.db` 500ms `busy_timeout` 保障在线热备不丢审计事件；详见[配置手册](./docs/operations/CONFIGURATION.md)。
+- **Windows 受管网关与启动器恢复**：`scripts/lockbay_credentials.py`、`scripts/lockbay_gateway.py` 与 `scripts/lockbay_launcher.py` 提供凭据隔离、状态库完整性/结构损坏阻断及轮换崩溃对账恢复。
+- **W2 / W3 / P2 契约与双轨可见语义验收**：W2 工作树发布点、W3 最近观测 PID、P2 临时备用屏审批提示与只读回看详见[API 文档](./docs/specs/API.md)；保留 `lockbay-370e` 历史严格/行为差分退出 `1` 原结论，现行可见语义、因果时序与对称补采验收见 `python -B tests/loopback/current_visible_semantics.py`。
 
 内置预设启动子进程时会注入 `LOCKBAY_API_URL`（兼容 `HARNESS_API_URL`，默认 `http://127.0.0.1:18420`）、`LOCKBAY_WORKSPACE_ID`、`LOCKBAY_AGENT_ID`。外部 Hook 需携带控制面 Bearer Token 与 `X-Lockbay-Client: cli-hook`（兼容 `X-Harness-Client`）：
 
