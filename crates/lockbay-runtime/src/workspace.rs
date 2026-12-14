@@ -1,32 +1,58 @@
 use crate::{
     RegistryError,
+    git_exec::{self, GitExecError, GitPolicy},
     wire::{Metadata, MetadataVersion},
 };
 use lockbay_store::WorkspaceRoot;
 use std::{
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::AtomicBool,
+    time::Duration,
 };
 
-fn git(root: &Path, args: &[&str]) -> Option<String> {
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const PROBE_LIMIT: usize = 64 * 1024;
+
+fn git(root: &Path, args: &[&str], cancel: Option<&AtomicBool>) -> Option<String> {
     let mut cmd = Command::new("git");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let out = cmd
-        .env_clear()
+    cmd.env_clear()
         .envs(crate::child_env::inherited())
-        .args(["-c", "core.quotepath=false"])
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgSign=false",
+            "-c",
+            "core.fsmonitor=false",
+        ])
         .args(args)
         .current_dir(root)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .env("GIT_TERMINAL_PROMPT", "0");
+    let policy = GitPolicy {
+        timeout: PROBE_TIMEOUT,
+        stdout_limit: PROBE_LIMIT,
+        stderr_limit: PROBE_LIMIT,
+        truncate_stdout: false,
+        cancel,
+    };
+    match git_exec::run(&mut cmd, policy) {
+        Ok(out) => out
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()),
+        Err(GitExecError::Timeout(d)) => {
+            tracing::warn!(timeout_secs = d.as_secs(), "workspace git probe timed out");
+            None
+        }
+        Err(GitExecError::OutputLimit) => {
+            tracing::warn!("workspace git probe output exceeded limit");
+            None
+        }
+        Err(GitExecError::Cancelled | GitExecError::Io(_)) => None,
+    }
 }
 
 fn unc(path: &Path) -> bool {
@@ -37,6 +63,13 @@ fn unc(path: &Path) -> bool {
 }
 
 pub(super) fn resolve(path: &Path) -> Result<WorkspaceRoot, RegistryError> {
+    resolve_with(path, None)
+}
+
+pub(super) fn resolve_with(
+    path: &Path,
+    cancel: Option<&AtomicBool>,
+) -> Result<WorkspaceRoot, RegistryError> {
     if unc(path) {
         return Err(RegistryError::Unc(path.display().to_string()));
     }
@@ -52,7 +85,11 @@ pub(super) fn resolve(path: &Path) -> Result<WorkspaceRoot, RegistryError> {
     if unc(root) {
         return Err(RegistryError::Unc(physical.path().into()));
     }
-    let Some(raw) = git(root, &["rev-parse", "--show-toplevel", "--git-common-dir"]) else {
+    let Some(raw) = git(
+        root,
+        &["rev-parse", "--show-toplevel", "--git-common-dir"],
+        cancel,
+    ) else {
         return Ok(physical);
     };
     let mut lines = raw.lines();
@@ -74,14 +111,24 @@ pub(super) fn resolve(path: &Path) -> Result<WorkspaceRoot, RegistryError> {
     Ok(WorkspaceRoot::resolve(effective)?)
 }
 
-pub(super) fn inspect(root: &WorkspaceRoot, version: MetadataVersion) -> Metadata {
+pub(super) fn inspect_with(
+    root: &WorkspaceRoot,
+    version: MetadataVersion,
+    cancel: Option<&AtomicBool>,
+) -> Metadata {
     let path = Path::new(root.path());
-    let is_git_repo = git(path, &["rev-parse", "--show-toplevel"]).is_some();
+    let is_git_repo = git(path, &["rev-parse", "--show-toplevel"], cancel).is_some();
     let head = is_git_repo
-        .then(|| git(path, &["rev-parse", "--quiet", "--verify", "HEAD"]))
+        .then(|| git(path, &["rev-parse", "--quiet", "--verify", "HEAD"], cancel))
         .flatten();
     let branch = is_git_repo
-        .then(|| git(path, &["symbolic-ref", "--quiet", "--short", "HEAD"]))
+        .then(|| {
+            git(
+                path,
+                &["symbolic-ref", "--quiet", "--short", "HEAD"],
+                cancel,
+            )
+        })
         .flatten()
         .or_else(|| head.as_ref().map(|_| String::from("HEAD")));
     Metadata {

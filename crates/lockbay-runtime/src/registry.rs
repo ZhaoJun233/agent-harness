@@ -7,6 +7,7 @@ use lockbay_store::{RegistryDisk, SavedRoots, StoreError, WorkspaceRoot};
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::{Arc, atomic::AtomicBool},
 };
 
 const LIMIT: usize = 8;
@@ -40,6 +41,7 @@ struct Sessions {
     revision: u64,
     instance: String,
     next_mount: u64,
+    shutdown: Arc<AtomicBool>,
 }
 
 pub enum Change {
@@ -77,8 +79,12 @@ impl Sessions {
             sequence: 1,
         };
         self.next_mount += 1;
-        self.mounts
-            .push(Mount::start(root, version, self.audit.clone())?);
+        self.mounts.push(Mount::start(
+            root,
+            version,
+            self.audit.clone(),
+            self.shutdown.clone(),
+        )?);
         Ok(id)
     }
 
@@ -108,6 +114,19 @@ impl Sessions {
     }
 }
 
+fn error_kind(err: &RegistryError) -> &'static str {
+    match err {
+        RegistryError::MissingDirectory(_) => "missing_directory",
+        RegistryError::MissingWorkspace(_) => "missing_workspace",
+        RegistryError::Unc(_) => "unc_path",
+        RegistryError::Capacity => "capacity",
+        RegistryError::Active => "active",
+        RegistryError::Busy(_) => "busy",
+        RegistryError::Io(_) => "io",
+        RegistryError::Store(_) => "store",
+    }
+}
+
 impl Registry {
     pub fn start(initial: &Path, dir: Directory<'_>) -> Result<Self, RegistryError> {
         let initial = workspace::resolve(initial)?;
@@ -121,6 +140,7 @@ impl Registry {
             revision: 1,
             instance: uuid::Uuid::new_v4().simple().to_string(),
             next_mount: 1,
+            shutdown: Arc::new(AtomicBool::new(false)),
         };
         for path in saved.open_roots.iter().take(LIMIT) {
             let has_initial = state.mounts.iter().any(|m| m.root.id() == initial.id());
@@ -128,7 +148,7 @@ impl Registry {
                 && (state.mounts.len() < LIMIT - 1 || root.id() == initial.id() || has_initial)
                 && let Err(err) = state.mount(root)
             {
-                eprintln!("lockbay: skipping saved workspace {path}: {err}");
+                tracing::warn!(reason = error_kind(&err), "skipping saved workspace");
             }
         }
         let id = state.mount(initial)?;
@@ -162,7 +182,7 @@ impl Registry {
         let mut closed = None;
         match op {
             Change::Open(path) => {
-                let id = next.mount(workspace::resolve(&path)?)?;
+                let id = next.mount(workspace::resolve_with(&path, Some(&next.shutdown))?)?;
                 next.select(id)?;
             }
             Change::Prepared(prepared) => next.install(*prepared)?,

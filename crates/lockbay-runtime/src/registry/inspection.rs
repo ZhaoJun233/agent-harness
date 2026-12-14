@@ -28,8 +28,9 @@ impl Registry {
         let roots: Vec<_> = self.state.mounts.iter().map(|m| m.root.clone()).collect();
         let audit = self.state.audit.clone();
         let instance = self.state.instance.clone();
+        let shutdown = self.state.shutdown.clone();
         move || {
-            let root = workspace::resolve(&path)?;
+            let root = workspace::resolve_with(&path, Some(&shutdown))?;
             if let Some(existing) = roots.iter().find(|r| r.id() == root.id()) {
                 if existing.path() != root.path() {
                     return Err(RegistryError::Capacity);
@@ -46,19 +47,22 @@ impl Registry {
                 mount: 0,
                 sequence: 1,
             };
-            let mount = Mount::start(root, version, audit)?;
+            let mount = Mount::start(root, version, audit, shutdown)?;
             Ok(Change::Prepared(Box::new(Prepared(mount))))
         }
     }
 
     pub fn inspection(&self) -> impl FnOnce() -> Option<Metadata> + use<> {
+        let shutdown = self.state.shutdown.clone();
         let target = self
             .state
             .mounts
             .iter()
             .find(|m| Some(&m.meta.workspace_id) == self.state.active.as_ref())
             .map(|m| (m.root.clone(), m.meta.metadata_version.clone()));
-        move || target.map(|(root, version)| workspace::inspect(&root, version))
+        move || {
+            target.map(|(root, version)| workspace::inspect_with(&root, version, Some(&shutdown)))
+        }
     }
 
     pub fn health(&mut self, parent_pid: Option<u32>, observation: Option<Metadata>) -> Health {

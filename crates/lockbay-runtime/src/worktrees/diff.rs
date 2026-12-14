@@ -174,7 +174,7 @@ pub(super) fn read(t: &Worktree) -> Result<Diff> {
         ".".into(),
     ];
     args.extend(excluded.iter().map(|s| format!(":(literal,exclude){s}")));
-    let out = git::run(&t.path, &args)?;
+    let out = git::run_diff(&t.path, &args)?;
     if !out.status.success() {
         return Err(E::Git(String::from_utf8_lossy(&out.stderr).trim().into()));
     }
@@ -215,4 +215,43 @@ pub(super) fn read(t: &Worktree) -> Result<Diff> {
         diff,
         files,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn large_git_diff_drains_and_preserves_truncation_marker() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let repo = dir.path();
+        assert!(git::run(repo, &["init", "-b", "main"])?.status.success());
+        fs::write(repo.join("big.txt"), "seed\n")?;
+        git::text(repo, &["add", "big.txt"])?;
+        git::text(
+            repo,
+            &[
+                "-c",
+                "user.name=Lockbay",
+                "-c",
+                "user.email=test@lockbay.local",
+                "commit",
+                "-m",
+                "init",
+            ],
+        )?;
+        let id: lockbay_core::SafeId = "diff-trunc".parse().map_err(|_| E::Invalid("id".into()))?;
+        let wt = Worktree::locate(repo, &id)?;
+        wt.create(None)?;
+        let payload = format!("{}\n", "A".repeat(120)).repeat(22_000);
+        assert!(payload.len() > LIMIT + 128 * 1024);
+        fs::write(wt.path.join("big.txt"), payload)?;
+        let result = read(&wt)?;
+        assert!(result.diff.contains("... [diff truncated]"));
+        assert!(result.diff.len() <= LIMIT + 64);
+        assert_eq!(result.files.len(), 1);
+        assert_eq!(result.files[0].path, "big.txt");
+        Ok(())
+    }
 }

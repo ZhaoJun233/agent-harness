@@ -4,7 +4,11 @@ use crate::{
     workspace,
 };
 use lockbay_store::{WorkspaceLease, WorkspaceRoot};
-use std::{io, path::Path, sync::Arc};
+use std::{
+    io,
+    path::Path,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 #[derive(Clone)]
 pub(crate) struct Mount {
@@ -12,12 +16,14 @@ pub(crate) struct Mount {
     pub(crate) root: WorkspaceRoot,
     pub(crate) meta: Metadata,
     lease: Arc<WorkspaceLease>,
+    shutdown: Arc<AtomicBool>,
 }
 impl Mount {
     pub(crate) fn start(
         root: WorkspaceRoot,
         version: MetadataVersion,
         audit: crate::audit::Audit,
+        shutdown: Arc<AtomicBool>,
     ) -> Result<Self, RegistryError> {
         let lease = Arc::new(
             WorkspaceLease::acquire(Path::new(root.path())).map_err(|e| {
@@ -31,9 +37,10 @@ impl Mount {
         crate::tasks::recover(Path::new(root.path())).map_err(io::Error::other)?;
         Ok(Self {
             terminals: crate::manual::Terminals::with_audit(audit),
-            meta: workspace::inspect(&root, version),
+            meta: workspace::inspect_with(&root, version, Some(&shutdown)),
             root,
             lease,
+            shutdown,
         })
     }
     pub(crate) fn access<'a>(
@@ -77,7 +84,7 @@ impl WorkspaceAccess<'_> {
     pub fn refresh(&mut self) -> WorkspaceInfo {
         let mut v = self.mount.meta.metadata_version.clone();
         v.sequence += 1;
-        self.mount.meta = workspace::inspect(&self.mount.root, v);
+        self.mount.meta = workspace::inspect_with(&self.mount.root, v, Some(&self.mount.shutdown));
         WorkspaceInfo {
             meta: self.mount.meta.clone(),
             recent_workspaces: self.recent.to_vec(),

@@ -3,6 +3,7 @@ mod audit;
 mod child_env;
 pub mod discovery;
 pub mod files;
+mod git_exec;
 pub mod manual;
 pub mod personal;
 pub mod preview;

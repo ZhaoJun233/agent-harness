@@ -60,7 +60,7 @@ impl App {
             let terminals = registry
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .terminal_handles();
+                .begin_shutdown();
             for hub in terminals {
                 hub.close();
             }
