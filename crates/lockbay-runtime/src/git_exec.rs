@@ -2,7 +2,10 @@ use crate::ArtifactError;
 use std::{
     io::{self, Read},
     process::{Command, Output, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -101,7 +104,7 @@ mod tree {
 fn read_pipe(
     mut pipe: impl Read,
     limit: usize,
-    overflow: Option<&AtomicBool>,
+    overflow: Option<Arc<AtomicBool>>,
 ) -> io::Result<Vec<u8>> {
     let (mut out, mut buf) = (Vec::new(), [0u8; CHUNK]);
     loop {
@@ -114,7 +117,7 @@ fn read_pipe(
         let room = limit.saturating_sub(out.len());
         if n <= room {
             out.extend_from_slice(&buf[..n]);
-        } else if let Some(flag) = overflow {
+        } else if let Some(flag) = &overflow {
             flag.store(true, Ordering::Release);
             return Ok(out);
         } else {
@@ -139,52 +142,57 @@ pub(crate) fn run(cmd: &mut Command, policy: GitPolicy<'_>) -> Result<Output, Gi
         tree::kill(&mut child, &mut guard);
         return Err(GitExecError::Io(io::Error::other("missing child pipes")));
     };
-    let (overflow, deadline) = (AtomicBool::new(false), Instant::now() + policy.timeout);
-    let out_flag = (!policy.truncate_stdout).then_some(&overflow);
-    thread::scope(|s| {
-        let out_t = s.spawn(|| read_pipe(out_p, policy.stdout_limit, out_flag));
-        let err_t = s.spawn(|| read_pipe(err_p, policy.stderr_limit, None));
-        let status = loop {
-            match (
-                is_cancelled(),
-                overflow.load(Ordering::Acquire),
-                child.try_wait(),
-            ) {
-                (true, _, _) => break Err(GitExecError::Cancelled),
-                (_, true, _) => break Err(GitExecError::OutputLimit),
-                (_, _, Ok(Some(st))) => break Ok(st),
-                (_, _, Err(e)) => break Err(GitExecError::Io(e)),
-                (false, false, Ok(None)) => {}
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                break Err(GitExecError::Timeout(policy.timeout));
-            }
-            thread::sleep(POLL.min(left));
+    let overflow = Arc::new(AtomicBool::new(false));
+    let deadline = Instant::now() + policy.timeout;
+    let out_flag = (!policy.truncate_stdout).then(|| Arc::clone(&overflow));
+    let (out_lim, err_lim) = (policy.stdout_limit, policy.stderr_limit);
+    // Avoid `thread::scope` so finished pipe readers never leave a stale unpark token.
+    let out_t = thread::spawn(move || read_pipe(out_p, out_lim, out_flag));
+    let err_t = thread::spawn(move || read_pipe(err_p, err_lim, None));
+    let status = loop {
+        match (
+            is_cancelled(),
+            overflow.load(Ordering::Acquire),
+            child.try_wait(),
+        ) {
+            (true, _, _) => break Err(GitExecError::Cancelled),
+            (_, true, _) => break Err(GitExecError::OutputLimit),
+            (_, _, Ok(Some(st))) => break Ok(st),
+            (_, _, Err(e)) => break Err(GitExecError::Io(e)),
+            (false, false, Ok(None)) => {}
         }
-        .inspect_err(|_| tree::kill(&mut child, &mut guard))?;
-        drop(guard);
-        let join = |h: thread::ScopedJoinHandle<'_, io::Result<Vec<u8>>>| {
-            h.join()
-                .map_err(|_| GitExecError::Io(io::Error::other("pipe reader panicked")))?
-                .map_err(GitExecError::Io)
-        };
-        let (stdout, stderr) = (join(out_t)?, join(err_t)?);
-        if overflow.load(Ordering::Acquire) {
-            return Err(GitExecError::OutputLimit);
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break Err(GitExecError::Timeout(policy.timeout));
         }
-        Ok(Output {
-            status,
-            stdout,
-            stderr,
-        })
+        thread::sleep(POLL.min(left));
+    };
+    if status.is_err() {
+        tree::kill(&mut child, &mut guard);
+    }
+    drop(guard);
+    let join = |h: thread::JoinHandle<io::Result<Vec<u8>>>| {
+        h.join()
+            .map_err(|_| GitExecError::Io(io::Error::other("pipe reader panicked")))?
+            .map_err(GitExecError::Io)
+    };
+    let (out_res, err_res) = (join(out_t), join(err_t));
+    let status = status?;
+    let (stdout, stderr) = (out_res?, err_res?);
+    if overflow.load(Ordering::Acquire) {
+        return Err(GitExecError::OutputLimit);
+    }
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, sync::Arc};
+    use std::fs;
 
     fn policy(timeout: Duration, stdout_limit: usize, truncate_stdout: bool) -> GitPolicy<'static> {
         GitPolicy {
@@ -375,5 +383,25 @@ mod tests {
         assert!(matches!(err, GitExecError::Cancelled));
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(matches!(ArtifactError::from(err), ArtifactError::Cancelled));
+    }
+
+    #[test]
+    fn run_does_not_leave_stale_unpark_token() {
+        // Consume any pre-existing token on the test runner thread first.
+        thread::park_timeout(Duration::ZERO);
+        let mut cmd = shell_cmd("exit 0");
+        let out = run(&mut cmd, policy(Duration::from_secs(5), 4096, false));
+        let Ok(out) = out else {
+            panic!("noop run failed: {out:?}");
+        };
+        assert!(out.status.success());
+
+        let started = Instant::now();
+        thread::park_timeout(Duration::from_millis(60));
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(40),
+            "park_timeout returned early after git_exec::run: {elapsed:?}"
+        );
     }
 }

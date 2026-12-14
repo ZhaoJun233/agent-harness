@@ -1,14 +1,42 @@
 use super::{lifecycle::slot, scheduled_task::Execution, *};
 use crate::tasks::execution::Queue;
 use std::{
-    sync::atomic::Ordering,
+    sync::{Condvar, Mutex, atomic::Ordering},
     thread::{self, JoinHandle},
     time::Duration,
 };
 
+struct StopGate {
+    flag: Arc<AtomicBool>,
+    lock: Mutex<bool>,
+    cv: Condvar,
+}
+impl StopGate {
+    fn new(flag: Arc<AtomicBool>) -> Self {
+        Self {
+            flag,
+            lock: Mutex::new(false),
+            cv: Condvar::new(),
+        }
+    }
+    fn trigger(&self) {
+        self.flag.store(true, Ordering::Release);
+        let mut stopped = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        *stopped = true;
+        self.cv.notify_all();
+    }
+    fn wait_timeout(&self, duration: Duration) {
+        let stopped = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = self
+            .cv
+            .wait_timeout_while(stopped, duration, |s| !*s)
+            .unwrap_or_else(|e| e.into_inner());
+    }
+}
+
 pub(super) struct Pool {
     pub ids: Vec<String>,
-    stop: Arc<AtomicBool>,
+    stop: Arc<StopGate>,
     workers: Vec<JoinHandle<()>>,
 }
 pub(super) struct Worker {
@@ -18,6 +46,7 @@ pub(super) struct Worker {
     pub ctx: StartContext,
     pub queue: Arc<Queue>,
     pub stopping: Arc<AtomicBool>,
+    gate: Arc<StopGate>,
 }
 impl Worker {
     fn run(self) {
@@ -50,7 +79,7 @@ impl Worker {
             };
             skip.clear();
             streak = 0;
-            thread::park_timeout(Duration::from_millis(ms));
+            self.gate.wait_timeout(Duration::from_millis(ms));
         }
     }
     fn claim(&self, skip: &[String]) -> Result<Option<Execution<'_>>> {
@@ -114,6 +143,7 @@ impl Terminals {
         }
         let queue = Arc::new(Queue::open(&ctx.root)?);
         let stopping = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new(StopGate::new(stopping.clone()));
         let config = Arc::new(config);
         for id in &config.agent_ids {
             s.channel(id)?;
@@ -127,6 +157,7 @@ impl Terminals {
                 ctx: ctx.clone(),
                 queue: queue.clone(),
                 stopping: stopping.clone(),
+                gate: gate.clone(),
             };
             match thread::Builder::new()
                 .name(format!("lockbay-worker-{id}"))
@@ -134,10 +165,9 @@ impl Terminals {
             {
                 Ok(h) => workers.push(h),
                 Err(e) => {
-                    stopping.store(true, Ordering::Release);
+                    gate.trigger();
                     drop(s);
                     for h in workers {
-                        h.thread().unpark();
                         let _ = h.join();
                     }
                     return Err(e.into());
@@ -153,7 +183,7 @@ impl Terminals {
         s.slots.auto_fix_enabled = config.auto_fix;
         s.pool = Some(Pool {
             ids: config.agent_ids.clone(),
-            stop: stopping,
+            stop: gate,
             workers,
         });
         Ok(ScheduleState {
@@ -172,14 +202,13 @@ impl Terminals {
             s.slots.orchestrator_running = false;
             let p = s.pool.take();
             if let Some(p) = &p {
-                p.stop.store(true, Ordering::Release);
+                p.stop.trigger();
             }
             p
         };
         self.stop_all();
         if let Some(p) = pool {
             for h in p.workers {
-                h.thread().unpark();
                 let _ = h.join();
             }
         }
@@ -195,5 +224,50 @@ impl Terminals {
             auto_fix_enabled: s.slots.auto_fix_enabled,
             active_agent_ids: vec![],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn stop_gate_ignores_stale_unpark_token() {
+        let gate = StopGate::new(Arc::new(AtomicBool::new(false)));
+        thread::current().unpark();
+        let started = Instant::now();
+        gate.wait_timeout(Duration::from_millis(60));
+        let elapsed = started.elapsed();
+        // Clean up the unpark token left on the test runner thread.
+        thread::park_timeout(Duration::ZERO);
+        assert!(
+            elapsed >= Duration::from_millis(40),
+            "wait_timeout returned early despite condvar backoff: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn stop_gate_wakes_immediately_on_trigger() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let gate = Arc::new(StopGate::new(flag.clone()));
+        let notifier = gate.clone();
+        let handle = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(30));
+            notifier.trigger();
+        });
+        let started = Instant::now();
+        gate.wait_timeout(Duration::from_secs(5));
+        let elapsed = started.elapsed();
+        let _ = handle.join();
+        assert!(flag.load(Ordering::Acquire));
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "wait_timeout did not wake promptly on trigger: {elapsed:?}"
+        );
+
+        let started_after = Instant::now();
+        gate.wait_timeout(Duration::from_secs(5));
+        assert!(started_after.elapsed() < Duration::from_millis(100));
     }
 }
