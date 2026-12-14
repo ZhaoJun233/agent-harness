@@ -397,3 +397,80 @@ async fn restart_rotates_stale_token_before_listening() -> TestResult {
 
     d.stop().await
 }
+
+#[tokio::test]
+async fn observability_logs_print_schema_purity_and_fail_fast_env() -> TestResult {
+    let tmp = tempdir()?;
+    let repo = tmp.path().join("repo");
+    let data = tmp.path().join("data");
+    init_repo(&repo)?;
+
+    // 1. --print-schema 跳过日志初始化：stdout 为纯 JSON，stderr 为空，不创建 logs/。
+    let schema = timeout(
+        Duration::from_secs(10),
+        Command::new(env!("CARGO_BIN_EXE_lockbayd"))
+            .args(["--print-schema", "--data-dir"])
+            .arg(&data)
+            .env("LOCKBAY_LOG_LEVEL", "invalid-ignored-by-print-schema")
+            .output(),
+    )
+    .await??;
+    assert!(schema.status.success());
+    assert!(schema.stderr.is_empty());
+    let parsed: Value = serde_json::from_slice(&schema.stdout)?;
+    assert!(parsed.get("health").is_some());
+    assert!(!data.join("logs").exists());
+
+    // 2. 非法日志环境变量在启动期 fail-fast 退出。
+    for (key, val) in [
+        ("RUST_LOG", "lockbay_daemon=notalevel"),
+        ("LOCKBAY_LOG_LEVEL", "bogus"),
+        ("LOCKBAY_LOG_FORMAT", "yaml"),
+        ("LOCKBAY_LOG_RETENTION", "0"),
+    ] {
+        let out = timeout(
+            Duration::from_secs(10),
+            Command::new(env!("CARGO_BIN_EXE_lockbayd"))
+                .args(["--port", "0", "--workspace"])
+                .arg(&repo)
+                .arg("--data-dir")
+                .arg(&data)
+                .env_remove("RUST_LOG")
+                .env_remove("LOCKBAY_LOG_LEVEL")
+                .env_remove("LOCKBAY_LOG_FORMAT")
+                .env_remove("LOCKBAY_LOG_RETENTION")
+                .env(key, val)
+                .output(),
+        )
+        .await??;
+        assert!(!out.status.success(), "{key}={val} should fail fast");
+        assert!(out.stdout.is_empty());
+    }
+
+    // 3. 正常启动保留精确 stderr 首行，并在 <data_dir>/logs 下生成按日轮转日志与 crash.log，且不含令牌。
+    let d = Daemon::start(&repo, &data).await?;
+    let token = d.token.clone();
+    let ws = d.req("GET", "/api/workspaces", None, &[]).await?;
+    assert_eq!(ws.status, 200);
+    d.stop().await?;
+
+    let logs_dir = data.join("logs");
+    assert!(logs_dir.is_dir());
+    assert!(logs_dir.join("crash.log").is_file());
+    let mut found_log = None;
+    for entry in fs::read_dir(&logs_dir)? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if name.starts_with("lockbayd.") && name.ends_with(".log") {
+            found_log = Some(path);
+        }
+    }
+    let log_path = found_log.ok_or("missing lockbayd daily log file")?;
+    let content = fs::read_to_string(&log_path)?;
+    assert!(content.contains("lockbayd logging initialized"));
+    assert!(!content.contains(&token));
+    Ok(())
+}

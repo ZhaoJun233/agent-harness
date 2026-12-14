@@ -12,6 +12,7 @@ lockbay-core.workspace = true
 schemars.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 cap-std = "4"
 cap-fs-ext = "4"
 dunce = "1"

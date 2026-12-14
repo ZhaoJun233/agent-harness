@@ -42,6 +42,7 @@ impl Audit {
     }
 
     fn write(&self, event: Option<Event<'_>>) -> bool {
+        let action = event.as_ref().map_or("prune", |e| e.action);
         let written = self.0.lock().is_ok_and(|mut dir| {
             let root = match &mut *dir {
                 Directory::Persistent(root) => root.as_path(),
@@ -58,6 +59,7 @@ impl Audit {
             })
         });
         if !written {
+            tracing::error!(action, "audit write unavailable; authorization blocked");
             let _ = writeln!(
                 std::io::stderr().lock(),
                 "lockbay: audit unavailable; authorization requires a successful audit write"

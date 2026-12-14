@@ -121,6 +121,10 @@ impl State {
             .and_then(|clock| clock.meter.as_mut())
             .is_some_and(|gate| gate.warn(now))
         {
+            tracing::warn!(
+                agent_id = %crate::personal::sanitize_log_field(id),
+                "trusted usage unavailable; new calls paused"
+            );
             let _ = writeln!(std::io::stderr(), "lockbay: {WARNING}");
             self.output(id, format!("\r\n[Lockbay] {WARNING}\r\n"));
         }

@@ -70,8 +70,10 @@ async fn control(
             terminal.invalidate_heartbeats();
         }
         if matches!(body, Ok(Json(Control::Pause {}))) {
+            tracing::info!("managed gateway paused by control request");
             Ok(Json(serde_json::json!({"paused":true})))
         } else {
+            tracing::warn!("managed gateway handshake failed; admission paused");
             eprintln!("lockbay: gateway handshake failed");
             Err(unavailable())
         }

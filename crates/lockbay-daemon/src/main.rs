@@ -7,6 +7,7 @@ mod events;
 mod hook;
 mod manual;
 mod metering;
+mod observability;
 mod personal;
 mod preview;
 mod schedule_request;
@@ -179,6 +180,7 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     let parent = opts.ephemeral_parent_pid.map(NonZeroU32::get);
     let watch = watchdog::Parent::open(parent)?;
     let (data, legacy) = directories(opts.data_dir)?;
+    let _observability = observability::init_daemon(&data)?;
     // 先由 lockbay-store 抢占 <data_dir>/daemon.lock 单实例锁，再轮换落盘 daemon.token，
     // 最后绑定监听端口，确保端口就绪时磁盘令牌必然已是本实例最新令牌。
     let registry = Registry::start(

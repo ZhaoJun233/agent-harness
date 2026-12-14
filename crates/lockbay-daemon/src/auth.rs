@@ -20,6 +20,15 @@ pub(super) struct WsTicket {
     pub(super) expires_in_secs: u64,
 }
 
+impl std::fmt::Debug for WsTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WsTicket")
+            .field("ticket", &"<redacted>")
+            .field("expires_in_secs", &self.expires_in_secs)
+            .finish()
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct AuthState {
     inner: Arc<BearerAuth>,
@@ -170,6 +179,9 @@ mod tests {
 
         let ticket = auth.issue_ws_ticket();
         assert_eq!(ticket.expires_in_secs, 30);
+        let debug_repr = format!("{ticket:?}");
+        assert!(debug_repr.contains("<redacted>"));
+        assert!(!debug_repr.contains(&ticket.ticket));
         assert!(auth.consume_ws_ticket(Some(&ticket.ticket)));
         assert!(!auth.consume_ws_ticket(Some(&ticket.ticket)));
         assert!(!auth.consume_ws_ticket(Some(&token)));
