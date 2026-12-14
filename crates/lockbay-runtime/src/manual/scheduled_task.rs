@@ -25,10 +25,33 @@ enum Outcome {
     Deferred,
 }
 
+fn resolve_outcome(
+    checkpoint: Result<()>,
+    result: Result<Outcome>,
+    exhausted: bool,
+) -> Result<Outcome> {
+    if exhausted {
+        return match result {
+            Err(error) if !matches!(error, E::Cancelled) => Err(E::Conflict(format!(
+                "{}; cleanup or accounting failed: {error}",
+                budget::EXHAUSTED
+            ))),
+            _ => Ok(Outcome::Failed(budget::EXHAUSTED.into())),
+        };
+    }
+    match (checkpoint, result) {
+        (Err(_), Err(e)) if !matches!(e, E::Cancelled) => {
+            Ok(Outcome::Failed(format!("Cancelled; {e}")))
+        }
+        (Err(_), _) => Ok(Outcome::Failed("Cancelled".into())),
+        (Ok(()), outcome) => outcome,
+    }
+}
+
 impl Execution<'_> {
     pub(super) fn checkpoint(&self) -> Result<()> {
         if self.stop.load(Ordering::Acquire) || self.worker.stopping.load(Ordering::Acquire) {
-            return Err(E::Conflict("Cancelled".into()));
+            return Err(E::Cancelled);
         }
         Ok(())
     }
@@ -36,7 +59,7 @@ impl Execution<'_> {
         let _done = OnExit(self.done.clone());
         // Keep the tree exclusive through publication of the verified SHA.
         let mut snapshot_guard = None;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let result = crate::personal::with_caught_unwind(std::panic::AssertUnwindSafe(|| {
             self.execute(&mut snapshot_guard)
         }))
         .unwrap_or_else(|_| Err(std::io::Error::other("Task worker failed").into()));
@@ -44,27 +67,10 @@ impl Execution<'_> {
             let w = self.worker;
             let mut s = w.hub.state();
             s.cancel(&w.agent);
-            let result = match (self.checkpoint(), result) {
-                (_, outcome)
-                    if s.budget_clock(&w.agent)
-                        .is_some_and(|clock| clock.exhausted()) =>
-                {
-                    match outcome {
-                        Err(error) if error.to_string() != "Cancelled" => {
-                            Err(E::Conflict(format!(
-                                "{}; cleanup or accounting failed: {error}",
-                                budget::EXHAUSTED
-                            )))
-                        }
-                        _ => Ok(Outcome::Failed(budget::EXHAUSTED.into())),
-                    }
-                }
-                (Err(_), Err(e)) if e.to_string() != "Cancelled" => {
-                    Ok(Outcome::Failed(format!("Cancelled; {e}")))
-                }
-                (Err(_), _) => Ok(Outcome::Failed("Cancelled".into())),
-                (Ok(()), outcome) => outcome,
-            };
+            let exhausted = s
+                .budget_clock(&w.agent)
+                .is_some_and(|clock| clock.exhausted());
+            let result = resolve_outcome(self.checkpoint(), result, exhausted);
             let deferred = matches!(&result, Ok(Outcome::Deferred));
             let mut idle = slot(&w.agent, w.config.preset_id, "IDLE");
             let failure;
@@ -141,10 +147,7 @@ impl Execution<'_> {
         let bind = || {
             let mut s = w.hub.state();
             self.checkpoint()?;
-            let run = s
-                .runs
-                .get_mut(&w.agent)
-                .ok_or_else(|| E::Conflict("Cancelled".into()))?;
+            let run = s.runs.get_mut(&w.agent).ok_or(E::Cancelled)?;
             run.cwd = path.into();
             let name = path
                 .to_str()
@@ -226,5 +229,43 @@ impl Execution<'_> {
             .into(),
         );
         Ok(allowed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Outcome, resolve_outcome};
+    use crate::artifacts::ArtifactError as E;
+
+    #[test]
+    fn exhausted_distinguishes_structured_cancelled_from_conflict_text() {
+        let cancelled = resolve_outcome(Ok(()), Err(E::Cancelled), true);
+        assert!(matches!(
+            cancelled,
+            Ok(Outcome::Failed(ref msg)) if msg == super::budget::EXHAUSTED
+        ));
+        let conflict = resolve_outcome(Ok(()), Err(E::Conflict("Cancelled".into())), true);
+        assert!(matches!(
+            conflict,
+            Err(E::Conflict(ref msg)) if msg.contains("cleanup or accounting failed: Cancelled")
+        ));
+    }
+
+    #[test]
+    fn stopped_distinguishes_structured_cancelled_from_conflict_text() {
+        let cancelled = resolve_outcome(Err(E::Cancelled), Err(E::Cancelled), false);
+        assert!(matches!(
+            cancelled,
+            Ok(Outcome::Failed(ref msg)) if msg == "Cancelled"
+        ));
+        let conflict = resolve_outcome(
+            Err(E::Cancelled),
+            Err(E::Conflict("Cancelled".into())),
+            false,
+        );
+        assert!(matches!(
+            conflict,
+            Ok(Outcome::Failed(ref msg)) if msg == "Cancelled; Cancelled"
+        ));
     }
 }

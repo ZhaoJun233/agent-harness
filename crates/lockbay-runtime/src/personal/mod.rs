@@ -1,10 +1,12 @@
 mod config;
+mod crash_report;
 mod memory;
 mod permissions;
 use chrono::{DateTime, SecondsFormat, Utc};
+pub use crash_report::{install_daemon_panic_hook, sanitize_log_field, with_caught_unwind};
 pub(crate) use memory::private_database;
 pub use memory::{Deleted, MemoryError, NewRecord, Page, Record};
-pub use permissions::write_restricted_token;
+pub use permissions::{ensure_private_dir, write_restricted_token};
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::{io, path::Path};

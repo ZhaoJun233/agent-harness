@@ -1,8 +1,82 @@
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+pub(super) fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+pub(super) fn reject_unsafe(path: &Path, expect_dir: bool) -> io::Result<Option<fs::Metadata>> {
+    let meta = match fs::symlink_metadata(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        res => res?,
+    };
+    if meta.is_symlink() || is_reparse_point(&meta) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unsafe symlink or reparse point",
+        ));
+    }
+    let valid_type = if expect_dir {
+        meta.is_dir()
+    } else {
+        meta.is_file()
+    };
+    if !valid_type {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected path type",
+        ));
+    }
+    Ok(Some(meta))
+}
+
+/// 确保私有目录存在、拒绝符号链接与重解析点，并施加当前用户独占权限（Unix 0700 / Windows 继承 DACL）。
+pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
+    if reject_unsafe(path, true)?.is_none() {
+        let mut missing: Vec<PathBuf> = Vec::new();
+        let mut cur = path;
+        loop {
+            match reject_unsafe(cur, true)? {
+                Some(_) => break,
+                None => {
+                    missing.push(cur.to_path_buf());
+                    let Some(parent) = cur.parent().filter(|p| !p.as_os_str().is_empty()) else {
+                        break;
+                    };
+                    cur = parent;
+                }
+            }
+        }
+        for dir in missing.iter().rev() {
+            match fs::create_dir(dir) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err),
+            }
+            if reject_unsafe(dir, true)?.is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "directory disappeared",
+                ));
+            }
+        }
+    } else if let Some(parent) = path.parent().filter(|p| p.file_name().is_some()) {
+        reject_unsafe(parent, true)?;
+    }
+    protect(path, true)
+}
 
 /// 将控制面 Bearer Token 原子安全落盘：同目录创建随机临时文件并收紧权限（Unix 0600 / Windows 仅当前用户 ACL），
 /// 落盘 sync 后再原子重命名替换 `daemon.token`，防止并发读取半截令牌或跟随符号链接。
@@ -161,7 +235,7 @@ pub(super) fn protect(path: &Path, directory: bool) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::write_restricted_token;
+    use super::{ensure_private_dir, write_restricted_token};
     use std::{fs, io};
 
     #[test]
@@ -180,6 +254,38 @@ mod tests {
             assert_eq!(entries, vec!["daemon.token".to_owned()]);
         }
         let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn ensure_private_dir_rejects_file_and_links() -> io::Result<()> {
+        let root =
+            std::env::temp_dir().join(format!("lockbay-privdir-test-{}", uuid::Uuid::new_v4()));
+        let logs = root.join("logs");
+        ensure_private_dir(&logs)?;
+        assert!(logs.is_dir());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&logs)?.permissions().mode() & 0o777, 0o700);
+        }
+
+        let file_path = root.join("not-a-dir");
+        fs::write(&file_path, b"x")?;
+        assert!(ensure_private_dir(&file_path).is_err());
+
+        let target = root.join("real-target");
+        fs::create_dir(&target)?;
+        let link = root.join("linked-logs");
+        #[cfg(windows)]
+        junction::create(&target, &link)?;
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &link)?;
+        assert!(ensure_private_dir(&link).is_err());
+        assert!(ensure_private_dir(&link.join("nested")).is_err());
+
+        let _ = fs::remove_dir_all(&root);
         Ok(())
     }
 }

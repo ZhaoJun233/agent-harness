@@ -22,7 +22,7 @@ impl Job {
         let id = self.id.to_string();
         let mut created = None;
         let mut spawned = false;
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let result = crate::personal::with_caught_unwind(std::panic::AssertUnwindSafe(|| {
             self.execute(gate, &mut created, &mut spawned)
         }))
         .unwrap_or_else(|_| Err(std::io::Error::other("PTY worker failed").into()));
