@@ -1170,6 +1170,7 @@ dependencies = [
  "lol_html",
  "nix",
  "regex",
+ "rusqlite",
  "same-file",
  "schemars",
  "serde",

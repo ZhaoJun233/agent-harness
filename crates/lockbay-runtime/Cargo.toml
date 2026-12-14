@@ -47,6 +47,7 @@ libc = "0.2"
 nix = { version = "0.30", features = ["fs", "user", "term", "signal", "process"] }
 
 [dev-dependencies]
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 tokio = { version = "1", features = ["test-util", "macros"] }
 
 [lints]

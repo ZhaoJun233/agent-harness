@@ -19,6 +19,7 @@ fn split_cursor_edits_cancel_and_tainted_controls_do_not_submit_unchecked_text()
     assert!(matches!(&editor.feed("De\x1b[Ft\r")[..], [Line::Text(s)] if s == "echo test"));
     for input in [
         "history\x1b[A\r",
+        "\x1b[O\x1b[Iecho local735\r",
         "echo\targ\r",
         "echo\x1b]untrusted\x07\r",
         "half\x1b[\r",
