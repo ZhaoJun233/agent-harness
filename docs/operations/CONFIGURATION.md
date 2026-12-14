@@ -157,6 +157,21 @@ with coordinator(private_dir, driver, create=first_install) as launcher:
 
 启动、每次写入及运行中每分钟清理满 7 天的记录。停机或存储故障期间清理可能延迟；恢复后重新清理。库文件受本地权限保护，不提供加密或物理擦除保证。`audit.db` 写入连接设置 500 毫秒 SQLite `busy_timeout`（`crates/lockbay-store/src/audit.rs`），允许在线只读热备快照短暂持锁完成而不丢审计事件；若遇持续写锁或存储故障，标准错误输出固定告警，新增批准快速失败并返回 409，保留请求供重试或拒绝，Hook 和调度复用均不放行。拒绝、取消和停止仍生效，故障期间未写入的事件不补记。检查专用目录权限、可用空间和数据库占用后重试。
 
+## 运行日志与私密崩溃报告
+
+守护进程 `lockbayd` 的运行日志仅由环境变量控制，不修改 TOML v1 配置文件，也不向 `stdout`/`stderr` 写入日志，确保 `--print-schema` 的纯 JSON `stdout` 与 4 条固定 `stderr` 协议行不受影响（`--print-schema` 与 `--internal-pty-owner` 模式跳过日志与崩溃钩子初始化）。
+
+|环境变量|默认值|合法值与说明|
+|---|---|---|
+|`RUST_LOG`|未设|最高优先级，标准 `tracing` 过滤指令，设置时覆写 `LOCKBAY_LOG_LEVEL`；空串或非法指令启动期直接报错退出。|
+|`LOCKBAY_LOG_LEVEL`|`info`|`error`、`warn`、`info`、`debug`、`trace`、`off`（设为 `off` 且未设 `RUST_LOG` 时跳过文件日志写入）；非法值启动期直接报错退出。|
+|`LOCKBAY_LOG_FORMAT`|`text`|`text`（无 ANSI 单行文本）或 `json`（JSONL）；非法值启动期直接报错退出。|
+|`LOCKBAY_LOG_RETENTION`|`7`|整数 `1`–`90`，对应按日轮转保留文件数；超界或非整数启动期直接报错退出。|
+
+- **轮转运行日志**：写入 `<data_dir>/logs/lockbayd.YYYY-MM-DD.log`（按日轮转，不创建符号链接）。启动期校验并收紧 `<data_dir>/logs` 权限（拒绝符号链接与 Windows 重解析点；Unix `0700`，Windows 仅当前用户可继承 DACL）。若目录不可写或权限校验失败，自动降级为无文件日志，不阻断 `lockbayd` 启动。所有结构化日志字段均清洗换行与控制字符，且不输出 Bearer 令牌、WebSocket 票据、`meter_key` 或用户正文。
+- **守护进程崩溃报告**：启动期预打开受权限保护的 `<data_dir>/logs/crash.log`（拒绝符号链接与重解析点；Unix `0600`，Windows 仅当前用户 DACL）。发生未捕获致命 panic 时非阻塞写入时间、组件、位置、截断摘要及堆栈，并仅向 `stderr` 输出一行固定脱敏摘要 `lockbayd: fatal internal error (report_written=true|false)`；被 `with_caught_unwind` 边界捕获的内部工作线程 panic 仅静默写 `crash.log`，不向 `stderr` 输出噪声。
+- **CLI 脱敏 Panic 钩子**：`lockbay` 短命 CLI 不引入日志后端，也不主动创建 `<data_dir>/logs`。仅当受保护的 `<data_dir>/logs` 已存在且非链接/重解析点时尝试追加写入 `<data_dir>/logs/cli-crash.log`；发生 panic 时绝不写 `stdout`，仅向 `stderr` 输出单行固定脱敏 JSON `{"code":"INTERNAL_ERROR","app":"lockbay","report_written":true|false}`。
+
 ## 升级、回退与排障
 
 旧配置缺省时不创建个人库。关闭记忆并重启会停止访问，不删除数据。升级/回退前先停服并保留目录及伴随文件，不覆盖未知高版本数据库。配置错误按文件类别和位置修正后再启动。401 检查令牌轮换、目录与环境覆盖，403 检查 Client、Origin 和开关，409 检查 PID、停机状态或并发写入。端口占用先核实实例，不删除在用锁。
