@@ -1,6 +1,6 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createTerminalSocket, type TerminalSocketHandle } from "../services/wsClient";
 import type { WsConnectionState } from "../types/protocol";
 import { WARM_DARK_XTERM_THEME } from "../types/terminalThemes";
@@ -11,10 +11,13 @@ import {
   createAnsiScanState,
   createTerminalFitController,
 } from "./terminalFit";
+import { createTerminalOutput } from "./terminalOutput";
 
 export interface UseAgentTerminalOptions {
+  readonly closing?: boolean;
   readonly workspaceId: string;
   readonly agentId: string;
+  readonly guardedShell: boolean;
   readonly activePid: number | null;
   readonly xtermTheme?: ITheme;
   readonly fontSize?: number;
@@ -27,7 +30,9 @@ export interface UseAgentTerminalOptions {
 export function useAgentTerminal(options: UseAgentTerminalOptions) {
   const {
     workspaceId,
+    closing = false,
     agentId,
+    guardedShell,
     activePid,
     xtermTheme = WARM_DARK_XTERM_THEME,
     fontSize = 13,
@@ -43,10 +48,17 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
   const prevPidRef = useRef<number | null>(activePid);
   const [wsStatus, setWsStatus] = useState<WsConnectionState>("connecting");
   const [hasOutput, setHasOutput] = useState(false);
+  const outputRef = useRef<ReturnType<typeof createTerminalOutput> | null>(null);
+  const shellRef = useRef(guardedShell);
+
+  useLayoutEffect(() => {
+    shellRef.current = guardedShell;
+    outputRef.current?.setShell(guardedShell);
+  }, [guardedShell]);
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || closing) return;
 
     hasOutputRef.current = false;
     setHasOutput(false);
@@ -61,6 +73,8 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
     let disposed = false;
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
+    const output = createTerminalOutput(term, shellRef.current);
+    outputRef.current = output;
     attachSmartKeyHandler(term, () => !disposed);
     term.open(container);
     termRef.current = term;
@@ -74,14 +88,14 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
           hasOutputRef.current = true;
           setHasOutput(true);
         }
-        term.write(chunk);
+        output.write(chunk);
       },
       onStatusChange: setWsStatus,
       onOpen: (isReconnect) => {
         if (isReconnect) {
           hasOutputRef.current = false;
           setHasOutput(false);
-          term.reset();
+          output.reset();
         }
         fitAndSend(true);
       },
@@ -115,11 +129,12 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       inputDisp.dispose();
+      outputRef.current = null;
       socket.dispose();
       term.dispose();
       termRef.current = null;
     };
-  }, [workspaceId, agentId]);
+  }, [workspaceId, agentId, closing]);
 
   useEffect(() => {
     initialThemeRef.current = xtermTheme;

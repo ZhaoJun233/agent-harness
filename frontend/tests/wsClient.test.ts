@@ -9,7 +9,7 @@ class MockWebSocket {
 
   readyState = MockWebSocket.CONNECTING;
   onopen: (() => void) | null = null;
-  onclose: ((ev: { code: number }) => void) | null = null;
+  onclose: ((ev: { code: number; reason: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   onmessage: ((ev: { data: string }) => void) | null = null;
   sent: string[] = [];
@@ -33,9 +33,9 @@ class MockWebSocket {
     this.onopen?.();
   }
 
-  triggerClose(code: number): void {
+  triggerClose(code: number, reason = ""): void {
     this.readyState = MockWebSocket.CLOSED;
-    this.onclose?.({ code });
+    this.onclose?.({ code, reason });
   }
 }
 
@@ -47,6 +47,27 @@ describe("wsClient", () => {
     globalThis.WebSocket = originalWs;
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("retires a closed workspace and ignores late callbacks from that socket", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", globalThis);
+    vi.stubGlobal("WebSocket", MockWebSocket);
+    const ticket = vi.fn(async () => Response.json({ ticket: "once", expires_in_secs: 30 }));
+    vi.stubGlobal("fetch", ticket);
+    const onData = vi.fn();
+    const handle = createTerminalSocket({ workspaceId: "ws-alpha", agentId: "agent-1", onData });
+    await vi.advanceTimersByTimeAsync(0);
+    const first = MockWebSocket.instances[0];
+    expect(first).toBeDefined();
+    first?.triggerOpen();
+    first?.triggerClose(1000, "Workspace closed");
+    first?.onmessage?.({ data: "stale" });
+    first?.triggerClose(1006);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(onData).not.toHaveBeenCalled();
+    expect(ticket).toHaveBeenCalledTimes(1);
+    handle.dispose();
   });
 
   it("never falls back to a ticketless socket on 401", async () => {

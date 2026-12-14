@@ -118,10 +118,11 @@ export function TerminalSplitGrid(props: TerminalSplitGridProps) {
         const slotAliases = resolveEntryAliases(inActive, workspaceId, aliases, wsMap, repoMap);
         const displayName = resolveAgentDisplayName(slot.agent_id, slotAliases);
         const busy = isTerminalPaneBusy(busyKeys, workspaceId, slot.agent_id);
+        const version = wsMap[workspaceId]?.summary.metadata_version;
 
         return (
           <div
-            key={entry.key}
+            key={`${entry.key}:${version?.instance}:${version?.mount}`}
             data-workspace-id={workspaceId}
             data-slot-id={slot.agent_id}
             style={
@@ -135,6 +136,7 @@ export function TerminalSplitGrid(props: TerminalSplitGridProps) {
             className={isVisible ? "relative flex h-full min-h-0 min-w-0 flex-col" : "hidden"}
           >
             <TerminalPane
+              closing={busyKeys.has(`close:${workspaceId}`)}
               workspaceId={workspaceId}
               slot={slot}
               displayName={displayName}

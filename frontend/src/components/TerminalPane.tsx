@@ -7,10 +7,12 @@ import type { AgentSlotState, WsConnectionState } from "../types/protocol";
 import { AGENT_STATUS_META } from "../types/statusMeta";
 import { CloseIcon, MaximizeIcon } from "./Icons";
 import { InlineRenameInput } from "./InlineRenameInput";
+import { ManualReview } from "./ManualReview";
 import { StatusDot } from "./StatusDot";
 import { TerminalEmptyOverlay, TerminalResidualBanner } from "./TerminalEmptyOverlay";
 
 export interface TerminalPaneProps {
+  readonly closing?: boolean;
   readonly workspaceId: string;
   readonly slot: AgentSlotState;
   readonly displayName?: string;
@@ -60,6 +62,7 @@ function PaneHeaderActions(opts: {
       >
         清屏
       </button>
+      <ManualReview workspaceId={props.workspaceId} agentId={slot.agent_id} />
       <button
         type="button"
         title={isExpanded ? "还原网格视图" : "展开单终端"}
@@ -162,8 +165,10 @@ export function TerminalPane(props: TerminalPaneProps) {
   const { workspaceId, slot, isFocused, xtermTheme, fontSize, onRegisterWriter } = props;
   const isRunning = isSlotBusy(slot);
   const { containerRef, wsStatus, hasOutput, clearTerminal } = useAgentTerminal({
+    closing: props.closing,
     workspaceId,
     agentId: slot.agent_id,
+    guardedShell: slot.preset_id === "shell",
     activePid: slot.pid,
     xtermTheme,
     fontSize,

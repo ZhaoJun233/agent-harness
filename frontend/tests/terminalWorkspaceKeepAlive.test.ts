@@ -13,6 +13,7 @@ const termMocks = vi.hoisted(() => ({
   socketCtor: vi.fn(),
   fitFn: vi.fn(),
   termDispose: vi.fn(),
+  write: vi.fn(),
   optionsList: [] as Array<{ theme?: unknown; fontSize?: number }>,
 }));
 
@@ -27,7 +28,7 @@ vi.mock("@xterm/xterm", () => ({
     loadAddon(): void {}
     attachCustomKeyEventHandler(): void {}
     open(): void {}
-    write(): void {}
+    write = termMocks.write;
     clear(): void {}
     reset(): void {}
     hasSelection(): boolean {
@@ -172,6 +173,35 @@ describe("terminalWorkspaceKeepAlive", () => {
     await act(async () => root.unmount());
     container.remove();
     vi.unstubAllGlobals();
+  });
+
+  it("switches Shell focus reporting without reconnecting", async () => {
+    const slot = demoSlots[0];
+    if (!slot) throw new Error("Missing demo slot");
+    termMocks.write.mockClear();
+    const render = (preset: AgentSlotState["preset_id"]) =>
+      act(async () =>
+        root.render(
+          createElement(WorkspaceHarness, {
+            expandedAgentId: null,
+            themeKind: "dark",
+            slots: [{ ...slot, preset_id: preset }],
+          }),
+        ),
+      );
+    await render("codex");
+    const socket = termMocks.socketCtor.mock.calls[0]?.[0] as { onData(data: string): void };
+    const combined = "\x1b[?1004;2004h";
+    await act(async () => socket.onData(combined));
+    expect(termMocks.write).toHaveBeenLastCalledWith(combined);
+    await render("shell");
+    expect(termMocks.write).toHaveBeenCalledWith("\x1b[?1004l");
+    await act(async () => socket.onData(combined));
+    expect(termMocks.write).toHaveBeenLastCalledWith("\x1b[?2004h");
+    await render("custom");
+    await act(async () => socket.onData(combined));
+    expect(termMocks.write).toHaveBeenLastCalledWith(combined);
+    expect(termMocks.socketDispose).not.toHaveBeenCalled();
   });
 
   it("computes slot visibility for tabs/grid/expand and clamps fontSize", () => {

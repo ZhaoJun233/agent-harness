@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class MockTerminal {
+    parser = { registerCsiHandler: () => ({ dispose: vi.fn() }) };
     cols = 80;
     rows = 24;
     options: Record<string, unknown> = {};

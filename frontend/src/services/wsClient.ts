@@ -129,6 +129,16 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
   let hasOpenedOnce = false;
   let connectSeq = 0;
 
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    if (timer !== null) window.clearTimeout(timer);
+    timer = null;
+    closeSocketSafely(socket);
+    socket = null;
+    options.onStatusChange?.("closed");
+  };
+
   const sendFrame = (frame: TerminalClientFrame): void => {
     if (!disposed && socket !== null && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify(frame));
@@ -160,6 +170,11 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
     };
     ws.onclose = (event) => {
       if (disposed || socket !== ws) return;
+      socket = null;
+      if (event.code === 1000 && event.reason === "Workspace closed") {
+        dispose();
+        return;
+      }
       if (handlePolicyClose(event, options)) return;
       options.onStatusChange?.("reconnecting");
       scheduleReconnect();
@@ -195,13 +210,6 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
       const safeRows = Math.min(MAX_TERMINAL_DIM, Math.max(1, Math.floor(rows)));
       sendFrame({ type: "resize", cols: safeCols, rows: safeRows });
     },
-    dispose: () => {
-      disposed = true;
-      if (timer !== null) window.clearTimeout(timer);
-      timer = null;
-      closeSocketSafely(socket);
-      socket = null;
-      options.onStatusChange?.("closed");
-    },
+    dispose,
   };
 }
