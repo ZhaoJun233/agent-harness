@@ -1,5 +1,15 @@
 use crate::{Blackboard, BoardError, StoreError, TaskRecord, TaskStatus, blackboard::require_task};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use std::time::Duration;
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct ExecutionTime {
+    pub total: Duration,
+    pub verification: Duration,
+}
+
+const OWNED: &str = "task_id=?1 AND assigned_agent_id=?2 AND attempt_count=?3
+ AND status IN ('RUNNING','WAITING_APPROVAL','VERIFYING')";
 
 const NEXT: &str = "SELECT task_id FROM tasks t WHERE status='PENDING'
  AND NOT EXISTS(SELECT 1 FROM tasks a WHERE a.assigned_agent_id=?1 AND a.status IN ('RUNNING','WAITING_APPROVAL','VERIFYING'))
@@ -30,6 +40,56 @@ pub enum Step<'a> {
 }
 
 impl Blackboard {
+    pub fn execution_time(&self, owner: &Attempt) -> Result<ExecutionTime, BoardError> {
+        let sql = format!(
+            "SELECT execution_ns,verification_ns FROM tasks WHERE {OWNED}
+            AND verification_ns BETWEEN 0 AND execution_ns"
+        );
+        self.conn
+            .query_row(
+                &sql,
+                params![owner.task, owner.agent, owner.number],
+                |row| {
+                    Ok(ExecutionTime {
+                        total: Duration::from_nanos(row.get::<_, i64>(0)? as u64),
+                        verification: Duration::from_nanos(row.get::<_, i64>(1)? as u64),
+                    })
+                },
+            )
+            .optional()
+            .map_err(StoreError::from)?
+            .ok_or_else(|| BoardError::Conflict("Task attempt no longer active".into()))
+    }
+
+    pub fn save_execution_time(
+        &self,
+        owner: &Attempt,
+        used: ExecutionTime,
+    ) -> Result<(), BoardError> {
+        let sql = format!(
+            "UPDATE tasks SET execution_ns=?4,verification_ns=?5 WHERE {OWNED}
+            AND execution_ns <= ?4 AND verification_ns <= ?5 AND ?5 <= ?4"
+        );
+        let nanos = |value: Duration| i64::try_from(value.as_nanos()).unwrap_or(i64::MAX);
+        let count = self
+            .conn
+            .execute(
+                &sql,
+                params![
+                    owner.task,
+                    owner.agent,
+                    owner.number,
+                    nanos(used.total),
+                    nanos(used.verification)
+                ],
+            )
+            .map_err(StoreError::from)?;
+        if count != 1 {
+            return Err(BoardError::Conflict("Stale task accounting".into()));
+        }
+        Ok(())
+    }
+
     pub fn claim(
         &mut self,
         agent: &str,

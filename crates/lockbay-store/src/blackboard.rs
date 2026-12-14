@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     base_commit TEXT,
     snapshot_commit TEXT,
     attempt_count INTEGER NOT NULL DEFAULT 0,
+    execution_ns INTEGER NOT NULL DEFAULT 0,
+    verification_ns INTEGER NOT NULL DEFAULT 0,
     summary_result TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -56,6 +58,8 @@ impl Blackboard {
         .map_err(StoreError::from)?;
         conn.execute_batch(SCHEMA_SQL).map_err(StoreError::from)?;
         ensure_columns(&conn)?;
+        conn.execute_batch(crate::usage::SCHEMA)
+            .map_err(StoreError::from)?;
         Ok(Self { conn })
     }
 
@@ -77,6 +81,16 @@ impl Blackboard {
     }
 
     pub fn create(&mut self, task: &NewTask) -> Result<TaskRecord, BoardError> {
+        self.create_metered(task, &Default::default())
+    }
+}
+
+impl Blackboard {
+    pub fn create_metered(
+        &mut self,
+        task: &NewTask,
+        limits: &crate::usage::Limits,
+    ) -> Result<TaskRecord, BoardError> {
         let mut seen = HashSet::new();
         let deps: Vec<String> = task
             .depends_on
@@ -124,6 +138,7 @@ impl Blackboard {
             ],
         )
         .map_err(StoreError::from)?;
+        limits.insert(&tx, &task.task_id)?;
         let created = require_task(&tx, &task.task_id)?;
         tx.commit().map_err(StoreError::from)?;
         Ok(created)
@@ -173,6 +188,7 @@ impl Blackboard {
                 "Task {task_id} is required by unfinished task {child_id}"
             )));
         }
+        crate::usage::remove(&tx, task_id)?;
         tx.execute("DELETE FROM tasks WHERE task_id=?1;", [task_id])
             .map_err(StoreError::from)?;
         tx.commit().map_err(StoreError::from)?;
@@ -196,6 +212,15 @@ fn ensure_columns(conn: &Connection) -> Result<(), BoardError> {
     if !cols.contains("design_assets") {
         conn.execute("ALTER TABLE tasks ADD COLUMN design_assets TEXT;", [])
             .map_err(StoreError::from)?;
+    }
+    for column in ["execution_ns", "verification_ns"] {
+        if !cols.contains(column) {
+            conn.execute(
+                &format!("ALTER TABLE tasks ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"),
+                [],
+            )
+            .map_err(StoreError::from)?;
+        }
     }
     Ok(())
 }

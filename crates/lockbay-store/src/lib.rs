@@ -1,16 +1,18 @@
 use lockbay_core::WorkspaceId;
 use std::{io, path::Path};
 
+pub mod audit;
 mod blackboard;
 mod execution;
 mod recovery;
 mod registry;
 mod task_record;
+pub mod usage;
 mod workspace_lease;
 mod worktree_tasks;
 pub use blackboard::Blackboard;
 pub mod memory;
-pub use execution::{Attempt, Step};
+pub use execution::{Attempt, ExecutionTime, Step};
 pub use recovery::{Interrupted, recover_interrupted};
 pub use registry::{RegistryDisk, SavedRoots, StoreError};
 pub use task_record::{BoardError, DesignAssets, NewTask, RetryPatch, TaskRecord, TaskStatus};
