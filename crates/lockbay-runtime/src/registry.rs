@@ -1,5 +1,7 @@
+mod inspection;
 mod shutdown;
-use crate::{session::Mount, wire::*, workspace};
+use crate::{Directory, session::Mount, wire::*, workspace};
+use inspection::Prepared;
 use lockbay_core::SafeId;
 use lockbay_store::{RegistryDisk, SavedRoots, StoreError, WorkspaceRoot};
 use std::{
@@ -31,6 +33,7 @@ pub enum RegistryError {
 
 #[derive(Clone)]
 struct Sessions {
+    audit: crate::audit::Audit,
     mounts: Vec<Mount>,
     active: Option<String>,
     recent: Vec<String>,
@@ -41,16 +44,13 @@ struct Sessions {
 
 pub enum Change {
     Open(PathBuf),
+    Prepared(Box<Prepared>),
     Focus(SafeId),
     Close(SafeId),
 }
 pub enum Mutation {
     Updated(Snapshot),
     Closed(Closed, Snapshot, Vec<crate::AgentSlot>),
-}
-pub struct Directory<'a> {
-    pub data: &'a Path,
-    pub legacy: Option<&'a Path>,
 }
 
 pub struct Registry {
@@ -77,7 +77,8 @@ impl Sessions {
             sequence: 1,
         };
         self.next_mount += 1;
-        self.mounts.push(Mount::start(root, version)?);
+        self.mounts
+            .push(Mount::start(root, version, self.audit.clone())?);
         Ok(id)
     }
 
@@ -113,6 +114,7 @@ impl Registry {
         let disk = RegistryDisk::open(dir.data)?;
         let saved = disk.load(dir.legacy)?;
         let mut state = Sessions {
+            audit: crate::audit::Audit::open(dir.data),
             mounts: Vec::new(),
             active: None,
             recent: saved.recent,
@@ -154,41 +156,6 @@ impl Registry {
         }
     }
 
-    pub fn health(&mut self, parent_pid: Option<u32>) -> Health {
-        let active = self
-            .state
-            .mounts
-            .iter_mut()
-            .find(|m| Some(&m.meta.workspace_id) == self.state.active.as_ref());
-        let active_workspace = active.map(|m| {
-            let mut v = m.meta.metadata_version.clone();
-            v.sequence += 1;
-            m.meta = workspace::inspect(&m.root, v);
-            let mut recent_workspaces = self.state.recent.clone();
-            recent_workspaces.retain(|p| p != m.root.path());
-            recent_workspaces.insert(0, m.root.path().into());
-            recent_workspaces.truncate(LIMIT);
-            WorkspaceInfo {
-                meta: m.meta.clone(),
-                recent_workspaces,
-            }
-        });
-        Health {
-            status: Healthy::Ok,
-            app: Product::Lockbay,
-            workspaces_count: self.state.mounts.len(),
-            total_active_agents: self
-                .state
-                .mounts
-                .iter()
-                .map(|m| m.terminals.counts().0)
-                .sum(),
-            active_workspace_id: self.state.active.clone(),
-            active_workspace,
-            parent_pid,
-        }
-    }
-
     pub fn change(&mut self, op: Change) -> Result<Mutation, RegistryError> {
         // Publish new state only after persistence succeeds, including on the close path.
         let mut next = self.state.clone();
@@ -198,6 +165,7 @@ impl Registry {
                 let id = next.mount(workspace::resolve(&path)?)?;
                 next.select(id)?;
             }
+            Change::Prepared(prepared) => next.install(*prepared)?,
             Change::Focus(id) => next.select(id.to_string())?,
             Change::Close(id) => {
                 let id = id.to_string();

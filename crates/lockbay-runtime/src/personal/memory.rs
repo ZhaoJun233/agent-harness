@@ -96,15 +96,19 @@ fn private_file(path: &Path) -> io::Result<()> {
 }
 
 pub(super) fn open(root: &Path) -> io::Result<Memory> {
+    let path = private_database(root, "memory.db")?;
+    Memory::open(&path).map_err(|_| io::Error::other("Unable to open private memory database"))
+}
+
+pub(crate) fn private_database(root: &Path, name: &str) -> io::Result<std::path::PathBuf> {
     if root.file_name().is_none() || root.parent().is_none() {
         return Err(io::Error::other("Dedicated memory directory required"));
     }
     let resolved = dunce::canonicalize(root)?;
     let root = resolved.as_path();
     protect(root, true)?;
-    let path = root.join("memory.db");
     for suffix in ["", "-wal", "-shm", "-journal"] {
-        let file = root.join(format!("memory.db{suffix}"));
+        let file = root.join(format!("{name}{suffix}"));
         match private_file(&file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 if suffix.is_empty() {
@@ -115,7 +119,7 @@ pub(super) fn open(root: &Path) -> io::Result<Memory> {
             result => result?,
         }
     }
-    Memory::open(&path).map_err(|_| io::Error::other("Unable to open private memory database"))
+    Ok(root.join(name))
 }
 
 fn record(id: i64, text: String, created_at: String) -> Record {

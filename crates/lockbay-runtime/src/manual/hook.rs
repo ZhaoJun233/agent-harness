@@ -31,7 +31,7 @@ impl Drop for Ticket {
             .iter()
             .position(|p| p.request.request_id == self.key)
         {
-            let _ = state.answer(i, false);
+            state.cancel_pending(i);
         }
     }
 }
@@ -94,6 +94,7 @@ impl Terminals {
             .map(|r| r.cwd.clone())
             .unwrap_or_else(|| sandbox(repo, cwd));
         let (risk_level, allowed, reason, ticket) = match risk::evaluate(&cmd, cwd, &root) {
+            risk::Risk::Safe if s.meter_blocked(&id) => return Err(super::meter::paused()),
             risk::Risk::Safe => (
                 "SAFE",
                 true,
@@ -102,9 +103,7 @@ impl Terminals {
             ),
             risk::Risk::Blocked => ("BLOCKED", false, risk::BLOCKED.into(), None),
             risk::Risk::Ask(action, _)
-                if s.runs
-                    .get(&id)
-                    .is_some_and(|r| r.task.is_some() && r.allowed.contains(action)) =>
+                if s.reuse(&id, action, lockbay_store::audit::Outcome::HookReuse)? =>
             {
                 (
                     "SAFE",

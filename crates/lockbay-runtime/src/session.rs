@@ -17,6 +17,7 @@ impl Mount {
     pub(crate) fn start(
         root: WorkspaceRoot,
         version: MetadataVersion,
+        audit: crate::audit::Audit,
     ) -> Result<Self, RegistryError> {
         let lease = Arc::new(
             WorkspaceLease::acquire(Path::new(root.path())).map_err(|e| {
@@ -29,7 +30,7 @@ impl Mount {
         );
         crate::tasks::recover(Path::new(root.path())).map_err(io::Error::other)?;
         Ok(Self {
-            terminals: Default::default(),
+            terminals: crate::manual::Terminals::with_audit(audit),
             meta: workspace::inspect(&root, version),
             root,
             lease,
@@ -61,6 +62,17 @@ impl WorkspaceAccess<'_> {
     }
     pub fn terminals(&self) -> crate::manual::Terminals {
         self.mount.terminals.clone()
+    }
+    pub fn publish_merge(&mut self, merged: &crate::worktrees::Merged) -> WorkspaceInfo {
+        let meta = &mut self.mount.meta;
+        meta.metadata_version.sequence += 1;
+        meta.branch = Some(merged.target_branch.clone());
+        meta.head_commit = merged.merge_commit.clone();
+        meta.is_git_repo = true;
+        WorkspaceInfo {
+            meta: meta.clone(),
+            recent_workspaces: self.recent.to_vec(),
+        }
     }
     pub fn refresh(&mut self) -> WorkspaceInfo {
         let mut v = self.mount.meta.metadata_version.clone();

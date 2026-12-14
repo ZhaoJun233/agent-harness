@@ -1,16 +1,23 @@
 mod approval;
+mod audit;
+mod budget;
 mod draft;
 mod hook;
 mod hub;
 mod io;
 mod launch;
 mod lifecycle;
+mod meter;
+mod metering;
+pub use metering::{MeterEvent, MeterStatus};
+mod review;
 mod risk;
 mod rounds;
 mod schedule_config;
 mod scheduled_task;
 mod scheduler;
 mod scope;
+mod screen;
 mod wire;
 mod worker;
 use crate::{
@@ -44,10 +51,12 @@ type Completion = Arc<(Mutex<bool>, Condvar)>;
 pub struct Terminals(Arc<Shared>);
 struct Shared {
     state: Mutex<State>,
+    worktrees: Arc<tokio::sync::Mutex<()>>,
     board: Mutex<()>,
     closed: watch::Sender<bool>,
 }
 struct State {
+    audit: crate::audit::Audit,
     slots: Agents,
     channels: HashMap<String, Channel>,
     runs: HashMap<String, Run>,
@@ -56,13 +65,16 @@ struct State {
     draining: bool,
 }
 struct Channel {
-    chunks: VecDeque<String>,
-    count: usize,
+    history: review::History,
+    review: Option<review::History>,
     tx: broadcast::Sender<String>,
     size: Size,
+    screen: screen::Screen,
     overlay: String,
+    policy_visible: bool,
 }
 struct Run {
+    budget: Option<budget::Clock>,
     token: Uuid,
     stop: Arc<AtomicBool>,
     done: Completion,
@@ -76,9 +88,10 @@ struct Run {
     task: Option<scope::TaskOwner>,
     hook_open: bool,
     stream: Option<scope::Transcript>,
-    allowed: std::collections::HashSet<String>,
+    allowed: HashMap<String, Uuid>,
 }
 struct Pending {
+    correlation: Uuid,
     request: Approval,
     notify: Notify,
     reply: Answer,
@@ -99,8 +112,14 @@ pub enum TerminalAction<'a> {
 }
 impl Default for Terminals {
     fn default() -> Self {
+        Self::with_audit(Default::default())
+    }
+}
+impl Terminals {
+    pub(crate) fn with_audit(audit: crate::audit::Audit) -> Self {
         Self(Arc::new(Shared {
             state: Mutex::new(State {
+                audit,
                 slots: Agents::default(),
                 channels: HashMap::new(),
                 runs: HashMap::new(),
@@ -108,6 +127,7 @@ impl Default for Terminals {
                 pool: None,
                 draining: false,
             }),
+            worktrees: Arc::default(),
             board: Mutex::new(()),
             closed: watch::channel(false).0,
         }))
@@ -140,6 +160,20 @@ impl Terminals {
     }
 }
 impl State {
+    fn retired_pid(&mut self, id: &str, token: Uuid, pid: u32) {
+        if let Some(run) = self.runs.get(id)
+            && run.token == token
+            && let Some(slot) = self
+                .slots
+                .agents
+                .iter_mut()
+                .find(|slot| slot.agent_id == id)
+            && slot.pid == Some(pid)
+        {
+            slot.pid = None;
+            (run.notify)(Notice::Slot(slot.clone()));
+        }
+    }
     fn slot(&mut self, slot: AgentSlot, notify: &Notify) {
         if let Some(old) = self
             .slots

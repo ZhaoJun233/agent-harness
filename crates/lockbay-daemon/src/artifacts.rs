@@ -28,6 +28,47 @@ pub(super) fn routes() -> Router<App> {
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
 }
 
+impl App {
+    pub(super) async fn on_worktrees<T, P, F>(&self, ws: SafeId, prepare: F) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&std::path::Path, &lockbay_runtime::manual::Terminals) -> Result<P, ApiError>
+            + Send
+            + 'static,
+        P: FnOnce(&mut WorkspaceAccess<'_>) -> Result<T, ApiError>,
+    {
+        let id = ws.clone();
+        let hub = self.access(move |r| Ok(r.scope(id)?.terminals())).await?;
+        let guard = tokio::time::timeout(std::time::Duration::from_secs(5), hub.lock_worktrees())
+            .await
+            .map_err(|_| ApiError::new(StatusCode::CONFLICT, "Workspace worktrees busy"))?;
+        let app = self.clone();
+        // One blocking job owns the guard through publication even on HTTP cancellation.
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            let registry = || app.registry.lock().map_err(|_| ApiError::internal());
+            let root = {
+                let mut r = registry()?;
+                if hub.is_closed() || *app.stopping.borrow() {
+                    return Err(ApiError::new(
+                        StatusCode::CONFLICT,
+                        "Workspace session closed",
+                    ));
+                }
+                r.scope(ws.clone())?.root().to_owned()
+            };
+            let publish = prepare(&root, &hub)?;
+            // Close is excluded by the guard. Revalidate the root lease and
+            // finish accepted mutations even during graceful shutdown.
+            let mut r = registry()?;
+            let mut scope = r.scope(ws)?;
+            hub.with_board(|| publish(&mut scope))
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+    }
+}
+
 fn invalid(msg: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, msg)
 }
@@ -39,10 +80,14 @@ fn id(raw: &str, field: &str) -> Result<SafeId, ApiError> {
 async fn scope<T: serde::Serialize + Send + 'static>(
     app: App,
     ws: String,
-    f: impl FnOnce(&mut WorkspaceAccess<'_>) -> Result<T, ApiError> + Send + 'static,
+    f: impl FnOnce(&std::path::Path) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<Json<T>, ApiError> {
     let ws = workspace_id(ws)?;
-    app.on_board(ws, move |s| Ok(Json(f(s)?))).await
+    app.on_worktrees(ws, move |root, _| {
+        let value = f(root)?;
+        Ok(move |_: &mut WorkspaceAccess<'_>| Ok(Json(value)))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -52,13 +97,13 @@ struct FileQuery {
 }
 
 impl FileQuery {
-    fn files(&self, s: &WorkspaceAccess<'_>) -> Result<Files, ApiError> {
+    fn files(&self, root: &std::path::Path) -> Result<Files, ApiError> {
         let wt = self
             .worktree_id
             .as_deref()
             .map(|v| id(v, "query.worktree_id"))
             .transpose()?;
-        Ok(Files::open(s.root(), wt.as_ref())?)
+        Ok(Files::open(root, wt.as_ref())?)
     }
 }
 
@@ -67,14 +112,14 @@ async fn list(
     Path(ws): Path<String>,
     Query(q): Query<FileQuery>,
 ) -> Result<Response, ApiError> {
-    Ok(scope(app, ws, move |s| {
+    Ok(scope(app, ws, move |root| {
         let path = q
             .path
             .as_deref()
             .unwrap_or("")
             .parse()
             .map_err(lockbay_runtime::ArtifactError::from)?;
-        Ok(q.files(s)?.list(&path)?)
+        Ok(q.files(root)?.list(&path)?)
     })
     .await?
     .into_response())
@@ -84,14 +129,14 @@ async fn read(
     Path(ws): Path<String>,
     Query(q): Query<FileQuery>,
 ) -> Result<Response, ApiError> {
-    Ok(scope(app, ws, move |s| {
+    Ok(scope(app, ws, move |root| {
         let path = q
             .path
             .as_deref()
             .ok_or_else(|| invalid("query.path: Field required"))?
             .parse()
             .map_err(lockbay_runtime::ArtifactError::from)?;
-        Ok(q.files(s)?.read(&path)?)
+        Ok(q.files(root)?.read(&path)?)
     })
     .await?
     .into_response())
@@ -104,12 +149,12 @@ async fn write(
 ) -> Result<Response, ApiError> {
     let Json(body) = body.map_err(|_| invalid("body: Invalid request payload"))?;
     let b = crate::edit_request::decode(body)?;
-    Ok(scope(app, ws, move |s| {
+    Ok(scope(app, ws, move |root| {
         let path = b
             .path
             .parse()
             .map_err(lockbay_runtime::ArtifactError::from)?;
-        Ok(Files::open(s.root(), b.worktree.as_ref())?.write(
+        Ok(Files::open(root, b.worktree.as_ref())?.write(
             &path,
             &Edit {
                 content: b.content,
@@ -127,9 +172,11 @@ async fn diff(
     Path((ws, raw)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let wt = id(&raw, "path.worktree_id")?;
-    Ok(scope(app, ws, move |s| {
-        Ok(Worktree::locate(s.root(), &wt)?.diff()?)
-    })
+    Ok(scope(
+        app,
+        ws,
+        move |root| Ok(Worktree::locate(root, &wt)?.diff()?),
+    )
     .await?
     .into_response())
 }
@@ -140,20 +187,19 @@ async fn merge(
     let wt = id(&raw, "path.worktree_id")?;
     let events = app.events.clone();
     let owner = ws.clone();
-    Ok(scope(app, ws, move |s| {
-        let result = Worktree::locate(s.root(), &wt)?
-            .inactive(&s.terminals())?
-            .merge()?;
-        if result.merged {
-            let _ = events.send(Event::WorkspaceChanged {
-                workspace_id: owner,
-                payload: s.refresh(),
-            });
-        }
-        Ok(result)
+    app.on_worktrees(workspace_id(ws)?, move |root, hub| {
+        let result = Worktree::locate(root, &wt)?.inactive(hub)?.merge()?;
+        Ok(move |s: &mut WorkspaceAccess<'_>| {
+            if result.merged {
+                let _ = events.send(Event::WorkspaceChanged {
+                    workspace_id: owner,
+                    payload: s.publish_merge(&result),
+                });
+            }
+            Ok(Json(result).into_response())
+        })
     })
-    .await?
-    .into_response())
+    .await
 }
 async fn remove(
     State(app): State<App>,
@@ -163,19 +209,21 @@ async fn remove(
     let notify = crate::manual::notifier(&app, &ws);
     let events = app.events.clone();
     let owner = ws.clone();
-    Ok(scope(app, ws, move |s| {
-        let (result, updates) = Worktree::locate(s.root(), &wt)?
-            .inactive(&s.terminals())?
-            .remove()?;
-        for payload in updates {
-            let _ = events.send(Event::TaskUpdated {
-                workspace_id: owner.clone(),
-                payload,
-            });
-        }
-        s.terminals().forget_worktree(&wt, &notify);
-        Ok(result)
+    app.on_worktrees(workspace_id(ws)?, move |root, hub| {
+        let removal = Worktree::locate(root, &wt)?.prepare_inactive_removal(hub, &notify)?;
+        Ok(move |s: &mut WorkspaceAccess<'_>| {
+            let (result, updates) = removal.publish().inspect_err(|_| {
+                s.terminals().forget_worktree(&wt, &notify);
+            })?;
+            for payload in updates {
+                let _ = events.send(Event::TaskUpdated {
+                    workspace_id: owner.clone(),
+                    payload,
+                });
+            }
+            s.terminals().forget_worktree(&wt, &notify);
+            Ok(Json(result).into_response())
+        })
     })
-    .await?
-    .into_response())
+    .await
 }

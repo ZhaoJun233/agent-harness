@@ -82,15 +82,8 @@ pub(super) struct Pump<'a> {
 impl Pump<'_> {
     pub(super) fn run(&mut self, launch: &Launch, spawned: &mut bool) -> io::Result<i32> {
         self.timed_out = false;
-        let size = {
-            let mut s = self.hub.state();
-            if !s.live(self.id, self.token) {
-                return Ok(1);
-            }
-            if let Some(r) = s.runs.get_mut(self.id) {
-                r.hook_open = true;
-            }
-            s.channels.get(self.id).map_or(Size::default(), |c| c.size)
+        let Some(size) = self.begin_metered() else {
+            return Ok(1);
         };
         let Spawned {
             process,
@@ -147,16 +140,26 @@ impl Pump<'_> {
                 }
             }
         }
+        let pid = process.pid;
         let mut process = Some(process);
         let result = self.monitor(&mut process, size);
+        if result.is_ok() {
+            self.hub.state().retired_pid(self.id, token, pid);
+        }
         if let Some(r) = self.hub.state().runs.get_mut(self.id)
             && r.token == token
         {
             r.writer = None;
             r.hook_open = false;
+            if let Some(clock) = &mut r.budget {
+                clock.tick(Instant::now(), false);
+            }
         }
         drop(tx);
         let ended = process.map(Process::finish).transpose();
+        if result.is_err() {
+            self.hub.state().retired_pid(self.id, token, pid);
+        }
         let _ = writer.join();
         let _ = reader.join();
         ended?;
@@ -166,16 +169,24 @@ impl Pump<'_> {
         let start = Instant::now();
         let mut deadline = PtyTimeout::new(self.timeout);
         loop {
-            if let Some(code) = process
+            let code = process
                 .as_mut()
                 .ok_or_else(|| io::Error::other("Process stopped"))?
-                .exited()?
-            {
-                return Ok(code);
-            }
+                .exited()?;
             let mut s = self.hub.state();
-            if !s.live(self.id, self.token) {
-                return Ok(1);
+            let observed = Instant::now();
+            let stopped = !s.live(self.id, self.token);
+            if stopped || s.poll_budget(self.id, observed) {
+                drop(s);
+                process
+                    .take()
+                    .ok_or_else(|| io::Error::other("Process stopped"))?
+                    .finish()?;
+                return Ok(if stopped { 1 } else { 124 });
+            }
+            if let Some(code) = code {
+                s.end_process(self.id, observed);
+                return Ok(code);
             }
             if let Some(e) = s
                 .runs
@@ -186,7 +197,9 @@ impl Pump<'_> {
                 return Err(e);
             }
             let mut expired = None;
-            if deadline.poll(|| start.elapsed(), || expired = process.take()) {
+            if s.budget_clock(self.id).is_none()
+                && deadline.poll(|| start.elapsed(), || expired = process.take())
+            {
                 self.timed_out = true;
                 s.output(
                     self.id,
@@ -204,7 +217,14 @@ impl Pump<'_> {
                 s.cancel(self.id);
             }
             let next = s.channels.get(self.id).map(|ch| ch.size);
+            let snapshot = s.budget_snapshot(self.id);
             drop(s);
+            if let Some((owner, used)) = snapshot {
+                owner
+                    .queue
+                    .save_execution_time(&owner.attempt, used)
+                    .map_err(io::Error::other)?;
+            }
             if let Some(next) = next
                 && (next.cols, next.rows) != (current.cols, current.rows)
             {

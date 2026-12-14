@@ -54,6 +54,10 @@ impl Worker {
         }
     }
     fn claim(&self, skip: &[String]) -> Result<Option<Execution<'_>>> {
+        // Pending tasks can be deleted. Do not claim one during its teardown.
+        let Ok(_trees) = self.hub.0.worktrees.try_lock() else {
+            return Ok(None);
+        };
         self.hub.with_board(|| {
             let mut s = self.hub.state();
             if self.stopping.load(Ordering::Acquire) || s.draining || self.hub.is_closed() {
@@ -87,13 +91,18 @@ impl Worker {
     }
 }
 impl Terminals {
+    /// Acquire before the registry and board. A queued file operation must not
+    /// prevent task reads or gateway renewals while a worker is snapshotting.
+    pub async fn lock_worktrees(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.0.worktrees.clone().lock_owned().await
+    }
     pub fn with_board<T>(&self, f: impl FnOnce() -> T) -> T {
         let _guard = self.0.board.lock().unwrap_or_else(|e| e.into_inner());
         f()
     }
     pub(crate) fn busy(&self) -> bool {
         let s = self.state();
-        s.draining || s.pool.is_some() || !s.runs.is_empty()
+        s.draining || s.pool.is_some() || !s.runs.is_empty() || self.0.worktrees.try_lock().is_err()
     }
     pub fn schedule(&self, config: ScheduleConfig, ctx: StartContext) -> Result<ScheduleState> {
         config.validate()?;

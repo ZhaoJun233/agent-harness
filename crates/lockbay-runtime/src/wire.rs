@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::Serialize;
 
-#[derive(Clone, Serialize, JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, JsonSchema)]
 pub struct MetadataVersion {
     #[schemars(regex(pattern = "^[0-9a-f]{32}$"))]
     pub instance: String,

@@ -1,4 +1,5 @@
 use super::*;
+use lockbay_store::audit::Outcome;
 use std::{
     sync::mpsc::{self, Receiver},
     time::Instant,
@@ -55,7 +56,7 @@ impl State {
             created_at: Utc::now().to_rfc3339(),
         };
         if matches!(reply, Answer::Input { .. }) {
-            self.output(
+            self.shell_policy(
                 id,
                 format!(
                     "\r\n[Policy PAUSED] Awaiting approval ({}): {}\r\n",
@@ -63,7 +64,13 @@ impl State {
                 ),
             );
         }
+        let correlation = Uuid::new_v4();
+        self.audit.emit(correlation, q.action, Outcome::Requested);
+        if let Some(clock) = self.budget_clock(id) {
+            clock.tick(Instant::now(), false);
+        }
         self.pending.push(Pending {
+            correlation,
             request: req.clone(),
             notify: notify.clone(),
             reply,
@@ -81,17 +88,33 @@ impl State {
     }
     pub(super) fn cancel(&mut self, id: &str) {
         while let Some(i) = self.pending.iter().position(|p| p.request.agent_id == id) {
-            let _ = self.answer(i, false);
+            self.cancel_pending(i);
         }
     }
-    pub(super) fn answer(&mut self, index: usize, approved: bool) -> Result<Approval> {
-        self.resolve(index, approved, false)
+    pub(super) fn cancel_pending(&mut self, index: usize) {
+        let _ = self.resolve(index, false, false, true);
     }
-    fn resolve(&mut self, index: usize, approved: bool, similar: bool) -> Result<Approval> {
+    fn resolve(
+        &mut self,
+        index: usize,
+        approved: bool,
+        similar: bool,
+        cancelled: bool,
+    ) -> Result<Approval> {
+        let (approved, similar) =
+            self.decision(&self.pending[index], approved, similar, cancelled)?;
         let p = self.pending.remove(index);
         let mut req = p.request;
         let id = req.agent_id.clone();
-        let last = !self.pending.iter().any(|p| p.request.agent_id == id)
+        let resolved = !self.pending.iter().any(|p| p.request.agent_id == id);
+        if resolved
+            && let Some(run) = self.runs.get_mut(&id)
+            && run.hook_open
+            && let Some(clock) = &mut run.budget
+        {
+            clock.tick(Instant::now(), true);
+        }
+        let last = resolved
             && self
                 .slots
                 .agents
@@ -102,22 +125,17 @@ impl State {
             .filter(|_| last)
             .map(|t| t.queue.advance(&t.attempt, lockbay_store::Step::Resume))
             .transpose();
-        let approved = approved
-            && updated.is_ok()
-            && self
-                .runs
-                .get(&id)
-                .is_none_or(|r| !r.stop.load(std::sync::atomic::Ordering::Acquire));
+        if approved && updated.is_err() {
+            self.audit
+                .emit(p.correlation, &req.action_type, Outcome::Inactive);
+        }
+        let approved = approved && updated.is_ok();
         req.approved = Some(approved);
         if approved
             && similar
             && let Some(run) = self.runs.get_mut(&id)
-            && run
-                .task
-                .as_ref()
-                .is_some_and(|t| req.task_id.as_ref() == Some(&t.attempt.task))
         {
-            run.allowed.insert(req.action_type.clone());
+            run.allowed.insert(req.action_type.clone(), p.correlation);
             req.allow_task_similar = true;
         }
         (p.notify)(Notice::Resolved(req.clone()));
@@ -145,7 +163,7 @@ impl State {
                     {
                         run.context_changed = true;
                     }
-                    self.output(&id, "\r\n[Policy APPROVED] Executing command.\r\n".into());
+                    self.shell_policy(&id, "\r\n[Policy APPROVED] Executing command.\r\n".into());
                     self.write(&id, format!("{line}\r"))?;
                     self.lines(&id, rest)?;
                     self.draw_draft(&id);
@@ -153,7 +171,7 @@ impl State {
                     if let Some(run) = self.runs.get_mut(&id) {
                         run.editor = TerminalLine::default();
                     }
-                    self.output(&id, "\r\n[Policy DENIED] Command cancelled.\r\n".into());
+                    self.shell_policy(&id, "\r\n[Policy DENIED] Command cancelled.\r\n".into());
                 }
             }
         }
@@ -169,11 +187,7 @@ impl State {
             risk::Risk::Safe => Ok(None),
             risk::Risk::Blocked => Err(E::Forbidden(risk::BLOCKED.into())),
             risk::Risk::Ask(action, reason) => {
-                if self
-                    .runs
-                    .get(id)
-                    .is_some_and(|r| r.task.is_some() && r.allowed.contains(action))
-                {
+                if self.reuse(id, action, Outcome::WorkerReuse)? {
                     return Ok(None);
                 }
                 let (tx, rx) = mpsc::channel();
@@ -200,6 +214,6 @@ impl Terminals {
             .iter()
             .position(|p| p.request.request_id == id.to_string())
             .ok_or_else(|| E::Missing(format!("Approval request not found: {id}")))?;
-        s.resolve(i, decision.approved, decision.allow_task_similar)
+        s.resolve(i, decision.approved, decision.allow_task_similar, false)
     }
 }

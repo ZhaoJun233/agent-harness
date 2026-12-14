@@ -1,6 +1,6 @@
 use super::*;
 use lockbay_core::Line;
-const MAX_HISTORY: usize = 131_072;
+pub(super) const MAX_HISTORY: usize = 131_072;
 pub struct Subscription {
     pub snapshot: String,
     pub output: broadcast::Receiver<String>,
@@ -10,33 +10,23 @@ pub struct Subscription {
 impl Channel {
     pub(super) fn new() -> Self {
         Self {
-            chunks: VecDeque::new(),
-            count: 0,
+            history: Default::default(),
+            review: None,
             tx: broadcast::channel(256).0,
             size: Size::default(),
+            screen: Default::default(),
             overlay: String::new(),
+            policy_visible: false,
         }
     }
-    fn append(&mut self, text: String) {
+    pub(super) fn append(&mut self, text: String) {
         if text.is_empty() {
             return;
         }
-        self.count += text.chars().count();
-        self.chunks.push_back(text.clone());
-        while self.count > MAX_HISTORY {
-            let excess = self.count - MAX_HISTORY;
-            let Some(first) = self.chunks.front_mut() else {
-                break;
-            };
-            if let Some((n, _)) = first.char_indices().nth(excess) {
-                first.drain(..n);
-                self.count -= excess;
-            } else {
-                self.count -= first.chars().count();
-                self.chunks.pop_front();
-            }
-        }
-        let _ = self.tx.send(self.paint(&text));
+        self.dismiss_policy();
+        self.history.append(&text);
+        let painted = self.paint(&text);
+        let _ = self.tx.send(painted);
     }
 }
 impl State {
@@ -46,7 +36,9 @@ impl State {
                 .channels
                 .iter()
                 .find(|(k, c)| {
-                    c.tx.receiver_count() == 0 && !self.runs.contains_key(*k) && c.chunks.is_empty()
+                    c.tx.receiver_count() == 0
+                        && !self.runs.contains_key(*k)
+                        && c.history.chunks.is_empty()
                 })
                 .map(|(k, _)| k.clone());
             if let Some(k) = free {
@@ -62,6 +54,11 @@ impl State {
             stream.record(&text);
         }
         if let Some(ch) = self.channels.get_mut(id) {
+            if self.runs.get(id).is_some_and(|run| run.task.is_none())
+                && let Some(history) = ch.review.as_mut()
+            {
+                history.append(&text);
+            }
             ch.append(text)
         }
     }
@@ -82,7 +79,7 @@ impl State {
                     if let Some(run) = self.runs.get_mut(id) {
                         run.editor = TerminalLine::default();
                     }
-                    self.output(
+                    self.shell_policy(
                         id,
                         "\r\n[Policy BLOCKED] Unverified terminal editing sequence\r\n".into(),
                     );
@@ -108,7 +105,10 @@ impl State {
                             if let Some(run) = self.runs.get_mut(id) {
                                 run.editor = TerminalLine::default();
                             }
-                            self.output(id, format!("\r\n[Policy BLOCKED] {}\r\n", risk::BLOCKED));
+                            self.shell_policy(
+                                id,
+                                format!("\r\n[Policy BLOCKED] {}\r\n", risk::BLOCKED),
+                            );
                             return Ok(());
                         }
                         risk::Risk::Ask(action, reason) => {
@@ -146,10 +146,11 @@ impl Terminals {
         let c = s.channel(&id.to_string())?;
         Ok(Subscription {
             snapshot: c
+                .history
                 .chunks
                 .iter()
-                .chain(std::iter::once(&c.overlay))
                 .map(String::as_str)
+                .chain(std::iter::once(c.visible_overlay()))
                 .collect(),
             output: c.tx.subscribe(),
             closed: self.0.closed.subscribe(),
@@ -165,7 +166,8 @@ impl Terminals {
             TerminalAction::Resize { cols, rows }
                 if (1..=1000).contains(&cols) && (1..=1000).contains(&rows) =>
             {
-                s.channel(&id)?.size = Size { cols, rows }
+                s.channel(&id)?.size = Size { cols, rows };
+                s.draw_draft(&id);
             }
             TerminalAction::Input(data) if data.chars().count() <= 65536 => {
                 if s.pending.iter().any(|p| p.request.agent_id == id) {
@@ -173,6 +175,9 @@ impl Terminals {
                         s.cancel(&id);
                     }
                     return Ok(());
+                }
+                if s.meter_blocked(&id) && data != "\x03" {
+                    return Err(super::meter::paused());
                 }
                 let Some(r) = s.runs.get_mut(&id) else {
                     return Ok(());
@@ -182,6 +187,9 @@ impl Terminals {
                 }
                 if r.guard {
                     let lines = r.editor.feed(data);
+                    if let Some(ch) = s.channels.get_mut(&id) {
+                        ch.dismiss_policy();
+                    }
                     if !lines.is_empty() {
                         s.clear_draft(&id);
                         s.lines(&id, lines.into())?;

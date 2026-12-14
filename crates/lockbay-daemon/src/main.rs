@@ -6,6 +6,7 @@ mod edit_request;
 mod events;
 mod hook;
 mod manual;
+mod metering;
 mod personal;
 mod preview;
 mod schedule_request;
@@ -44,6 +45,11 @@ struct Options {
     allow_dev_origin: bool,
     #[arg(long)]
     print_schema: bool,
+    #[arg(long)]
+    meter_key_stdin: bool,
+    /// Require trusted gateway activation before accepting heartbeats or new calls.
+    #[arg(long, requires = "meter_key_stdin")]
+    managed_gateway: bool,
 }
 
 /// 环境变量优先读取 LOCKBAY_*，未设置时回退到过渡期旧变量 HARNESS_*。
@@ -184,7 +190,8 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     )
     .map_err(|err| io::Error::other(err.to_string()))?;
     let personal = lockbay_runtime::personal::Personal::open(&data)?;
-    let auth = auth::AuthState::init(&data)?;
+    let auth =
+        auth::AuthState::init(&data)?.meter_key(opts.meter_key_stdin, opts.managed_gateway)?;
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let address = listener.local_addr()?;
     writeln!(
@@ -201,9 +208,26 @@ async fn serve() -> Result<(), Box<dyn Error>> {
             allow_dev_origin: opts.allow_dev_origin,
         },
     );
+    let maintenance = app.clone();
+    let cleanup = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            if maintenance
+                .access(|registry| {
+                    registry.prune_audit();
+                    Ok(())
+                })
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             watch.shutdown().await;
+            cleanup.abort();
             app.shutdown().await;
         })
         .await?;

@@ -27,6 +27,7 @@ impl Job {
         }))
         .unwrap_or_else(|_| Err(std::io::Error::other("PTY worker failed").into()));
         let result = if !spawned && let Some(tree) = created {
+            let _guard = self.hub.0.worktrees.blocking_lock();
             tree.remove().and(result)
         } else {
             result
@@ -37,6 +38,9 @@ impl Job {
         }
         s.clear_draft(&id);
         s.cancel(&id);
+        if let Some(ch) = s.channels.get_mut(&id) {
+            ch.dismiss_policy();
+        }
         let (status, error) = match result {
             _ if self.stop.load(Ordering::Acquire) => ("STOPPED", None),
             Ok(Some(0)) => ("IDLE", None),
@@ -81,6 +85,10 @@ impl Job {
         }
         let id = self.id.to_string();
         let cwd = if self.req.use_worktree {
+            let _guard = self.hub.0.worktrees.blocking_lock();
+            if self.stop.load(Ordering::Acquire) {
+                return Ok(None);
+            }
             let (cwd, new) = Worktree::prepare_manual(&self.ctx.root, &self.id)?;
             *created = new;
             let mut s = self.hub.state();

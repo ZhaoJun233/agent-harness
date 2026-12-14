@@ -1,6 +1,6 @@
 use super::{TaskSpec, logs, map_board_err};
 use crate::artifacts::{ArtifactError as E, Result};
-use lockbay_store::{Attempt, Blackboard, Step, TaskRecord};
+use lockbay_store::{Attempt, Blackboard, ExecutionTime, Step, TaskRecord};
 use std::{
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
@@ -49,6 +49,22 @@ impl Queue {
             .advance(attempt, step)
             .map_err(map_board_err)?
             .into())
+    }
+    pub(crate) fn execution_time(&self, owner: &Attempt) -> Result<ExecutionTime> {
+        self.connection()?
+            .execution_time(owner)
+            .map_err(map_board_err)
+    }
+    pub(crate) fn usage(&self, task: &str) -> Result<super::usage::Usage> {
+        self.connection()?.usage(task).map_err(map_board_err)
+    }
+    pub(crate) fn meter<T>(&self, process: impl FnOnce(&mut Blackboard) -> Result<T>) -> Result<T> {
+        process(&mut *self.connection()?)
+    }
+    pub(crate) fn save_execution_time(&self, owner: &Attempt, used: ExecutionTime) -> Result<()> {
+        self.connection()?
+            .save_execution_time(owner, used)
+            .map_err(map_board_err)
     }
     pub(crate) fn parents(&self, deps: &[String]) -> Result<Vec<TaskRecord>> {
         let db = self.connection()?;

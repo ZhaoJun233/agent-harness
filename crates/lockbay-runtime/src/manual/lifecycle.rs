@@ -1,6 +1,7 @@
 use super::*;
 use crate::worktrees::Worktree;
-use std::{sync::atomic::Ordering, thread};
+use lockbay_store::audit::Outcome;
+use std::thread;
 
 #[derive(Clone)]
 pub struct StartContext {
@@ -113,7 +114,11 @@ impl Terminals {
         {
             return Err(E::Forbidden(risk::BLOCKED.into()));
         }
-        s.channel(&name)?;
+        s.channel(&name)?.review = req
+            .verify_cmd
+            .as_deref()
+            .filter(|cmd| !cmd.trim().is_empty())
+            .map(|_| review::History::default());
         let run = Run::new(
             ctx.notify.clone(),
             cwd.clone(),
@@ -176,7 +181,7 @@ impl Terminals {
         let (done, automated) = {
             let mut s = self.state();
             let done = s.runs.get(&name).map(|r| {
-                r.stop.store(true, Ordering::Release);
+                s.stop_run(r, Outcome::Kill);
                 r.done.clone()
             });
             s.cancel(&name);
@@ -206,12 +211,12 @@ impl Terminals {
                 s.cancel(&id);
             }
             while !s.pending.is_empty() {
-                let _ = s.answer(0, false);
+                s.cancel_pending(0);
             }
             s.runs
                 .values()
                 .map(|r| {
-                    r.stop.store(true, Ordering::Release);
+                    s.stop_run(r, Outcome::Drain);
                     r.done.clone()
                 })
                 .collect::<Vec<_>>()

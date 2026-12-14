@@ -4,6 +4,7 @@ use lockbay_store::{Binding, WorktreeTasks};
 use std::io;
 
 pub(super) struct Tasks {
+    id: String,
     boards: Vec<(WorktreeTasks, Vec<Binding>)>,
 }
 impl Tasks {
@@ -52,13 +53,42 @@ impl Tasks {
             }
             boards.push((board, bindings));
         }
-        Ok(Self { boards })
+        Ok(Self {
+            id: t.id.to_string(),
+            boards,
+        })
     }
     pub(super) fn release(self) -> Result<Vec<serde_json::Value>> {
         let mut events = Vec::new();
         for (board, bindings) in self.boards {
-            events.extend(board.release(&bindings).map_err(io::Error::other)?);
+            events.extend(
+                board
+                    .release(&self.id, &bindings)
+                    .map_err(io::Error::other)?,
+            );
         }
         Ok(events)
+    }
+}
+
+pub struct Removal(Tasks);
+
+impl Worktree {
+    pub fn prepare_remove(&self) -> Result<Removal> {
+        let tasks = Tasks::guard(self, true)?;
+        super::teardown::remove(self)?;
+        Ok(Removal(tasks))
+    }
+}
+
+impl Removal {
+    pub fn publish(self) -> Result<(super::Removed, Vec<serde_json::Value>)> {
+        Ok((
+            super::Removed {
+                worktree_id: self.0.id.clone(),
+                removed: true,
+            },
+            self.0.release()?,
+        ))
     }
 }

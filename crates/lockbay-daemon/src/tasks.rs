@@ -13,6 +13,7 @@ use axum::{
     routing::{delete, get, post},
 };
 use lockbay_core::SafeId;
+use lockbay_runtime::WorkspaceAccess;
 use lockbay_runtime::tasks::{TaskBoard, TaskDeletedPayload};
 
 pub(super) fn routes() -> Router<App> {
@@ -21,6 +22,14 @@ pub(super) fn routes() -> Router<App> {
         .route("/api/workspaces/{ws_id}/tasks/{task_id}/retry", post(retry))
         .route("/api/workspaces/{ws_id}/tasks/{task_id}", delete(remove))
         .route("/api/workspaces/{ws_id}/tasks/{task_id}/log", get(log))
+        .route(
+            "/api/workspaces/{ws_id}/tasks/{task_id}/usage/requests",
+            get(crate::metering::receipts),
+        )
+        .route(
+            "/api/workspaces/{ws_id}/tasks/{task_id}/usage",
+            get(crate::metering::status),
+        )
 }
 
 fn task_id(raw: &str) -> Result<SafeId, ApiError> {
@@ -42,25 +51,35 @@ async fn list(State(app): State<App>, Path(ws): Path<String>) -> Result<Response
 async fn create(
     State(app): State<App>,
     Path(ws): Path<String>,
-    body: Result<Json<serde_json::Value>, axum::extract::rejection::JsonRejection>,
+    body: Result<Json<crate::metering::Creation>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Json(raw) =
         body.map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "body: Invalid request payload"))?;
-    let input = decode_create(raw)?;
+    let input = decode_create(serde_json::Value::Object(raw.fields))?;
     let owner = ws.clone();
     let ws = workspace_id(ws)?;
     let events = app.events.clone();
-    let created = app
-        .on_board(ws, move |scope| {
-            let task = TaskBoard::new(scope.root(), &scope.agents()).create(input)?;
-            let payload = serde_json::to_value(&task).map_err(|_| ApiError::internal())?;
-            let _ = events.send(Event::TaskUpdated {
-                workspace_id: owner,
-                payload,
-            });
-            Ok(task)
+    let publish = move |task: lockbay_runtime::tasks::TaskSpec| {
+        let payload = serde_json::to_value(&task).map_err(|_| ApiError::internal())?;
+        let _ = events.send(Event::TaskUpdated {
+            workspace_id: owner,
+            payload,
+        });
+        Ok(task)
+    };
+    let created = if input.depends_on.is_empty() {
+        app.on_board(ws, move |s| {
+            publish(TaskBoard::new(s.root(), &s.agents()).create_metered(input, &raw.usage_limits)?)
         })
-        .await?;
+        .await?
+    } else {
+        app.on_worktrees(ws, move |root, hub| {
+            let insert =
+                TaskBoard::new(root, &hub.snapshot()).prepare_create(input, raw.usage_limits)?;
+            Ok(move |_: &mut WorkspaceAccess<'_>| publish(insert()?))
+        })
+        .await?
+    };
     Ok(Json(created).into_response())
 }
 
@@ -75,14 +94,17 @@ async fn retry(
     let ws = workspace_id(ws)?;
     let events = app.events.clone();
     let updated = app
-        .on_board(ws, move |scope| {
-            let task = TaskBoard::new(scope.root(), &scope.agents()).retry(&id, input)?;
-            let payload = serde_json::to_value(&task).map_err(|_| ApiError::internal())?;
-            let _ = events.send(Event::TaskUpdated {
-                workspace_id: owner,
-                payload,
-            });
-            Ok(task)
+        .on_worktrees(ws, move |root, hub| {
+            let publish = TaskBoard::new(root, &hub.snapshot()).prepare_retry(&id, input)?;
+            Ok(move |_: &mut WorkspaceAccess<'_>| {
+                let task = publish()?;
+                let payload = serde_json::to_value(&task).map_err(|_| ApiError::internal())?;
+                let _ = events.send(Event::TaskUpdated {
+                    workspace_id: owner,
+                    payload,
+                });
+                Ok(task)
+            })
         })
         .await?;
     Ok(Json(updated).into_response())
@@ -97,21 +119,24 @@ async fn remove(
     let ws = workspace_id(ws)?;
     let events = app.events.clone();
     let deleted = app
-        .on_board(ws, move |scope| {
-            let (result, updates) = TaskBoard::new(scope.root(), &scope.agents()).delete(&id)?;
-            for payload in updates {
-                let _ = events.send(Event::TaskUpdated {
-                    workspace_id: owner.clone(),
-                    payload,
+        .on_worktrees(ws, move |root, hub| {
+            let publish = TaskBoard::new(root, &hub.snapshot()).prepare_delete(&id)?;
+            Ok(move |_: &mut WorkspaceAccess<'_>| {
+                let (result, updates) = publish()?;
+                for payload in updates {
+                    let _ = events.send(Event::TaskUpdated {
+                        workspace_id: owner.clone(),
+                        payload,
+                    });
+                }
+                let _ = events.send(Event::TaskDeleted {
+                    workspace_id: owner,
+                    payload: TaskDeletedPayload {
+                        task_id: result.task_id.clone(),
+                    },
                 });
-            }
-            let _ = events.send(Event::TaskDeleted {
-                workspace_id: owner,
-                payload: TaskDeletedPayload {
-                    task_id: result.task_id.clone(),
-                },
-            });
-            Ok(result)
+                Ok(result)
+            })
         })
         .await?;
     Ok(Json(deleted).into_response())

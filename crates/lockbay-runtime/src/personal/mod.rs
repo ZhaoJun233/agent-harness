@@ -2,6 +2,7 @@ mod config;
 mod memory;
 mod permissions;
 use chrono::{DateTime, SecondsFormat, Utc};
+pub(crate) use memory::private_database;
 pub use memory::{Deleted, MemoryError, NewRecord, Page, Record};
 pub use permissions::write_restricted_token;
 use schemars::JsonSchema;

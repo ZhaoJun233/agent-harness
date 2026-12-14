@@ -24,6 +24,9 @@ pub(crate) fn recover(repo: &Path) -> Result<()> {
             path: task.worktree_path,
             detail: "Interrupted by unexpected shutdown".into(),
         };
+        if board.usage(&row.id).map_err(map_board_err)?.exhausted() {
+            row.detail = "Task budget exhausted".into();
+        }
         if row.worktree.is_none() {
             let binding = row
                 .id

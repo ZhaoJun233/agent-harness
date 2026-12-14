@@ -16,6 +16,8 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
         cmd.creation_flags(0x08000000);
     }
     let out = cmd
+        .env_clear()
+        .envs(crate::child_env::inherited())
         .args(["-c", "core.quotepath=false"])
         .args(args)
         .current_dir(root)

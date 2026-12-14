@@ -23,6 +23,8 @@ pub(super) struct WsTicket {
 #[derive(Clone)]
 pub(super) struct AuthState {
     inner: Arc<BearerAuth>,
+    meter: Option<RedactedSecret<[u8; 64]>>,
+    pub(super) managed: Option<Arc<Mutex<crate::metering::Phase>>>,
 }
 
 struct BearerAuth {
@@ -36,11 +38,44 @@ impl AuthState {
         let raw = random_secret_hex();
         write_restricted_token(data_dir, &raw)?;
         Ok(Self {
+            meter: None,
+            managed: None,
             inner: Arc::new(BearerAuth {
                 token: RedactedSecret::new(raw),
                 tickets: Mutex::new(HashMap::new()),
             }),
         })
+    }
+
+    pub(super) fn meter_key(mut self, enabled: bool, managed: bool) -> io::Result<Self> {
+        use std::io::Read;
+        if enabled {
+            let mut key = [0; 64];
+            io::stdin().lock().read_exact(&mut key)?;
+            if !key.iter().all(u8::is_ascii_hexdigit) || self.inner.token.matches_bytes(&key) {
+                return Err(io::Error::other("Invalid gateway credential"));
+            }
+            self.meter = Some(RedactedSecret::new(key));
+            if managed {
+                self.managed = Some(Arc::new(Mutex::new(crate::metering::Phase::Starting)));
+            }
+        }
+        Ok(self)
+    }
+
+    pub(super) fn verify_meter(&self, headers: &HeaderMap) -> bool {
+        let mut values = headers.get_all(header::AUTHORIZATION).iter();
+        let Some(candidate) = values
+            .next()
+            .and_then(|value| value.as_bytes().strip_prefix(b"Bearer "))
+        else {
+            return false;
+        };
+        values.next().is_none()
+            && self
+                .meter
+                .as_ref()
+                .is_some_and(|key| key.matches_bytes(candidate))
     }
 
     pub(super) fn verify_bearer(&self, headers: &HeaderMap) -> bool {

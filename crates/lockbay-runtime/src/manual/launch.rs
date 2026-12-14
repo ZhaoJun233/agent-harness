@@ -6,7 +6,6 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
-    env,
     ffi::OsString,
     path::{Path, PathBuf},
 };
@@ -18,26 +17,7 @@ pub(super) struct Env {
     pub task: Option<(String, PathBuf)>,
 }
 fn environment(ctx: &Env) -> BTreeMap<OsString, OsString> {
-    let mut env: BTreeMap<_, _> = env::vars_os()
-        .filter(|(k, _)| {
-            !matches!(
-                k.to_string_lossy().to_ascii_uppercase().as_str(),
-                "CLAUDECODE"
-                    | "HARNESS_API_URL"
-                    | "HARNESS_CLIENT_HEADER"
-                    | "HARNESS_AGENT_ID"
-                    | "HARNESS_WORKSPACE_ID"
-                    | "HARNESS_TASK_ID"
-                    | "HARNESS_PROMPT_FILE"
-                    | "LOCKBAY_API_URL"
-                    | "LOCKBAY_CLIENT_HEADER"
-                    | "LOCKBAY_AGENT_ID"
-                    | "LOCKBAY_WORKSPACE_ID"
-                    | "LOCKBAY_TASK_ID"
-                    | "LOCKBAY_PROMPT_FILE"
-            )
-        })
-        .collect();
+    let mut env = crate::child_env::inherited();
     let api_url = format!("http://127.0.0.1:{}", ctx.port);
     // 过渡期同时注入 LOCKBAY_* 与兼容 HARNESS_* 环境变量，确保新旧 Hook 脚本均可用。
     for (k, v) in [
@@ -194,7 +174,7 @@ fn resolve(cmd: &str, cwd: &Path) -> Result<PathBuf> {
 
 #[cfg(windows)]
 fn cmd_exe() -> Result<PathBuf> {
-    env::var_os("SystemRoot")
+    std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .map(|p| p.join("System32/cmd.exe"))

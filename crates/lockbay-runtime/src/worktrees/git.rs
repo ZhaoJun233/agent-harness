@@ -22,19 +22,11 @@ pub(super) fn run<S: AsRef<std::ffi::OsStr>>(cwd: &Path, args: &[S]) -> Result<O
         "-c",
         "core.fsmonitor=false",
     ]);
-    c.current_dir(cwd)
+    c.env_clear()
+        .envs(crate::child_env::inherited())
+        .current_dir(cwd)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_REPLACE_OBJECTS", "1");
-    for key in [
-        "GIT_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_NAMESPACE",
-    ] {
-        c.env_remove(key);
-    }
     Ok(c.args(args).output()?)
 }
 

@@ -77,6 +77,10 @@ async fn worktree_diff_merge_redaction_and_safe_teardown() -> TestResult {
         .await?;
     assert_eq!(merged.status, 200);
     assert_eq!(merged.json()?["merged"], true);
+    let state = d.req("GET", "/api/workspaces", None, &[]).await?.json()?;
+    let meta = &state["workspaces"][0];
+    assert_eq!(meta["head_commit"], merged.json()?["merge_commit"]);
+    assert_eq!(meta["branch"], merged.json()?["target_branch"]);
     assert_eq!(fs::read(repo.join("README.md"))?, b"edited\n");
     assert_eq!(fs::read(repo.join("extra.txt"))?, b"new\n");
     assert!(!repo.join(".env.production").exists());
@@ -111,6 +115,37 @@ async fn worktree_diff_merge_redaction_and_safe_teardown() -> TestResult {
     assert_eq!(refused.json()?["code"], "CONFLICT");
     assert_eq!(fs::read(outside.join("keep"))?, b"untouched");
     d.stop().await
+}
+
+#[tokio::test]
+async fn task_validation_reports_missing_fields_and_allowed_note_paths() -> TestResult {
+    let tmp = tempdir()?;
+    let repo = tmp.path().join("repo");
+    init_repo(&repo)?;
+    let daemon = Daemon::start(&repo, &tmp.path().join("data")).await?;
+    let url = format!("/api/workspaces/{}/tasks", daemon.ws_id);
+    let cases = [
+        (
+            json!({}),
+            "body.title: Field required; body.prompt: Field required",
+        ),
+        (json!({"title":"t"}), "body.prompt: Field required"),
+        (json!({"prompt":"p"}), "body.title: Field required"),
+        (
+            json!({"title":"t", "prompt":"p", "design_assets":{"note":"../bad.md"}}),
+            r"body.design_assets.note: String should match pattern '^\.(?:lockbay|harness)/design-notes/dn-[0-9a-f]{12}\.md$'",
+        ),
+    ];
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (body, message) in cases {
+        let reply = daemon.req("POST", &url, Some(body), &[]).await?;
+        actual.push((reply.status, reply.json()?));
+        expected.push((400, json!({"code":"VALIDATION_ERROR", "message":message})));
+    }
+    daemon.stop().await?;
+    assert_eq!(actual, expected);
+    Ok(())
 }
 
 #[tokio::test]

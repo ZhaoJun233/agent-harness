@@ -2,6 +2,7 @@ use rusqlite::{Connection, OpenFlags, types::ValueRef};
 use serde_json::{Map, Value};
 use std::{io, path::Path};
 
+#[derive(PartialEq, Eq)]
 pub struct Binding {
     pub id: String,
     pub status: String,
@@ -24,7 +25,7 @@ impl WorktreeTasks {
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
-        conn.execute_batch("PRAGMA trusted_schema=OFF; BEGIN IMMEDIATE;")?;
+        conn.execute_batch("PRAGMA trusted_schema=OFF;")?;
         Ok(Self {
             connection: Some(conn),
         })
@@ -52,10 +53,16 @@ impl WorktreeTasks {
         })?
         .collect::<Result<_, _>>()?)
     }
-    pub fn release(self, bindings: &[Binding]) -> Result<Vec<Value>, crate::StoreError> {
-        let Some(conn) = self.connection else {
+    pub fn release(self, id: &str, bindings: &[Binding]) -> Result<Vec<Value>, crate::StoreError> {
+        let Some(conn) = &self.connection else {
             return Ok(vec![]);
         };
+        // Git runs under workspace exclusivity, without a SQLite writer. Recheck
+        // the complete binding set inside the short publication transaction.
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        if self.bindings(id)? != bindings {
+            return Err(io::Error::other("Worktree bindings changed during cleanup").into());
+        }
         let mut events = Vec::new();
         for b in bindings {
             conn.execute("UPDATE tasks SET worktree_id=NULL,worktree_path=NULL, updated_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now') WHERE task_id=?1",[&b.id])?;

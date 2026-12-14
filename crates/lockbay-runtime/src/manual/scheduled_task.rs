@@ -34,13 +34,31 @@ impl Execution<'_> {
     }
     pub(super) fn perform(self) -> bool {
         let _done = OnExit(self.done.clone());
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.execute()))
-            .unwrap_or_else(|_| Err(std::io::Error::other("Task worker failed").into()));
+        // Keep the tree exclusive through publication of the verified SHA.
+        let mut snapshot_guard = None;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.execute(&mut snapshot_guard)
+        }))
+        .unwrap_or_else(|_| Err(std::io::Error::other("Task worker failed").into()));
         self.worker.hub.with_board(|| {
             let w = self.worker;
             let mut s = w.hub.state();
             s.cancel(&w.agent);
             let result = match (self.checkpoint(), result) {
+                (_, outcome)
+                    if s.budget_clock(&w.agent)
+                        .is_some_and(|clock| clock.exhausted()) =>
+                {
+                    match outcome {
+                        Err(error) if error.to_string() != "Cancelled" => {
+                            Err(E::Conflict(format!(
+                                "{}; cleanup or accounting failed: {error}",
+                                budget::EXHAUSTED
+                            )))
+                        }
+                        _ => Ok(Outcome::Failed(budget::EXHAUSTED.into())),
+                    }
+                }
                 (Err(_), Err(e)) if e.to_string() != "Cancelled" => {
                     Ok(Outcome::Failed(format!("Cancelled; {e}")))
                 }
@@ -79,28 +97,36 @@ impl Execution<'_> {
             deferred
         })
     }
-    fn execute(&self) -> Result<Outcome> {
+    fn execute<'a>(
+        &'a self,
+        snapshot_guard: &mut Option<tokio::sync::MutexGuard<'a, ()>>,
+    ) -> Result<Outcome> {
         self.checkpoint()?;
+        if self.load_budget()? {
+            return Ok(Outcome::Failed(budget::EXHAUSTED.into()));
+        }
         let w = self.worker;
         let id = self
             .task
             .task_id
             .parse::<SafeId>()
             .map_err(|e| E::Invalid(e.to_string()))?;
-        let tree = Worktree::locate(&w.ctx.root, &id)?;
-        let ready = w.hub.with_board(|| self.prepare(&tree))?;
-        if !ready {
-            return Ok(Outcome::Deferred);
-        }
+        let tree = {
+            let _guard = w.hub.0.worktrees.blocking_lock();
+            let tree = Worktree::locate(&w.ctx.root, &id)?;
+            if !self.prepare(&tree)? {
+                return Ok(Outcome::Deferred);
+            }
+            tree
+        };
         let (success, message) = self.rounds(&id, tree.planned_path())?;
         self.checkpoint()?;
         if !success {
             return Ok(Outcome::Failed(message));
         }
-        let snapshot = w.hub.with_board(|| {
-            self.checkpoint()?;
-            tree.complete_snapshot()
-        })?;
+        *snapshot_guard = Some(w.hub.0.worktrees.blocking_lock());
+        self.checkpoint()?;
+        let snapshot = tree.complete_snapshot()?;
         Ok(Outcome::Done(message, snapshot))
     }
     fn prepare(&self, tree: &Worktree) -> Result<bool> {
@@ -112,10 +138,7 @@ impl Execution<'_> {
         };
         tree.create(Some(&base))?;
         let path = tree.planned_path();
-        let result = (|| {
-            if let Some(assets) = &self.task.design_assets {
-                assets::materialize(&w.ctx.root, path, assets)?;
-            }
+        let bind = || {
             let mut s = w.hub.state();
             self.checkpoint()?;
             let run = s
@@ -139,7 +162,14 @@ impl Execution<'_> {
             v.worktree_path = Some(name.into());
             s.slot(v, &w.ctx.notify);
             Ok(true)
-        })();
+        };
+        let result = self
+            .task
+            .design_assets
+            .as_ref()
+            .map(|assets| assets::materialize(&w.ctx.root, path, assets))
+            .transpose()
+            .and_then(|_| w.hub.with_board(bind));
         if result.is_err()
             && let Err(e) = tree.remove()
         {
@@ -170,9 +200,21 @@ impl Execution<'_> {
             gate
         };
         let Some(rx) = rx else { return Ok(true) };
-        let allowed = rx
-            .recv_timeout(std::time::Duration::from_secs(3600))
-            .unwrap_or(false);
+        let started = std::time::Instant::now();
+        let allowed = loop {
+            self.checkpoint()?;
+            match rx.recv_timeout(std::time::Duration::from_millis(250)) {
+                Ok(value) => break value,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    if started.elapsed().as_secs() < 3600 =>
+                {
+                    w.hub
+                        .state()
+                        .warn_meter(&w.agent, std::time::Instant::now());
+                }
+                Err(_) => break false,
+            }
+        };
         self.checkpoint()?;
         w.hub.state().output(
             &w.agent,

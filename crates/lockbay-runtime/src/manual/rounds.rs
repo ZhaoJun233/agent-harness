@@ -8,7 +8,7 @@ impl Execution<'_> {
         let w = self.worker;
         let mut feedback = None;
         for n in 1..=if w.config.auto_fix { 2 } else { 1 } {
-            self.checkpoint()?;
+            self.wait_meter()?;
             let prompt =
                 journal::prompt(&w.queue.path, id, &self.task.prompt, feedback.as_deref())?;
             let env = launch::Env {
@@ -40,9 +40,11 @@ impl Execution<'_> {
                 timed_out: false,
             };
             let mut spawned = false;
-            let main = pump.run(&spec, &mut spawned)?;
+            let main = pump.run(&spec, &mut spawned);
+            self.save_budget()?;
+            let main = main?;
             self.retire_requests();
-            self.checkpoint()?;
+            self.wait_meter()?;
             let summary = self.summary()?;
             let verify = self
                 .task
@@ -70,9 +72,11 @@ impl Execution<'_> {
             let spec = launch::verify(cmd, cwd, &env)?;
             pump.verify = true;
             pump.timeout = Duration::from_secs_f64(w.config.verify_timeout_sec);
-            let code = pump.run(&spec, &mut spawned)?;
+            let code = pump.run(&spec, &mut spawned);
+            self.save_budget()?;
+            let code = code?;
             self.retire_requests();
-            self.checkpoint()?;
+            self.wait_meter()?;
             let summary = self.summary()?;
             if code == 0 || n == 2 || !w.config.auto_fix || pump.timed_out {
                 return Ok(outcome(code == 0, summary));

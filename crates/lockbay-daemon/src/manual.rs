@@ -21,6 +21,7 @@ pub(super) fn routes() -> Router<App> {
     Router::new()
         .route("/api/workspaces/{ws_id}/agents/{id}/start", post(start))
         .route("/api/workspaces/{ws_id}/agents/{id}/kill", post(kill))
+        .route("/api/workspaces/{ws_id}/agents/{id}/review", get(review))
         .route("/api/workspaces/{ws_id}/approvals", get(pending))
         .route("/api/workspaces/{ws_id}/approvals/{id}", post(decide))
 }
@@ -71,15 +72,15 @@ async fn start(
             .map_err(|_| ApiError::new(StatusCode::BAD_REQUEST, "body: Invalid request payload"))?
             .unwrap_or_default()
     };
-    app.access(move |r| {
-        let s = r.scope(owner)?;
+    app.on_worktrees(owner, move |root, hub| {
         let ctx = StartContext {
-            root: s.root().to_owned(),
+            root: root.to_owned(),
             workspace_id: ws,
             api_port,
             notify,
         };
-        Ok(Json(s.terminals().start(&agent, req, ctx)?))
+        let slot = hub.start(&agent, req, ctx)?;
+        Ok(move |_: &mut lockbay_runtime::WorkspaceAccess<'_>| Ok(Json(slot)))
     })
     .await
 }
@@ -96,6 +97,23 @@ async fn kill(
         .await
         .map_err(|_| ApiError::internal())??;
     Ok(Json(killed))
+}
+async fn review(
+    State(app): State<App>,
+    Path((ws, aid)): Path<(String, String)>,
+) -> Result<impl axum::response::IntoResponse, ApiError> {
+    let agent = id(&aid, "path.agent_id")?;
+    let ws = workspace_id(ws)?;
+    let terminals = app
+        .access(move |registry| Ok(registry.scope(ws)?.terminals()))
+        .await?;
+    let snapshot = terminals
+        .manual_review(&agent)
+        .map(|(text, truncated)| serde_json::json!({"text": text, "truncated": truncated}));
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(snapshot),
+    ))
 }
 async fn pending(
     State(app): State<App>,

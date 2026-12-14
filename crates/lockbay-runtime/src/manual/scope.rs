@@ -22,6 +22,7 @@ impl TaskOwner {
 impl Run {
     pub(super) fn new(notify: Notify, cwd: PathBuf, worktree: bool, guard: bool) -> Self {
         Self {
+            budget: None,
             token: Uuid::new_v4(),
             stop: Default::default(),
             done: Default::default(),

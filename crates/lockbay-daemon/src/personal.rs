@@ -37,7 +37,11 @@ pub(super) async fn cache_policy(req: Request, next: Next) -> Response {
         .is_some_and(|path| {
             matches!(
                 path.as_str(),
-                "/api/agents/discover"
+                "/api/workspaces/{ws_id}/tasks/{task_id}/usage"
+                    | "/api/workspaces/{ws_id}/tasks/{task_id}/usage/requests"
+                    | "/api/workspaces/{ws_id}/tasks/{task_id}/usage/events"
+                    | "/api/usage/gateway"
+                    | "/api/agents/discover"
                     | "/api/mcp/servers"
                     | "/api/schedules/jobs"
                     | "/api/memory/records"

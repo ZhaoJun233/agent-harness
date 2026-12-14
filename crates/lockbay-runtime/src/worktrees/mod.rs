@@ -12,6 +12,7 @@ mod pointers;
 mod prunable;
 mod recovery;
 mod tasks;
+pub use tasks::Removal;
 mod teardown;
 mod wire;
 use crate::artifacts::{ArtifactError as E, Result};
@@ -168,15 +169,7 @@ impl Worktree {
         merge::execute(self)
     }
     pub fn remove(&self) -> Result<(Removed, Vec<serde_json::Value>)> {
-        let tasks = tasks::Tasks::guard(self, true)?;
-        teardown::remove(self)?;
-        Ok((
-            Removed {
-                worktree_id: self.id.to_string(),
-                removed: true,
-            },
-            tasks.release()?,
-        ))
+        self.prepare_remove()?.publish()
     }
 
     pub(crate) fn remove_for_retry(&self) -> Result<()> {

@@ -1,4 +1,6 @@
 mod artifacts;
+mod audit;
+mod child_env;
 pub mod discovery;
 pub mod files;
 pub mod manual;
@@ -15,7 +17,11 @@ pub mod worktrees;
 
 pub use artifacts::ArtifactError;
 
-pub use registry::{Change, Directory, Mutation, Registry, RegistryError};
+pub use registry::{Change, Mutation, Registry, RegistryError};
+pub struct Directory<'a> {
+    pub data: &'a std::path::Path,
+    pub legacy: Option<&'a std::path::Path>,
+}
 pub use session::WorkspaceAccess;
 pub use slots::{AgentSlot, Agents};
 pub use wire::{Closed, Health, Snapshot, WorkspaceInfo};

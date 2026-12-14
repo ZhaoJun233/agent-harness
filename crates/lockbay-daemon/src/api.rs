@@ -26,7 +26,8 @@ pub(super) struct ServeConfig {
 #[derive(Clone)]
 pub(super) struct App {
     pub(super) personal: Arc<lockbay_runtime::personal::Personal>,
-    registry: Arc<Mutex<Registry>>,
+    opening: Arc<tokio::sync::Mutex<()>>,
+    pub(super) registry: Arc<Mutex<Registry>>,
     pub(super) events: broadcast::Sender<crate::events::Event>,
     pub(super) parent_pid: Option<u32>,
     pub(super) api_port: u16,
@@ -55,10 +56,14 @@ impl App {
         let registry = self.registry.clone();
         let preview = self.preview.clone();
         if let Ok(gone) = tokio::task::spawn_blocking(move || {
-            registry
+            // A queued worktree operation may need the registry before a worker can exit.
+            let terminals = registry
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .close_terminals();
+                .terminal_handles();
+            for hub in terminals {
+                hub.close();
+            }
             preview.retire(None)
         })
         .await
@@ -126,6 +131,7 @@ pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
     let origins = security::allowed_origins(cfg.allow_dev_origin);
     let state = App {
         personal: Arc::new(cfg.personal),
+        opening: Arc::default(),
         registry: Arc::new(Mutex::new(registry)),
         events: broadcast::channel(1024).0,
         parent_pid: cfg.parent_pid,
@@ -156,6 +162,7 @@ pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
             require_desktop,
         ));
     let router = protected
+        .merge(crate::metering::gateway(state.clone()))
         .route("/api/policy/check", post(crate::hook::check))
         .route("/api/health", get(health))
         .route("/ws/events", get(crate::events::upgrade))
@@ -195,7 +202,11 @@ async fn ws_ticket(State(app): State<App>) -> Json<WsTicket> {
 
 async fn health(State(app): State<App>) -> Result<Json<Health>, ApiError> {
     let pid = app.parent_pid;
-    app.access(move |r| Ok(Json(r.health(pid)))).await
+    let inspect = app.access(|r| Ok(r.inspection())).await?;
+    let observed = tokio::task::spawn_blocking(inspect)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    app.access(move |r| Ok(Json(r.health(pid, observed)))).await
 }
 
 async fn snapshot(State(app): State<App>) -> Result<Json<Snapshot>, ApiError> {
@@ -217,7 +228,12 @@ async fn open(
         bad("body: Input should be a valid dictionary or object to extract fields from")
     })?;
     let root = crate::task_request::non_blank_str(fields, "repo_root", 4096)?;
-    app.change(Change::Open(root.into())).await
+    let _open = app.opening.clone().lock_owned().await;
+    let prepare = app.access(move |r| Ok(r.prepare_open(root.into()))).await?;
+    let change = tokio::task::spawn_blocking(prepare)
+        .await
+        .map_err(|_| ApiError::internal())??;
+    app.change(change).await
 }
 
 pub(super) fn workspace_id(raw: String) -> Result<SafeId, ApiError> {

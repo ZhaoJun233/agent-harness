@@ -83,7 +83,9 @@ fn decode_design_assets(v: Option<&Value>) -> Result<Option<DesignAssets>, ApiEr
         .as_str()
         .ok_or_else(|| bad("body.design_assets.note: Input should be a valid string"))?;
     if !is_valid_design_note(note) {
-        return Err(bad("body.design_assets.note: String should match pattern"));
+        return Err(bad(
+            r"body.design_assets.note: String should match pattern '^\.(?:lockbay|harness)/design-notes/dn-[0-9a-f]{12}\.md$'",
+        ));
     }
     let screenshot = match obj.get("screenshot") {
         None | Some(Value::Null) => None,
@@ -136,6 +138,11 @@ pub(super) fn decode_create(v: Value) -> Result<CreateTask, ApiError> {
     let m = v.as_object().ok_or_else(|| {
         bad("body: Input should be a valid dictionary or object to extract fields from")
     })?;
+    if !m.contains_key("title") && !m.contains_key("prompt") {
+        return Err(bad(
+            "body.title: Field required; body.prompt: Field required",
+        ));
+    }
     Ok(CreateTask {
         title: non_blank_str(m, "title", MAX_TITLE_LEN)?,
         prompt: non_blank_str(m, "prompt", MAX_PROMPT_LEN)?,
