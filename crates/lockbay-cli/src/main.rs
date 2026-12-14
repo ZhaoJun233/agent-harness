@@ -1,10 +1,12 @@
+mod panic_hook;
+
 use clap::{Parser, Subcommand};
 use std::{
     env,
     error::Error,
     fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::Duration,
 };
 use ureq::{Agent, http::Uri};
@@ -49,14 +51,9 @@ fn origin(raw: &str) -> Result<String, Box<dyn Error>> {
     Ok(format!("http://127.0.0.1:{port}"))
 }
 
-fn resolve_token(explicit_data_dir: Option<PathBuf>) -> Option<String> {
-    if let Ok(token) = env::var("LOCKBAY_TOKEN") {
-        let trimmed = token.trim().to_owned();
-        if !trimmed.is_empty() {
-            return Some(trimmed);
-        }
-    }
-    let dir = explicit_data_dir
+fn resolve_data_dir(explicit: Option<&Path>) -> Option<PathBuf> {
+    explicit
+        .map(Path::to_path_buf)
         .or_else(|| {
             env::var("LOCKBAY_DATA_DIR")
                 .ok()
@@ -69,7 +66,17 @@ fn resolve_token(explicit_data_dir: Option<PathBuf>) -> Option<String> {
                 .filter(|v| !v.trim().is_empty())
                 .map(PathBuf::from)
         })
-        .or_else(|| env::home_dir().map(|h| h.join(".lockbay")))?;
+        .or_else(|| env::home_dir().map(|h| h.join(".lockbay")))
+}
+
+fn resolve_token(explicit_data_dir: Option<&Path>) -> Option<String> {
+    if let Ok(token) = env::var("LOCKBAY_TOKEN") {
+        let trimmed = token.trim().to_owned();
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    let dir = resolve_data_dir(explicit_data_dir)?;
     let raw = fs::read_to_string(dir.join("daemon.token")).ok()?;
     let trimmed = raw.trim().to_owned();
     (!trimmed.is_empty()).then_some(trimmed)
@@ -91,6 +98,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             std::process::exit(2);
         }
     };
+    panic_hook::install(resolve_data_dir(opts.data_dir.as_deref()).as_deref());
     let discovery = matches!(opts.command, Command::Discover);
     match run(opts) {
         Err(_) if discovery => Err("personal discovery failed".into()),
@@ -105,7 +113,7 @@ fn run(opts: Options) -> Result<(), Box<dyn Error>> {
         .or_else(|| env::var("HARNESS_API_URL").ok())
         .unwrap_or_else(|| "http://127.0.0.1:18420".into());
     let base = origin(&raw)?;
-    let token = resolve_token(opts.data_dir);
+    let token = resolve_token(opts.data_dir.as_deref());
     let agent: Agent = Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
