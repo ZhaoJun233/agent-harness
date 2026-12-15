@@ -3,6 +3,8 @@
 > **状态**：✅ 视觉与交互基线已定稿（归属 Backend-First 路线 **Phase 3**，前端严格作为薄客户端消费 [AGENT_OS_ARCHITECTURE_PLAN.md](../AGENT_OS_ARCHITECTURE_PLAN.md) 定义的冻结 HTTP/WS 契约）  
 > **设计参考摘要**：[ORCA_UI_REFERENCE_DIGEST.md](./ORCA_UI_REFERENCE_DIGEST.md)  
 > **原创品牌图标**：[lockbay_icon_dark.svg](./lockbay_icon_dark.svg) · [lockbay_icon_light.svg](./lockbay_icon_light.svg)（左上角仅显示 `22×22` 图标，零冗余 `"Lockbay"` 字标）
+>
+> **设置页与二级核心页面规范**：[SECONDARY_PAGES_UI_SPEC.md](./SECONDARY_PAGES_UI_SPEC.md) · [v2_08_settings_page_dark.png](./v2_08_settings_page_dark.png) · [v2_08_settings_page_light.png](./v2_08_settings_page_light.png) · [v2_09_secondary_pages_overview.png](./v2_09_secondary_pages_overview.png) · [secondary_pages_prototype.html](./secondary_pages_prototype.html)
 
 ---
 
