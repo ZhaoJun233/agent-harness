@@ -12,6 +12,7 @@ export interface WorkbenchModalsProps {
   readonly prefs: WorkbenchSessionPrefs;
   readonly aliases: Readonly<Record<string, string>>;
   readonly approvalSlotVisible: boolean;
+  readonly suppressApprovalModal?: boolean;
   readonly onShowApproval?: () => void;
 }
 
@@ -21,6 +22,7 @@ export function WorkbenchModals({
   prefs,
   aliases,
   approvalSlotVisible,
+  suppressApprovalModal = false,
   onShowApproval,
 }: WorkbenchModalsProps) {
   const approvalPaneReady =
@@ -82,16 +84,18 @@ export function WorkbenchModals({
         onClose={() => prefs.setTaskFormMode(null)}
       />
 
-      <ApprovalModal
-        queue={state.approvals}
-        busy={approvalBusy || !approvalPaneReady}
-        needsContext={!approvalPaneReady}
-        onShowContext={onShowApproval}
-        agentAliases={aliases}
-        onResolve={async (id, approved, allowSimilar) => {
-          await actions.resolveApproval(id, approved, allowSimilar);
-        }}
-      />
+      {!suppressApprovalModal && (
+        <ApprovalModal
+          queue={state.approvals}
+          busy={approvalBusy || !approvalPaneReady}
+          needsContext={!approvalPaneReady}
+          onShowContext={onShowApproval}
+          agentAliases={aliases}
+          onResolve={async (id, approved, allowSimilar) => {
+            await actions.resolveApproval(id, approved, allowSimilar);
+          }}
+        />
+      )}
 
       <CloseConfirmModal
         open={state.closeGuard.closeConfirmOpen}

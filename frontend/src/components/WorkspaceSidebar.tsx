@@ -4,16 +4,19 @@ import {
   SIDEBAR_TREE_MAX_RATIO,
   SIDEBAR_TREE_MIN_RATIO,
 } from "../hooks/layoutPrefsSchema";
+import { resolveSidebarMenuContext } from "../hooks/sidebarMenuContext";
 import { resolveAgentDisplayName } from "../hooks/useAgentAliases";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
 import { useSplitResize } from "../hooks/useSplitResize";
-import { buildVisibleSlots } from "../hooks/useWorkbenchLayout";
 import type { AgentSlotState, CliPresetId, TaskSpec } from "../types/protocol";
 import type { WorkspaceSlice } from "../types/workspaces";
 import { AgentContextMenu, type AgentContextMenuState } from "./AgentContextMenu";
+import { GoalSidebarSection, type GoalSidebarSectionProps } from "./GoalSidebarSection";
 import { SplitSash } from "./SplitSash";
 import { TaskBoard } from "./TaskBoard";
 import { WorkspaceTree } from "./WorkspaceTree";
+
+type GoalSidebarNav = Omit<GoalSidebarSectionProps, "filterQuery">;
 
 export interface WorkspaceSidebarProps {
   readonly layout: LayoutPreferencesHandle;
@@ -34,6 +37,8 @@ export interface WorkspaceSidebarProps {
   readonly busyKeys: ReadonlySet<string>;
   readonly presetReady: boolean;
   readonly openingWorkspace: boolean;
+  readonly goalNav?: GoalSidebarNav;
+  readonly onCollapseSidebar?: () => void;
   readonly onFocusWorkspace: (workspaceId: string) => void;
   readonly onCloseWorkspace: (workspaceId: string) => void;
   readonly onOpenWorkspace: (repoRoot: string) => void;
@@ -54,45 +59,13 @@ export interface WorkspaceSidebarProps {
   readonly onMenuOpenChange?: (open: boolean) => void;
 }
 
-function resolveMenuContext(
-  menu: (AgentContextMenuState & { readonly wsId: string }) | null,
-  props: WorkspaceSidebarProps,
-) {
-  if (!menu) return { slot: null, repoRoot: null, repoAliases: {}, canStart: false };
-  const slice = props.workspacesById[menu.wsId] ?? null;
-  const repoRoot = slice?.summary.repo_root ?? null;
-  const repoAliases =
-    repoRoot && Object.hasOwn(props.aliasesByRepo, repoRoot)
-      ? (props.aliasesByRepo[repoRoot] ?? {})
-      : {};
-  const candidates =
-    menu.wsId === props.activeWorkspaceId
-      ? props.slots
-      : slice
-        ? buildVisibleSlots(
-            slice.agents,
-            Math.min(Math.max(2, slice.agents.length), 4),
-            props.defaultPreset,
-          )
-        : [];
-  return {
-    slot:
-      candidates.find((s) => s.agent_id === menu.agentId) ??
-      slice?.agents.find((s) => s.agent_id === menu.agentId) ??
-      null,
-    repoRoot,
-    repoAliases,
-    canStart: props.presetReady && Boolean(slice && !slice.orchestratorRunning),
-  };
-}
+type ScopedMenu = AgentContextMenuState & { readonly wsId: string };
 
 export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   const { layout, slots, aliases, onMenuOpenChange } = props;
   const { prefs, patchPrefs, toggleAgentExpanded } = layout;
   const [filterQuery, setFilterQuery] = useState("");
-  const [menu, setMenu] = useState<(AgentContextMenuState & { readonly wsId: string }) | null>(
-    null,
-  );
+  const [menu, setMenu] = useState<ScopedMenu | null>(null);
   const splitBodyRef = useRef<HTMLDivElement | null>(null);
 
   const treeResize = useSplitResize({
@@ -107,14 +80,22 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
       patchPrefs((prev) => ({ ...prev, sidebarTreeRatio: SIDEBAR_TREE_DEFAULT_RATIO })),
   });
 
-  const updateMenu = (next: (AgentContextMenuState & { readonly wsId: string }) | null): void => {
+  const updateMenu = (next: ScopedMenu | null): void => {
     setMenu(next);
     onMenuOpenChange?.(next !== null);
   };
 
   if (props.forceCollapsed || !prefs.sidebarOpen) return null;
 
-  const menuCtx = resolveMenuContext(menu, props);
+  const menuCtx = resolveSidebarMenuContext({
+    menu,
+    workspacesById: props.workspacesById,
+    aliasesByRepo: props.aliasesByRepo,
+    activeWorkspaceId: props.activeWorkspaceId,
+    slots: props.slots,
+    defaultPreset: props.defaultPreset,
+    presetReady: props.presetReady,
+  });
   const effectiveRatio = treeResize.liveValue ?? prefs.sidebarTreeRatio;
   const treePct = `${Math.round(effectiveRatio * 100)}%`;
 
@@ -126,16 +107,30 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
         props.hasExternalSash ? "" : "border-r border-[var(--border-hairline)]"
       }`}
     >
-      <div className="shrink-0 border-b border-[var(--border-hairline)] px-2.5 py-2">
+      <div className="flex shrink-0 items-center gap-1.5 px-2.5 py-2">
         <input
           type="search"
           aria-label="筛选工作区或 Agent"
-          placeholder="筛选工作区 / Agent..."
+          placeholder="筛选会话 / 工作区..."
           value={filterQuery}
           onChange={(e) => setFilterQuery(e.target.value)}
-          className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          className="min-w-0 flex-1 rounded-lg bg-[var(--bg-elevated)]/65 px-2.5 py-1 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:bg-[var(--bg-canvas)] focus:outline-none"
         />
+        {props.onCollapseSidebar && (
+          <button
+            type="button"
+            title="收起左侧栏 (Ctrl+B)"
+            aria-label="收起左侧栏"
+            data-collapse-sidebar="true"
+            onClick={props.onCollapseSidebar}
+            className="ui-transition flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          >
+            «
+          </button>
+        )}
       </div>
+
+      {props.goalNav && <GoalSidebarSection {...props.goalNav} filterQuery={filterQuery} />}
 
       <div ref={splitBodyRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div

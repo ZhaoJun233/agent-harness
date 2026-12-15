@@ -96,7 +96,7 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
   const openSlotSet = new Set(props.openSlotIds ?? repoPrefs.openSlotIds);
   const closedSlotIds = SLOT_IDS.filter((id) => !openSlotSet.has(id));
 
-  const visibleSlotIds = slots
+  const rawVisibleIds = slots
     .filter((slot) =>
       isSlotVisibleInWorkspace(slot.agent_id, {
         viewMode: prefs.viewMode,
@@ -106,6 +106,11 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
       }),
     )
     .map((slot) => slot.agent_id);
+  const focusedVisibleIdx = rawVisibleIds.indexOf(focusedAgentId);
+  const visibleSlotIds =
+    rawVisibleIds.length > 4 && focusedVisibleIdx >= 4
+      ? [...rawVisibleIds.slice(0, 3), focusedAgentId]
+      : rawVisibleIds;
 
   useEffect(() => {
     if (!closePromptAgentId) return;

@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { CloseConfirmModal } from "./components/CloseConfirmModal";
 import { StartupGuard } from "./components/StartupGuard";
 import { WorkbenchShell } from "./components/WorkbenchShell";
+import { isAgentOsProcessId } from "./hooks/agentOsTerminalSlot";
 import { upsertRepoLayoutPrefs } from "./hooks/layoutPrefsMigration";
 import { computeNextOpenedSlotIds, resolveRepoLayoutPrefs } from "./hooks/terminalSplitLayout";
 import { useAgentAliases } from "./hooks/useAgentAliases";
@@ -100,7 +101,11 @@ export function App() {
   const { focusedAgentId, setFocusedAgentId } = prefs;
   useLayoutEffect(() => {
     const first = visibleSlots[0];
-    if (first && !visibleSlots.some((slot) => slot.agent_id === focusedAgentId)) {
+    if (
+      first &&
+      !isAgentOsProcessId(focusedAgentId) &&
+      !visibleSlots.some((slot) => slot.agent_id === focusedAgentId)
+    ) {
       setFocusedAgentId(first.agent_id);
     }
   }, [visibleSlots, focusedAgentId, setFocusedAgentId]);

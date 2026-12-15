@@ -8,11 +8,12 @@ import type { useWorkbenchControllers } from "../hooks/useWorkbenchControllers";
 import type { WorkbenchSessionPrefs } from "../hooks/useWorkbenchSessionPrefs";
 import type { useWorkspaceNavigation } from "../hooks/useWorkspaceNavigation";
 import type { DiffDrawerTarget } from "../hooks/useWorktreeDiff";
+import type { StageMode } from "../types/agentOs";
 import type { AgentSlotState } from "../types/protocol";
-import { EmptyWorkbenchCanvas } from "./EmptyWorkbenchCanvas";
+import { AppRail } from "./AppRail";
 import { SplitSash } from "./SplitSash";
-import { TerminalWorkspace } from "./TerminalWorkspace";
 import { WorkbenchInspectorColumn } from "./WorkbenchInspectorColumn";
+import { WorkbenchStage } from "./WorkbenchStage";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 
 export interface WorkbenchMainAreaProps {
@@ -28,6 +29,9 @@ export interface WorkbenchMainAreaProps {
   readonly visibleSlots: readonly AgentSlotState[];
   readonly openSlotIds?: readonly string[];
   readonly diffTarget: DiffDrawerTarget | null;
+  readonly stageMode?: StageMode;
+  readonly inspectedProcessId?: string | null;
+  readonly onInspectProcess?: (procId: string) => void;
   readonly onClearAlias: (agentId: string, targetRepoRoot?: string | null) => void;
   readonly onOpenWorkspace: (root: string) => Promise<unknown>;
   readonly onRequestCloseWorkspace: (workspaceId: string) => void;
@@ -35,7 +39,7 @@ export interface WorkbenchMainAreaProps {
 
 export function WorkbenchMainArea(props: WorkbenchMainAreaProps) {
   const { state, actions, prefs, theme, layout, ctrl, navigation, aliases, visibleSlots } = props;
-  const { pane } = ctrl;
+  const { pane, goalSession, processTree } = ctrl;
 
   const sidebarResize = useSplitResize({
     axis: "col",
@@ -51,11 +55,30 @@ export function WorkbenchMainArea(props: WorkbenchMainAreaProps) {
   const activeSidebarWidth = sidebarResize.liveValue ?? pane.effectiveSidebarWidth;
   const sidebarRenId =
     prefs.renameTarget?.surface === "sidebar" ? prefs.renameTarget.agentId : null;
-  const terminalRenId =
-    prefs.renameTarget?.surface === "terminal" ? prefs.renameTarget.agentId : null;
+  const stageMode = props.stageMode;
+  const rootProc = processTree?.processes.find((p) => p.kind === "root");
+  const goalPresetsByGoalId =
+    goalSession?.activeGoalId && rootProc
+      ? { [goalSession.activeGoalId]: rootProc.preset_id }
+      : undefined;
 
   return (
-    <main className="flex min-h-0 flex-1 overflow-hidden">
+    <main className="relative flex min-h-0 flex-1 overflow-hidden">
+      {stageMode !== undefined && (
+        <AppRail
+          open={ctrl.railOpen ?? true}
+          stageMode={stageMode}
+          sidebarOpen={pane.effectiveSidebarOpen}
+          rightPanelOpen={layout.prefs.rightPanelOpen}
+          resolvedTheme={theme.resolvedTheme}
+          onSelectStageMode={(mode) => ctrl.selectStageMode?.(mode)}
+          onToggleSidebar={pane.toggleSidebar}
+          onToggleRightPanel={pane.toggleRightPanel}
+          onCycleTheme={theme.cycleTheme}
+          onToggleRail={() => ctrl.toggleRail?.()}
+        />
+      )}
+
       <WorkspaceSidebar
         layout={layout}
         width={activeSidebarWidth}
@@ -75,6 +98,24 @@ export function WorkbenchMainArea(props: WorkbenchMainAreaProps) {
         busyKeys={actions.busyKeys}
         presetReady={ctrl.presetReady}
         openingWorkspace={actions.isBusy("open-workspace")}
+        goalNav={
+          goalSession
+            ? {
+                goals: goalSession.goals,
+                activeGoalId: goalSession.activeGoalId,
+                goalPresetsByGoalId,
+                onSelectGoal: (goalId) => {
+                  goalSession.selectGoal(goalId);
+                  if (stageMode === "cli") ctrl.selectStageMode?.("chat");
+                },
+                onNewGoal: () => {
+                  goalSession.startNewChat();
+                  if (stageMode === "cli") ctrl.selectStageMode?.("chat");
+                },
+              }
+            : undefined
+        }
+        onCollapseSidebar={stageMode !== undefined ? pane.collapseSidebar : undefined}
         onFocusWorkspace={(wsId) => navigation.navigate(wsId)}
         onCloseWorkspace={props.onRequestCloseWorkspace}
         onOpenWorkspace={(root) => void props.onOpenWorkspace(root)}
@@ -112,62 +153,21 @@ export function WorkbenchMainArea(props: WorkbenchMainAreaProps) {
         />
       )}
 
-      <div
-        data-terminal-region="true"
-        ref={(el) => {
-          if (el) el.inert = !layout.prefs.terminalOpen;
-        }}
-        className={
-          layout.prefs.terminalOpen ? "flex min-w-0 flex-1 flex-col overflow-hidden" : "hidden"
-        }
-      >
-        <TerminalWorkspace
-          activeWorkspaceId={state.activeWorkspaceId}
-          activeRepoRoot={state.workspace?.repo_root ?? null}
-          openSlotIds={props.openSlotIds}
-          workspaceOrder={state.workspaceOrder}
-          workspacesById={state.workspacesById}
-          slots={visibleSlots}
-          aliases={aliases}
-          aliasesByRepo={props.aliasesByRepo}
-          layout={layout}
-          focusedAgentId={prefs.focusedAgentId}
-          expandedAgentId={prefs.expandedAgentId}
-          renamingAgentId={terminalRenId}
-          busyKeys={actions.busyKeys}
-          canStartManual={ctrl.canStartManual}
-          xtermTheme={theme.xtermTheme}
-          onFocusAgent={(id) => {
-            navigation.cancel();
-            prefs.setFocusedAgentId(id);
-          }}
-          onToggleExpandPane={(id) => {
-            navigation.cancel();
-            prefs.toggleExpandPane(id);
-          }}
-          onStartRename={(id) => prefs.startRename(id, "terminal")}
-          onCommitRename={ctrl.commitRename}
-          onCancelRename={prefs.cancelRename}
-          onRegisterWriter={prefs.registerWriter}
-          onStartManual={ctrl.startManual}
-          onKill={(id) => void actions.killAgent(id)}
-          onInspect={(slot) => ctrl.openAgentTab("diff", slot)}
-          onAddSlot={ctrl.addTerminalSlot}
-          onHideSlot={ctrl.hideTerminalSlot}
-          onKillAndCloseSlot={ctrl.killAndCloseTerminalSlot}
-        />
-      </div>
-
-      {pane.showEmptyCanvas && (
-        <EmptyWorkbenchCanvas
-          sidebarOpen={pane.effectiveSidebarOpen}
-          onOpenTerminal={pane.openTerminalCanvas}
-          onOpenCodeEditor={() => pane.openInspectorSurface("files")}
-          onOpenPreview={() => pane.openInspectorSurface("preview")}
-          onOpenSidebar={pane.toggleSidebar}
-          onResetLayout={pane.resetLayout}
-        />
-      )}
+      <WorkbenchStage
+        stageMode={stageMode}
+        state={state}
+        actions={actions}
+        prefs={prefs}
+        theme={theme}
+        layout={layout}
+        ctrl={ctrl}
+        navigation={navigation}
+        aliases={aliases}
+        aliasesByRepo={props.aliasesByRepo}
+        visibleSlots={visibleSlots}
+        openSlotIds={props.openSlotIds}
+        onInspectProcess={props.onInspectProcess}
+      />
 
       <WorkbenchInspectorColumn
         state={state}
@@ -177,6 +177,8 @@ export function WorkbenchMainArea(props: WorkbenchMainAreaProps) {
         aliases={aliases}
         visibleSlots={visibleSlots}
         diffTarget={props.diffTarget}
+        inspectedProcessId={props.inspectedProcessId}
+        onSelectInspectedProcess={props.onInspectProcess}
       />
     </main>
   );

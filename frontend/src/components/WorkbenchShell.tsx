@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { resolveStartAllSlotIds } from "../hooks/terminalSplitLayout";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
 import type { useLockbayActions } from "../hooks/useLockbayActions";
@@ -9,6 +10,7 @@ import type { WorkbenchSessionPrefs } from "../hooks/useWorkbenchSessionPrefs";
 import { useWorkspaceNavigation } from "../hooks/useWorkspaceNavigation";
 import type { DiffDrawerTarget } from "../hooks/useWorktreeDiff";
 import type { AgentSlotState } from "../types/protocol";
+import { CommandPalette } from "./CommandPalette";
 import { Toolbar } from "./Toolbar";
 import { WorkbenchMainArea } from "./WorkbenchMainArea";
 import { WorkbenchModals } from "./WorkbenchModals";
@@ -33,6 +35,9 @@ export interface WorkbenchShellProps {
 
 export function WorkbenchShell(props: WorkbenchShellProps) {
   const { state, actions, prefs, theme, layout, aliases, visibleSlots } = props;
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [inspectedProcessId, setInspectedProcessId] = useState<string | null>(null);
+
   const approvalAgent = state.approvals[0]?.agent_id;
   const canReveal =
     SLOT_IDS.some((id) => id === approvalAgent) ||
@@ -64,6 +69,22 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     onSetAlias: props.onSetAlias,
   });
 
+  useEffect(() => {
+    if (ctrl.commandPaletteSeq > 0) setPaletteOpen((v) => !v);
+  }, [ctrl.commandPaletteSeq]);
+
+  const activeWsId = state.activeWorkspaceId;
+  const activeGoalId = ctrl.goalSession.activeGoalId;
+  const legacyTaskRef = prefs.inspectorRef?.kind === "task" ? prefs.inspectorRef.taskId : null;
+  useEffect(() => {
+    void activeWsId;
+    void activeGoalId;
+    setInspectedProcessId(null);
+  }, [activeGoalId, activeWsId]);
+  useEffect(() => {
+    if (legacyTaskRef) setInspectedProcessId(null);
+  }, [legacyTaskRef]);
+
   const close = useWorkspaceClosePrompt(
     ctrl.codeEditor,
     actions.closeWorkspace,
@@ -73,6 +94,21 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     navigation.clearArrival();
     return actions.openWorkspace(root);
   };
+  const inspectProcess = (procId: string): void => {
+    prefs.setInspectorRef(null);
+    setInspectedProcessId(procId);
+  };
+  const openManualReview = (): void => {
+    const procId =
+      inspectedProcessId ??
+      ctrl.goalSession.activeGoal?.root_process_id ??
+      ctrl.processTree.processes[0]?.process_id ??
+      null;
+    prefs.setInspectorRef(null);
+    if (procId) setInspectedProcessId(procId);
+    ctrl.pane.openInspectorSurface("log");
+  };
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       <Toolbar
@@ -97,7 +133,9 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         sidebarOpen={ctrl.effectiveSidebarOpen}
         terminalOpen={layout.prefs.terminalOpen}
         rightPanelOpen={layout.prefs.rightPanelOpen}
+        stageMode={ctrl.stageMode}
         theme={theme}
+        onSelectStageMode={ctrl.selectStageMode}
         onResetLayout={ctrl.pane.resetLayout}
         onToggleSidebar={ctrl.toggleSidebar}
         onToggleTerminal={ctrl.toggleTerminal}
@@ -142,9 +180,35 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
         visibleSlots={visibleSlots}
         openSlotIds={openSlotIds}
         diffTarget={props.diffTarget}
+        stageMode={ctrl.stageMode}
+        inspectedProcessId={inspectedProcessId}
+        onInspectProcess={inspectProcess}
         onClearAlias={props.onClearAlias}
         onOpenWorkspace={openWorkspace}
         onRequestCloseWorkspace={close.request}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        workspaces={ctrl.workspaceSummaries}
+        goals={ctrl.goalSession.goals}
+        skills={ctrl.goalSession.skills}
+        onClose={() => setPaletteOpen(false)}
+        onFocusWorkspace={(wsId) => navigation.navigate(wsId)}
+        onSelectGoal={(goalId) => {
+          ctrl.goalSession.selectGoal(goalId);
+          if (ctrl.stageMode === "cli") ctrl.selectStageMode("chat");
+        }}
+        onNewGoal={() => {
+          ctrl.goalSession.startNewChat();
+          if (ctrl.stageMode === "cli") ctrl.selectStageMode("chat");
+        }}
+        onSelectStageMode={ctrl.selectStageMode}
+        onFocusApproval={ctrl.focusApproval}
+        onToggleSidebar={ctrl.toggleSidebar}
+        onToggleInspector={ctrl.toggleRightPanel}
+        onCycleTheme={theme.cycleTheme}
+        onOpenManualReview={openManualReview}
       />
 
       <WorkbenchModals
@@ -157,6 +221,7 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             : undefined
         }
         approvalSlotVisible={visibleSlots.some((s) => s.agent_id === approvalAgent)}
+        suppressApprovalModal={ctrl.stageMode !== "cli"}
         state={state}
         actions={{ ...actions, openWorkspace }}
         prefs={prefs}

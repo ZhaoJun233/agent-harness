@@ -1,10 +1,13 @@
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
 import type { LockbayStateResult } from "../hooks/useLockbayState";
+import { useProcessInspector } from "../hooks/useProcessInspector";
 import { useSplitResize } from "../hooks/useSplitResize";
 import type { useWorkbenchControllers } from "../hooks/useWorkbenchControllers";
 import type { WorkbenchSessionPrefs } from "../hooks/useWorkbenchSessionPrefs";
 import type { DiffDrawerTarget } from "../hooks/useWorktreeDiff";
+import type { AgentOsProcess } from "../types/agentOs";
 import type { AgentSlotState } from "../types/protocol";
+import { ManualReviewSheet } from "./ManualReviewSheet";
 import { PreviewBrowserTab } from "./PreviewBrowserTab";
 import { RightInspectorPanel } from "./RightInspectorPanel";
 import { SplitSash } from "./SplitSash";
@@ -18,11 +21,40 @@ export interface WorkbenchInspectorColumnProps {
   readonly aliases: Readonly<Record<string, string>>;
   readonly visibleSlots: readonly AgentSlotState[];
   readonly diffTarget: DiffDrawerTarget | null;
+  readonly inspectedProcessId?: string | null;
+  readonly onSelectInspectedProcess?: (procId: string) => void;
+}
+
+function resolveEffectiveProcessId(
+  explicitId: string | null | undefined,
+  rootId: string | null | undefined,
+  processes: readonly AgentOsProcess[],
+): string | null {
+  const validExplicit =
+    explicitId && (explicitId === rootId || processes.some((p) => p.process_id === explicitId))
+      ? explicitId
+      : null;
+  return validExplicit ?? rootId ?? processes[0]?.process_id ?? null;
+}
+
+function computeProcessSheetTarget(
+  explicitId: string | null | undefined,
+  rootId: string | null | undefined,
+  processes: readonly AgentOsProcess[],
+  diffTarget: DiffDrawerTarget | null,
+): { readonly effectiveProcId: string | null; readonly showProcessSheet: boolean } {
+  const effectiveProcId = resolveEffectiveProcessId(explicitId, rootId, processes);
+  const showProcessSheet = Boolean(effectiveProcId && (!diffTarget?.taskId || explicitId));
+  return { effectiveProcId, showProcessSheet };
+}
+
+function isProcessLogActive(layout: LayoutPreferencesHandle, showSheet: boolean): boolean {
+  return layout.prefs.rightPanelOpen && layout.prefs.activeInspectorTab === "log" && showSheet;
 }
 
 export function WorkbenchInspectorColumn(props: WorkbenchInspectorColumnProps) {
   const { state, prefs, layout, ctrl, aliases, visibleSlots } = props;
-  const { pane, inspectorPrefs } = ctrl;
+  const { pane, inspectorPrefs, goalSession, processTree } = ctrl;
 
   const rightResize = useSplitResize({
     axis: "col",
@@ -33,6 +65,36 @@ export function WorkbenchInspectorColumn(props: WorkbenchInspectorColumnProps) {
     onCommit: pane.commitRightPanelWidth,
     onReset: pane.resetRightPanelRatio,
   });
+
+  const processes = processTree?.processes ?? [];
+  const { effectiveProcId, showProcessSheet } = computeProcessSheetTarget(
+    props.inspectedProcessId,
+    goalSession?.activeGoal?.root_process_id,
+    processes,
+    props.diffTarget,
+  );
+  const procInspector = useProcessInspector({
+    workspaceId: state.activeWorkspaceId,
+    processId: effectiveProcId,
+    apiBaseUrl: state.apiBaseUrl,
+    enabled: isProcessLogActive(layout, showProcessSheet),
+  });
+  const processLogContent =
+    showProcessSheet && effectiveProcId ? (
+      <ManualReviewSheet
+        processes={processes}
+        selectedProcessId={effectiveProcId}
+        activeGoal={goalSession?.activeGoal ?? null}
+        verdicts={processTree?.verdicts ?? []}
+        log={procInspector.log}
+        review={procInspector.review}
+        usage={procInspector.usage}
+        loading={procInspector.loading}
+        error={procInspector.error}
+        onSelectProcess={(id) => props.onSelectInspectedProcess?.(id)}
+        onReload={() => void procInspector.reload()}
+      />
+    ) : undefined;
 
   const activeRightWidth = pane.rightPanelFullWidth
     ? pane.effectiveRightPanelWidth
@@ -75,6 +137,8 @@ export function WorkbenchInspectorColumn(props: WorkbenchInspectorColumnProps) {
         wideView={ctrl.wideInspector}
         diffSidebarOpen={layout.prefs.diffSidebarOpen}
         diffSidebarWidth={layout.prefs.diffSidebarWidth}
+        hasProcess={showProcessSheet}
+        processLogContent={processLogContent}
         filesTabContent={
           <WorkspaceFilesTab
             files={ctrl.workspaceFiles}

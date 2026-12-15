@@ -1,4 +1,5 @@
 import type { ThemePreferenceState } from "../hooks/useThemePreference";
+import type { StageMode } from "../types/agentOs";
 import type {
   CliPresetId,
   CliPresetStatus,
@@ -10,7 +11,9 @@ import type { BackgroundApprovalSummary, WorkspaceSummary } from "../types/works
 import { AppearanceMenu } from "./AppearanceMenu";
 import { BackgroundApprovalBanner } from "./BackgroundApprovalBanner";
 import { PanelIcon, TerminalIcon } from "./Icons";
+import { LockbayIcon } from "./LockbayIcon";
 import { RunControlGroup } from "./RunControlGroup";
+import { StageModeSwitch } from "./StageModeSwitch";
 import { StatusDot } from "./StatusDot";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 
@@ -36,7 +39,9 @@ interface ToolbarProps {
   readonly sidebarOpen: boolean;
   readonly terminalOpen?: boolean;
   readonly rightPanelOpen: boolean;
+  readonly stageMode?: StageMode;
   readonly theme: ThemePreferenceState;
+  readonly onSelectStageMode?: (mode: StageMode) => void;
   readonly onResetLayout?: () => void;
   readonly onToggleSidebar: () => void;
   readonly onToggleTerminal?: () => void;
@@ -70,7 +75,8 @@ export function Toolbar(props: ToolbarProps) {
   return (
     <div className="shrink-0 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)]">
       <header className="flex flex-nowrap items-center justify-between gap-2 overflow-visible px-2.5 py-1.5">
-        <div className="flex min-w-0 shrink-0 items-center">
+        <div className="flex min-w-0 shrink-0 items-center gap-2">
+          <LockbayIcon size={22} resolvedTheme={theme.resolvedTheme} />
           <WorkspaceSwitcher
             workspace={props.workspace}
             workspaces={props.workspaces}
@@ -82,27 +88,34 @@ export function Toolbar(props: ToolbarProps) {
           />
         </div>
 
-        <RunControlGroup
-          presets={props.presets}
-          selectedPreset={props.selectedPreset}
-          selectedPresetAvailable={props.selectedPresetAvailable}
-          customCmd={props.customCmd}
-          paneCount={props.paneCount}
-          minPaneCount={props.minPaneCount}
-          activeCount={props.activeSlotCount}
-          autoFix={props.autoFix}
-          orchestratorRunning={props.orchestratorRunning}
-          hasActiveWork={props.hasActiveWork}
-          hasAnyBusy={props.hasAnyBusy}
-          isGitRepo={Boolean(props.workspace?.is_git_repo)}
-          stoppingOrchestrator={props.stoppingOrchestrator}
-          onSelectPreset={props.onSelectPreset}
-          onCustomCmdChange={props.onCustomCmdChange}
-          onPaneCountChange={props.onPaneCountChange}
-          onAutoFixChange={props.onAutoFixChange}
-          onStartAll={props.onStartAll}
-          onStopAll={props.onStopAll}
-        />
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5">
+          {props.stageMode && props.onSelectStageMode && (
+            <StageModeSwitch mode={props.stageMode} onChange={props.onSelectStageMode} />
+          )}
+          <div className={props.stageMode === "chat" ? "hidden" : "flex min-w-0 items-center"}>
+            <RunControlGroup
+              presets={props.presets}
+              selectedPreset={props.selectedPreset}
+              selectedPresetAvailable={props.selectedPresetAvailable}
+              customCmd={props.customCmd}
+              paneCount={props.paneCount}
+              minPaneCount={props.minPaneCount}
+              activeCount={props.activeSlotCount}
+              autoFix={props.autoFix}
+              orchestratorRunning={props.orchestratorRunning}
+              hasActiveWork={props.hasActiveWork}
+              hasAnyBusy={props.hasAnyBusy}
+              isGitRepo={Boolean(props.workspace?.is_git_repo)}
+              stoppingOrchestrator={props.stoppingOrchestrator}
+              onSelectPreset={props.onSelectPreset}
+              onCustomCmdChange={props.onCustomCmdChange}
+              onPaneCountChange={props.onPaneCountChange}
+              onAutoFixChange={props.onAutoFixChange}
+              onStartAll={props.onStartAll}
+              onStopAll={props.onStopAll}
+            />
+          </div>
+        </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
           <fieldset
