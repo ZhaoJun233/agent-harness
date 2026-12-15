@@ -63,6 +63,14 @@ impl SpawningSet {
         })
     }
 
+    pub(super) fn reservations(&self) -> Vec<(ProcessId, GoalId)> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(pid, (gid, _))| (pid.clone(), gid.clone()))
+            .collect()
+    }
     pub(super) fn snapshot(&self) -> Vec<ProcessId> {
         self.0
             .lock()

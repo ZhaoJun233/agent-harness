@@ -1,6 +1,8 @@
 mod client;
 mod config;
 mod pool;
+mod snapshot;
+pub use snapshot::{HubSnapshot, ToolSnapshot};
 mod stdio_io;
 
 use lockbay_core::CapMask;

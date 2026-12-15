@@ -1,3 +1,6 @@
+mod activity;
+mod audit_page;
+pub use audit_page::{AuditPage, AuditQuery, AuditReadError};
 mod budget_tracker;
 mod budget_tree;
 mod child_monitor;
@@ -28,8 +31,14 @@ mod service_ops;
 mod spawning;
 pub mod token;
 pub mod transcript;
+mod usage_summary;
+pub use usage_summary::{UsageQuery, UsageSummary};
+mod simulation;
+pub use simulation::{Simulation, SimulationRequest};
 mod verify_cmd;
 pub mod wire;
+mod worktree_ledger;
+pub use worktree_ledger::WorktreeLedger;
 
 pub use fork::{MAX_CONCURRENT_CHILDREN_PER_GOAL, MAX_PROCESS_DEPTH};
 pub use gc::DEFAULT_WORKTREE_TTL_SECS;

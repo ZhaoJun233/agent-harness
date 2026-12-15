@@ -2,6 +2,7 @@ mod config;
 mod crash_report;
 mod memory;
 mod permissions;
+mod ui_defaults;
 use chrono::{DateTime, SecondsFormat, Utc};
 pub use crash_report::{install_daemon_panic_hook, sanitize_log_field, with_caught_unwind};
 pub(crate) use memory::private_database;
@@ -10,6 +11,7 @@ pub use permissions::{ensure_private_dir, write_restricted_token};
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::{io, path::Path};
+pub use ui_defaults::{DefaultsPatch, PresetDefaultOverride, UiDefaults, UiDefaultsError};
 
 #[derive(Clone, Serialize, JsonSchema)]
 pub struct Agent {
@@ -52,6 +54,8 @@ fn time(now: DateTime<Utc>) -> String {
 }
 
 pub struct Personal {
+    data_dir: std::path::PathBuf,
+    defaults_lock: std::sync::Mutex<()>,
     settings: config::Settings,
     memory: Option<std::sync::Mutex<lockbay_store::memory::Memory>>,
 }
@@ -63,7 +67,12 @@ impl Personal {
             .map(|_| memory::open(root))
             .transpose()?
             .map(std::sync::Mutex::new);
-        Ok(Self { settings, memory })
+        Ok(Self {
+            settings,
+            memory,
+            data_dir: root.to_owned(),
+            defaults_lock: std::sync::Mutex::new(()),
+        })
     }
     pub fn discover(&self) -> Discovery {
         let presets = crate::discovery::cli_presets();

@@ -3,6 +3,8 @@ mod execution;
 mod git;
 mod graft;
 mod history;
+mod inventory;
+pub(crate) use inventory::inventory;
 mod layout;
 mod manifest;
 mod manual;
@@ -19,7 +21,6 @@ use crate::artifacts::{ArtifactError as E, Result};
 use lockbay_core::SafeId;
 use std::path::{Path, PathBuf};
 pub use wire::{Diff, DiffFile, Merged, Removed};
-
 pub(crate) struct MergeReport {
     pub merged: Merged,
     pub conflicts: Vec<String>,

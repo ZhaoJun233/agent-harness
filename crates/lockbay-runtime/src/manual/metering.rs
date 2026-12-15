@@ -120,6 +120,22 @@ impl State {
 }
 
 impl Terminals {
+    pub(crate) fn online_tasks(&self) -> std::collections::HashSet<String> {
+        let now = Instant::now();
+        self.state()
+            .runs
+            .values()
+            .filter_map(|run| {
+                let task = &run.task.as_ref()?.attempt.task;
+                run.budget
+                    .as_ref()?
+                    .meter
+                    .as_ref()?
+                    .online(now)
+                    .then(|| task.clone())
+            })
+            .collect()
+    }
     pub fn metering(
         &self,
         root: &Path,

@@ -17,7 +17,7 @@ use std::{collections::HashSet, fs, path::Path, time::Duration};
 pub const DEFAULT_WORKTREE_TTL_SECS: u64 = 24 * 3600;
 
 impl AgentOsKernel {
-    fn live_process_ids(&self) -> HashSet<ProcessId> {
+    pub(super) fn live_process_ids(&self) -> HashSet<ProcessId> {
         let mut live = HashSet::new();
         for arc in self
             .inner

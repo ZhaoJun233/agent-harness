@@ -52,6 +52,12 @@ pub(super) struct Settings {
     pub(super) jobs: Vec<(Job, Daily)>,
 }
 
+pub(super) fn read_defaults(path: &Path) -> io::Result<Option<super::UiDefaults>> {
+    read(path, "ui-defaults.toml")?
+        .map(|s| s.parse())
+        .transpose()
+}
+
 fn unique(ids: &mut BTreeSet<String>, id: &str) -> Result<(), &'static str> {
     id.parse::<SafeId>().map_err(|_| "invalid or reserved ID")?;
     if !ids.insert(id.to_ascii_lowercase()) {

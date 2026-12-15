@@ -94,7 +94,11 @@ pub fn write_restricted_token(data_dir: &Path, token: &str) -> io::Result<()> {
     res
 }
 
-fn write_temp_and_replace(tmp_path: &Path, target: &Path, token: &str) -> io::Result<()> {
+pub(super) fn write_temp_and_replace(
+    tmp_path: &Path,
+    target: &Path,
+    token: &str,
+) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};

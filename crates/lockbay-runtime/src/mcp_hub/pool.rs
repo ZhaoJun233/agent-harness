@@ -19,7 +19,8 @@ struct PooledSession {
 }
 
 pub struct McpHub {
-    specs: BTreeMap<String, McpServerSpec>,
+    pub(super) specs: BTreeMap<String, McpServerSpec>,
+    pub(super) cache: super::snapshot::Cache,
     sessions: Mutex<HashMap<String, PooledSession>>,
 }
 
@@ -30,6 +31,7 @@ impl McpHub {
             map.insert(spec.id.clone(), spec);
         }
         Self {
+            cache: super::snapshot::Cache::new(map.keys()),
             specs: map,
             sessions: Mutex::new(HashMap::new()),
         }
