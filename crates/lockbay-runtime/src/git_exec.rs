@@ -43,15 +43,15 @@ impl From<GitExecError> for ArtifactError {
     }
 }
 #[cfg(windows)]
-mod tree {
+pub(crate) mod tree {
     use std::os::windows::{io::*, process::CommandExt};
     use std::{ffi::c_void, mem::size_of_val, process::*, ptr::null};
     use windows_sys::Win32::System::JobObjects::*;
-    pub(super) struct Guard(Option<OwnedHandle>);
-    pub(super) fn prepare(cmd: &mut Command) {
+    pub(crate) struct Guard(Option<OwnedHandle>);
+    pub(crate) fn prepare(cmd: &mut Command) {
         cmd.creation_flags(0x0800_0000);
     }
-    pub(super) fn attach(child: &Child) -> Guard {
+    pub(crate) fn attach(child: &Child) -> Guard {
         let raw = unsafe { CreateJobObjectW(null(), null()) };
         if raw.is_null() {
             return Guard(None);
@@ -72,7 +72,7 @@ mod tree {
         }
         Guard(Some(job))
     }
-    pub(super) fn kill(child: &mut Child, guard: &mut Guard) {
+    pub(crate) fn kill(child: &mut Child, guard: &mut Guard) {
         if let Some(job) = guard.0.take() {
             unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
         }
@@ -81,19 +81,19 @@ mod tree {
     }
 }
 #[cfg(unix)]
-mod tree {
+pub(crate) mod tree {
     use nix::{sys::signal::*, unistd::*};
     use std::{io, os::unix::process::CommandExt, process::*};
-    pub(super) struct Guard;
-    pub(super) fn prepare(cmd: &mut Command) {
+    pub(crate) struct Guard;
+    pub(crate) fn prepare(cmd: &mut Command) {
         unsafe {
             cmd.pre_exec(|| setpgid(Pid::from_raw(0), Pid::from_raw(0)).map_err(io::Error::from));
         }
     }
-    pub(super) fn attach(_child: &Child) -> Guard {
+    pub(crate) fn attach(_child: &Child) -> Guard {
         Guard
     }
-    pub(super) fn kill(child: &mut Child, _guard: &mut Guard) {
+    pub(crate) fn kill(child: &mut Child, _guard: &mut Guard) {
         if let Ok(pid) = i32::try_from(child.id()) {
             let _ = nix::sys::signal::kill(Pid::from_raw(-pid), Signal::SIGKILL);
         }

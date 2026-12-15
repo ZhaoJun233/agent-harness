@@ -10,6 +10,7 @@ mod lifecycle;
 mod meter;
 mod metering;
 pub use metering::{MeterEvent, MeterStatus};
+mod process_channel;
 mod review;
 mod risk;
 mod rounds;

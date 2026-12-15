@@ -8,6 +8,10 @@ pub(super) struct History {
 }
 
 impl History {
+    pub(super) fn is_truncated(&self) -> bool {
+        self.truncated
+    }
+
     pub(super) fn append(&mut self, text: &str) {
         if text.is_empty() {
             return;

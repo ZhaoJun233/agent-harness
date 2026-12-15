@@ -35,7 +35,7 @@ pub(super) fn plain(path: &Path) -> Result<()> {
     }
 }
 
-pub(super) fn db_path(repo: &Path) -> Result<PathBuf> {
+pub(crate) fn db_path(repo: &Path) -> Result<PathBuf> {
     let harness_dir = repo.join(".harness");
     let lockbay_dir = repo.join(".lockbay");
     for dir in [&harness_dir, &lockbay_dir] {

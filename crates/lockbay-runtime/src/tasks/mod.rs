@@ -2,7 +2,7 @@ pub(crate) mod assets;
 mod cleanup;
 pub(crate) mod execution;
 pub(crate) mod journal;
-mod logs;
+pub(crate) mod logs;
 mod recovery;
 pub mod usage;
 mod wire;
