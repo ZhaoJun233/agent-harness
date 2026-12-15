@@ -56,6 +56,14 @@ impl Drop for Daemon {
 impl Daemon {
     /// 启动隔离的真实 lockbayd 子进程（随机回环端口与临时数据目录）。
     pub(crate) async fn start(repo: &Path, data: &Path) -> Result<Self, Box<dyn Error>> {
+        Self::start_with_env(repo, data, &[]).await
+    }
+
+    pub(crate) async fn start_with_env(
+        repo: &Path,
+        data: &Path,
+        envs: &[(&str, &str)],
+    ) -> Result<Self, Box<dyn Error>> {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_lockbayd"));
         cmd.args([
             "--port",
@@ -68,6 +76,9 @@ impl Daemon {
             &std::process::id().to_string(),
             "--allow-dev-origin",
         ]);
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
         cmd.stderr(Stdio::piped()).stdout(Stdio::null());
         let mut child = cmd.spawn()?;
         let stderr = child.stderr.take().ok_or("missing lockbayd stderr")?;
