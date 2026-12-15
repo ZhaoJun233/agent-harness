@@ -2,6 +2,7 @@ import { resolveAgentDisplayName } from "../hooks/useAgentAliases";
 import { isSlotBusy } from "../hooks/useWorkbenchLayout";
 import type { AgentSlotState, TaskSpec } from "../types/protocol";
 import { AGENT_STATUS_META, type StatusMetaEntry } from "../types/statusMeta";
+import { AgentBrandIcon } from "./AgentBrandIcon";
 import { ChevronIcon, MoreIcon } from "./Icons";
 import { InlineRenameInput } from "./InlineRenameInput";
 import { StatusDot } from "./StatusDot";
@@ -139,6 +140,7 @@ export function AgentTreeRow(props: AgentTreeRowProps) {
         </button>
 
         <StatusDot tone={meta.tone} pulse={meta.pulse} label={meta.label} />
+        <AgentBrandIcon presetId={slot.preset_id} size={13} />
 
         {editing ? (
           <InlineRenameInput

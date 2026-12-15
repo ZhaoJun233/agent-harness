@@ -1,0 +1,111 @@
+import type { AgentOsGoal, AgentOsPreset } from "../types/agentOs";
+import type { ProcessUsage } from "../types/agentOsPayloads";
+import { AgentBrandIcon } from "./AgentBrandIcon";
+
+export function formatReasoningEffort(effort: string | null | undefined): string {
+  if (!effort) return "High";
+  const lower = effort.toLowerCase();
+  if (lower === "xhigh") return "XHigh";
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
+export function BudgetRing(props: {
+  readonly usage: ProcessUsage | null;
+  readonly tokenLimit: number | null;
+}) {
+  const used = props.usage?.tokens ?? 0;
+  const pct = props.tokenLimit && props.tokenLimit > 0 ? Math.min(1, used / props.tokenLimit) : 0;
+  const radius = 6.5;
+  const circ = 2 * Math.PI * radius;
+  const dashOffset = circ * (1 - pct);
+  const title = props.tokenLimit
+    ? `Token 预算：${used.toLocaleString()} / ${props.tokenLimit.toLocaleString()}`
+    : `已用 Token：${used.toLocaleString()}（无硬上限）`;
+
+  return (
+    <span
+      title={title}
+      data-budget-ring="true"
+      className="inline-flex h-6 w-6 items-center justify-center text-[var(--text-muted)]"
+    >
+      <svg width={18} height={18} viewBox="0 0 18 18" aria-hidden="true">
+        <circle
+          cx="9"
+          cy="9"
+          r={radius}
+          fill="none"
+          stroke="var(--border-subtle)"
+          strokeWidth="1.8"
+        />
+        <circle
+          cx="9"
+          cy="9"
+          r={radius}
+          fill="none"
+          stroke={pct > 0.85 ? "var(--state-warning)" : "var(--state-running)"}
+          strokeWidth="1.8"
+          strokeDasharray={circ}
+          strokeDashoffset={dashOffset}
+          strokeLinecap="round"
+          transform="rotate(-90 9 9)"
+        />
+      </svg>
+    </span>
+  );
+}
+
+export function ComposerModelControls(props: {
+  readonly presets: readonly AgentOsPreset[];
+  readonly activeGoal: AgentOsGoal | null;
+  readonly selectedPresetId: string;
+  readonly currentPreset: AgentOsPreset | null;
+  readonly rootPresetId?: string;
+  readonly effort: string;
+  readonly onSelectPreset: (id: string) => void;
+  readonly onSelectEffort: (effort: string) => void;
+}) {
+  const { presets, activeGoal, currentPreset } = props;
+  const model = activeGoal?.model_name ?? currentPreset?.model_name ?? "Claude";
+  const efforts =
+    currentPreset && currentPreset.supported_reasoning_efforts.length > 0
+      ? currentPreset.supported_reasoning_efforts
+      : ["low", "medium", "high", "xhigh"];
+
+  return (
+    <div className="inline-flex items-center gap-1.5 text-2xs text-[var(--text-secondary)]">
+      <AgentBrandIcon
+        presetId={props.rootPresetId ?? currentPreset?.preset_id}
+        modelName={model}
+        size={15}
+      />
+      {presets.length > 0 && !activeGoal ? (
+        <select
+          aria-label="选择模型预设"
+          value={props.selectedPresetId}
+          onChange={(e) => props.onSelectPreset(e.target.value)}
+          className="bg-transparent text-2xs font-medium text-[var(--text-primary)] focus:outline-none"
+        >
+          {presets.map((p) => (
+            <option key={p.preset_id} value={p.preset_id} disabled={!p.available}>
+              {p.model_name ?? p.label}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span className="font-medium text-[var(--text-primary)]">{model}</span>
+      )}
+      <select
+        aria-label="推理强度"
+        value={activeGoal?.reasoning_effort ?? props.effort}
+        onChange={(e) => props.onSelectEffort(e.target.value)}
+        className="bg-transparent text-2xs text-[var(--text-muted)] hover:text-[var(--text-primary)] focus:outline-none"
+      >
+        {efforts.map((opt) => (
+          <option key={opt} value={opt}>
+            {formatReasoningEffort(opt)}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}

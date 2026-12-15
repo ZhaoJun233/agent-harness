@@ -23,6 +23,8 @@ export interface RightInspectorPanelProps {
   readonly diffSidebarWidth?: number;
   readonly filesTabContent?: ReactNode;
   readonly previewTabContent?: ReactNode;
+  readonly processLogContent?: ReactNode;
+  readonly hasProcess?: boolean;
   readonly onChangeWidth?: (width: number) => void;
   readonly onChangeTab: (tab: InspectorTab) => void;
   readonly onCloseTab?: (tab: InspectorTab) => void;
@@ -53,6 +55,7 @@ function InspectorBody(opts: {
   readonly diffSidebarWidth?: number;
   readonly filesTabContent?: ReactNode;
   readonly previewTabContent?: ReactNode;
+  readonly processLogContent?: ReactNode;
   readonly parsedFiles: readonly ParsedDiffFile[];
   readonly logText: string;
   readonly selectedFileId: string | null;
@@ -89,6 +92,7 @@ function InspectorBody(opts: {
     );
   }
   if (opts.activeTab === "log") {
+    if (opts.processLogContent) return opts.processLogContent;
     return (
       <pre className="flex-1 overflow-auto bg-[var(--bg-terminal)] p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap text-[var(--text-primary)]">
         {opts.logText || "暂无运行日志记录。"}
@@ -184,7 +188,7 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
         activeTab={activeTab}
         diffFileCount={diff.parsedFiles.length}
         hasWorktree={Boolean(diff.activeWorktreeId)}
-        hasTask={Boolean(target?.taskId)}
+        hasTask={Boolean(target?.taskId || props.hasProcess)}
         hasLogWarning={LOG_WARN_RE.test(diff.logText)}
         target={target}
         aliases={aliases}
@@ -219,6 +223,7 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
           diffSidebarWidth={props.diffSidebarWidth}
           filesTabContent={props.filesTabContent}
           previewTabContent={props.previewTabContent}
+          processLogContent={props.processLogContent}
           parsedFiles={diff.parsedFiles}
           logText={diff.logText}
           selectedFileId={selectedFileId}

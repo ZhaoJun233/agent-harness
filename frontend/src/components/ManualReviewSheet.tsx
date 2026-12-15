@@ -1,0 +1,221 @@
+import { useState } from "react";
+import type { AgentOsGoal, AgentOsProcess, ReviewVerdict } from "../types/agentOs";
+import type { ProcessLog, ProcessReview, ProcessUsage } from "../types/agentOsPayloads";
+import { VerdictViewCard } from "./ChatVerdictCard";
+import { RefreshIcon } from "./Icons";
+
+export type ProcessSheetTab = "log" | "review" | "usage";
+
+export interface ManualReviewSheetProps {
+  readonly processes: readonly AgentOsProcess[];
+  readonly selectedProcessId: string | null;
+  readonly activeGoal: AgentOsGoal | null;
+  readonly verdicts: readonly ReviewVerdict[];
+  readonly log: ProcessLog | null;
+  readonly review: ProcessReview | null;
+  readonly usage: ProcessUsage | null;
+  readonly loading: boolean;
+  readonly error: string | null;
+  readonly initialTab?: ProcessSheetTab;
+  readonly onSelectProcess: (procId: string) => void;
+  readonly onReload: () => void;
+}
+
+const SHEET_TABS: ReadonlyArray<{ readonly id: ProcessSheetTab; readonly label: string }> = [
+  { id: "log", label: "运行日志" },
+  { id: "review", label: "只读回看" },
+  { id: "usage", label: "用量与预算" },
+];
+
+function formatMinorCost(currency: string, minor: number): string {
+  return `${currency} ${(minor / 100).toFixed(2)}`;
+}
+
+function UsageTabBody(props: {
+  readonly usage: ProcessUsage | null;
+  readonly goal: AgentOsGoal | null;
+}) {
+  const { usage, goal } = props;
+  if (!usage) {
+    return (
+      <div className="p-4 text-xs text-[var(--text-muted)]">
+        暂无该进程的 Token 与费用计量记录。
+      </div>
+    );
+  }
+  const costEntries = Object.entries(usage.costs);
+  return (
+    <div data-process-usage-view="true" className="space-y-3 p-3.5 text-xs">
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
+          <div className="text-3xs text-[var(--text-muted)]">累计 Token</div>
+          <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+            {usage.tokens !== null ? usage.tokens.toLocaleString() : "未上报"}
+          </div>
+          {goal?.usage_limits.tokens && (
+            <div className="mt-0.5 font-mono text-3xs text-[var(--text-muted)]">
+              上限 {goal.usage_limits.tokens.toLocaleString()}
+            </div>
+          )}
+        </div>
+        <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
+          <div className="text-3xs text-[var(--text-muted)]">请求次数</div>
+          <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+            {usage.requests}
+          </div>
+          <div className="mt-0.5 font-mono text-3xs text-[var(--text-muted)]">
+            缺 Token {usage.missing_tokens} · 缺费用 {usage.missing_cost}
+          </div>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
+        <div className="text-3xs font-medium text-[var(--text-muted)]">多币种费用明细</div>
+        {costEntries.length === 0 ? (
+          <p className="mt-1 text-2xs text-[var(--text-muted)]">暂无费用产生</p>
+        ) : (
+          <ul className="mt-1 space-y-1">
+            {costEntries.map(([currency, minor]) => (
+              <li
+                key={currency}
+                className="flex items-center justify-between font-mono text-2xs text-[var(--text-primary)] tabular-nums"
+              >
+                <span>{currency}</span>
+                <span>{formatMinorCost(currency, minor)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ReviewTabBody(props: {
+  readonly review: ProcessReview | null;
+  readonly verdicts: readonly ReviewVerdict[];
+}) {
+  const { review, verdicts } = props;
+  return (
+    <div data-process-review-view="true" className="flex flex-1 flex-col overflow-auto p-3 text-xs">
+      {review?.exit_summary && (
+        <div className="mb-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-2xs text-[var(--text-secondary)]">
+          <span className="font-medium text-[var(--text-primary)]">退出摘要：</span>
+          {review.exit_summary}
+        </div>
+      )}
+      {review?.truncated && (
+        <p className="mb-2 text-3xs text-[var(--state-warning)]">
+          只读快照已截断，仅展示最近尾部内容。
+        </p>
+      )}
+      {verdicts.map((v) => (
+        <VerdictViewCard key={v.verdict_id} verdict={v} />
+      ))}
+      <pre className="flex-1 overflow-auto rounded-lg bg-[var(--bg-terminal)] p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap text-[var(--text-primary)]">
+        {review?.content || "暂无该进程的只读回看输出。"}
+      </pre>
+    </div>
+  );
+}
+
+function ProcessLogBody({ log }: { readonly log: ProcessLog | null }) {
+  return (
+    <div data-process-log-view="true" className="flex flex-1 flex-col overflow-hidden">
+      {log?.truncated && (
+        <div className="border-b border-[var(--border-hairline)] bg-amber-500/10 px-3 py-1 text-3xs text-[var(--state-warning)]">
+          日志已截断，仅保留最新尾部输出。
+        </div>
+      )}
+      <pre className="flex-1 overflow-auto bg-[var(--bg-terminal)] p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap text-[var(--text-primary)]">
+        {log?.content || "暂无该进程的运行日志。"}
+      </pre>
+    </div>
+  );
+}
+
+function SheetBody(props: ManualReviewSheetProps & { readonly tab: ProcessSheetTab }) {
+  if (props.loading) {
+    return (
+      <div className="flex flex-1 items-center justify-center text-xs text-[var(--text-muted)]">
+        正在读取进程快照...
+      </div>
+    );
+  }
+  if (props.tab === "usage") return <UsageTabBody usage={props.usage} goal={props.activeGoal} />;
+  if (props.tab === "review")
+    return <ReviewTabBody review={props.review} verdicts={props.verdicts} />;
+  return <ProcessLogBody log={props.log} />;
+}
+
+export function ManualReviewSheet(props: ManualReviewSheetProps) {
+  const [tab, setTab] = useState<ProcessSheetTab>(props.initialTab ?? "review");
+  const { processes, selectedProcessId } = props;
+
+  if (processes.length === 0 && !selectedProcessId) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-[var(--text-muted)]">
+        当前会话暂无可检视的 Agent OS 进程。
+      </div>
+    );
+  }
+
+  return (
+    <div data-manual-review-sheet="true" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5">
+        <div className="flex items-center gap-1">
+          {SHEET_TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={tab === item.id}
+              data-sheet-tab={item.id}
+              onClick={() => setTab(item.id)}
+              className={`ui-transition rounded-md px-2 py-0.5 text-2xs font-medium ${
+                tab === item.id
+                  ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {processes.length > 0 && (
+            <select
+              aria-label="选择检视进程"
+              value={selectedProcessId ?? ""}
+              onChange={(e) => props.onSelectProcess(e.target.value)}
+              className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-3xs text-[var(--text-primary)]"
+            >
+              {processes.map((proc) => (
+                <option key={proc.process_id} value={proc.process_id}>
+                  {proc.kind} · {proc.process_id} ({proc.state})
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            aria-label="刷新进程检视"
+            disabled={props.loading}
+            onClick={props.onReload}
+            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
+          >
+            <RefreshIcon className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {props.error && (
+        <div className="border-b border-rose-500/30 bg-[var(--cta-danger-bg)] px-3 py-1.5 text-2xs text-[var(--state-danger)]">
+          {props.error}
+        </div>
+      )}
+
+      <SheetBody {...props} tab={tab} />
+    </div>
+  );
+}
