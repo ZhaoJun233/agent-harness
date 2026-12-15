@@ -28,12 +28,13 @@ pub(super) fn public_routes() -> Router<App> {
         .route("/api/kernel/processes/{proc_id}/mcp/list", post(mcp_list))
         .route("/api/kernel/processes/{proc_id}/mcp/call", post(mcp_call))
         .route("/api/kernel/processes/{proc_id}/reap", post(reap_process))
+        .merge(crate::kernel_rpc_p2::routes())
         .merge(crate::transcript::ws_routes())
 }
 
 /// 严格校验内核进程令牌：要求 `X-Lockbay-Client: agent-kernel`，显式拒绝桌面 `daemon.token`，
 /// 并绑定 `CapMask` 与路径 `{proc_id}` 归属。
-fn authenticate_kernel(
+pub(super) fn authenticate_kernel(
     headers: &HeaderMap,
     app: &App,
     target_proc: &ProcessId,

@@ -51,6 +51,7 @@ pub(super) struct LiveRoot {
     pub turns: u32,
     pub config: RootConfig,
     pub cancel: Arc<AtomicBool>,
+    pub clock: super::child_proc::ExecClock,
     pub stdin: Option<ChildStdin>,
     pub child: Child,
     pub guard: tree::Guard,
@@ -69,6 +70,7 @@ impl LiveRoot {
 
     pub(super) fn kill_tree(&mut self) {
         self.cancel.store(true, Ordering::Release);
+        self.clock.pause();
         self.stdin.take();
         tree::kill(&mut self.child, &mut self.guard);
     }
@@ -111,6 +113,9 @@ pub(super) fn spawn_root(
     let proc_id: ProcessId = format!("proc-{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
         .parse()
         .map_err(|_| E::Invalid("failed to allocate process_id".into()))?;
+    let _spawn_guard = inner
+        .spawning
+        .reserve_root(proc_id.clone(), cfg.goal_id.clone());
     let (exe, args) = resolve_launch_command(
         &cfg.repo_root,
         &cfg.preset_id,
@@ -206,6 +211,7 @@ pub(super) fn spawn_root(
         turns: 1,
         config: cfg.clone(),
         cancel: Arc::clone(&cancel),
+        clock: super::child_proc::ExecClock::start_running(),
         stdin: Some(stdin),
         child,
         guard,

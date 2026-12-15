@@ -1,5 +1,24 @@
-use super::{Merged, Worktree, diff, git, graft, history, manifest, ownership};
+use super::{MergeReport, Merged, Worktree, diff, git, graft, history, manifest, ownership};
 use crate::artifacts::{ArtifactError as E, Result};
+use std::collections::BTreeSet;
+
+fn collect_conflicts(repo: &std::path::Path, output: &str) -> Vec<String> {
+    let mut paths = BTreeSet::new();
+    if let Ok(raw) = git::text(repo, &["diff", "--name-only", "--diff-filter=U"]) {
+        for line in raw.lines().map(str::trim).filter(|s| !s.is_empty()) {
+            paths.insert(line.to_owned());
+        }
+    }
+    for line in output.lines() {
+        if let Some(pos) = line.find("Merge conflict in ") {
+            let path = line[pos + "Merge conflict in ".len()..].trim();
+            if !path.is_empty() {
+                paths.insert(path.to_owned());
+            }
+        }
+    }
+    paths.into_iter().collect()
+}
 
 fn git_identity(t: &Worktree) -> Result<Vec<String>> {
     if ["user.name", "user.email"]
@@ -83,6 +102,14 @@ pub(super) fn snapshot(t: &Worktree, extra: &[String]) -> Result<()> {
 }
 
 pub(super) fn execute(t: &Worktree) -> Result<Merged> {
+    let report = execute_detailed(t, None)?;
+    if !report.conflicts.is_empty() {
+        return Err(E::Conflict(report.merged.detail));
+    }
+    Ok(report.merged)
+}
+
+pub(super) fn execute_detailed(t: &Worktree, target_commit: Option<&str>) -> Result<MergeReport> {
     ownership::active(t, true)?;
     let m = manifest::load(t)?.unwrap_or(manifest::Manifest {
         links_known: false,
@@ -112,11 +139,28 @@ pub(super) fn execute(t: &Worktree) -> Result<Merged> {
         m.base_commit.clone()
     };
     // No checkout or merge may ever stage through a graft. Restore the environment on every exit.
-    let result = (|| -> Result<Merged> {
+    let result = (|| -> Result<MergeReport> {
         graft::detach_env(t, &m)?;
-        snapshot(t, &extra)?;
-        history::guard(t, &extra)?;
-        let tip = git::checked_oid(&t.repo, &t.reference())?;
+        let tip = if let Some(sha) = target_commit {
+            let branch_tip = git::checked_oid(&t.repo, &t.reference())?;
+            let valid = git::oid(sha)
+                && git::run(&t.repo, &["merge-base", "--is-ancestor", sha, &branch_tip])?
+                    .status
+                    .success();
+            if !valid {
+                return Err(E::Conflict(format!(
+                    "Snapshot commit '{sha}' is not an ancestor of '{}'",
+                    t.branch()
+                )));
+            }
+            let main = git::checked_oid(&t.repo, "HEAD")?;
+            history::guard_range(t, &main, sha, &extra)?;
+            sha.to_owned()
+        } else {
+            snapshot(t, &extra)?;
+            history::guard(t, &extra)?;
+            git::checked_oid(&t.repo, &t.reference())?
+        };
         let mut response = Merged {
             worktree_id: t.id.to_string(),
             merged: false,
@@ -128,7 +172,10 @@ pub(super) fn execute(t: &Worktree) -> Result<Merged> {
             .status
             .success()
         {
-            return Ok(response);
+            return Ok(MergeReport {
+                merged: response,
+                conflicts: Vec::new(),
+            });
         }
         let mut args = git_identity(t)?;
         args.extend([
@@ -140,23 +187,41 @@ pub(super) fn execute(t: &Worktree) -> Result<Merged> {
         ]);
         let out = git::run(&t.repo, &args)?;
         if !out.status.success() {
+            let combined = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let conflicts = collect_conflicts(&t.repo, &combined);
             if git::run(&t.repo, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"])?
                 .status
                 .success()
             {
                 git::text(&t.repo, &["merge", "--abort"])?;
             }
-            let err = if out.stderr.is_empty() {
-                out.stdout
+            let detail = String::from_utf8_lossy(if out.stderr.is_empty() {
+                &out.stdout
             } else {
-                out.stderr
-            };
-            return Err(E::Conflict(String::from_utf8_lossy(&err).trim().into()));
+                &out.stderr
+            })
+            .trim()
+            .to_owned();
+            if target_commit.is_some() {
+                response.detail = detail;
+                return Ok(MergeReport {
+                    merged: response,
+                    conflicts,
+                });
+            }
+            return Err(E::Conflict(detail));
         }
         response.merged = true;
         response.detail = "Merged cleanly".into();
         response.merge_commit = Some(git::checked_oid(&t.repo, "HEAD")?);
-        Ok(response)
+        Ok(MergeReport {
+            merged: response,
+            conflicts: Vec::new(),
+        })
     })();
     ownership::active(t, true)?;
     graft::install(t, &base)?;

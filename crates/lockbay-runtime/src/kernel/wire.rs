@@ -66,6 +66,8 @@ pub struct CreateGoalRequest {
     pub max_turns: Option<u32>,
     #[serde(default)]
     pub context_threshold_pct: Option<u8>,
+    #[serde(default)]
+    pub max_exec_ms: Option<u64>,
 }
 
 fn default_preset() -> String {

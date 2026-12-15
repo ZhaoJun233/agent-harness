@@ -135,6 +135,13 @@ impl AgentOsKernel {
             .get_process(process_id)
             .map_err(map_board_err)?
             .ok_or_else(|| E::Missing(format!("Process not found: {process_id}")))?;
+        if let Some(child_arc) = self.inner.children.remove(process_id) {
+            let mut c = child_arc.lock().unwrap_or_else(|e| e.into_inner());
+            self.inner
+                .budgets
+                .add_retired_ms(&existing.goal_id, c.clock.elapsed_ms());
+            c.kill_tree();
+        }
         let live_opt = {
             let mut roots = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
             let matches = roots
@@ -148,9 +155,15 @@ impl AgentOsKernel {
             }
         };
         if let Some(arc) = live_opt {
-            arc.lock().unwrap_or_else(|e| e.into_inner()).kill_tree();
+            let mut r = arc.lock().unwrap_or_else(|e| e.into_inner());
+            self.inner
+                .budgets
+                .add_retired_ms(&existing.goal_id, r.clock.elapsed_ms());
+            r.kill_tree();
         }
         self.inner.tokens.revoke_process(process_id);
+        let _ = board.cancel_open_asks(process_id);
+        self.inner.children.notify_changed();
 
         if existing.state == ProcessState::Reaped {
             return Ok(ProcessView::from(existing));
@@ -199,6 +212,7 @@ impl AgentOsKernel {
     }
 
     pub fn shutdown(&self) {
+        self.inner.children.kill_all(&self.inner.tokens);
         let drained: Vec<_> = self
             .inner
             .roots

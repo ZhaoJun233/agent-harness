@@ -20,6 +20,11 @@ use lockbay_core::SafeId;
 use std::path::{Path, PathBuf};
 pub use wire::{Diff, DiffFile, Merged, Removed};
 
+pub(crate) struct MergeReport {
+    pub merged: Merged,
+    pub conflicts: Vec<String>,
+}
+
 pub(crate) fn exclude_runtime(repo: &Path) -> Result<()> {
     if repo.join(".git").exists() {
         graft::exclude_at(repo, &[])?;
@@ -167,6 +172,11 @@ impl Worktree {
         self.require()?;
         let _guard = tasks::Tasks::guard(self, false)?;
         merge::execute(self)
+    }
+    pub(crate) fn merge_commit_report(&self, commit: &str) -> Result<MergeReport> {
+        self.require()?;
+        let _guard = tasks::Tasks::guard(self, false)?;
+        merge::execute_detailed(self, Some(commit))
     }
     pub fn remove(&self) -> Result<(Removed, Vec<serde_json::Value>)> {
         self.prepare_remove()?.publish()

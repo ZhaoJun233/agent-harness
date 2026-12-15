@@ -1,4 +1,5 @@
 use super::{
+    gc_worktree::cleanup_goal_worktrees,
     handoff::perform_handoff,
     model::resolve_reasoning_effort,
     rpc_wire::KernelNotice,
@@ -136,6 +137,9 @@ impl AgentOsKernel {
     }
 
     pub fn cancel_goal(&self, repo_root: &Path, goal_id: &GoalId) -> Result<GoalView> {
+        self.inner
+            .children
+            .cancel_goal_children(&self.inner, goal_id);
         let live_opt = self
             .inner
             .roots
@@ -194,12 +198,17 @@ impl AgentOsKernel {
             workspace_id: ws,
             payload: view.clone(),
         });
+        let _ = cleanup_goal_worktrees(repo_root, goal_id);
+        self.inner.budgets.clear_goal(goal_id);
         self.inner.prune_transcript_if_idle(goal_id);
         Ok(view)
     }
 
     /// 关闭单个工作区时停止所属活跃 Root 进程树、吊销令牌并回收对应 Transcript 通道。
     pub fn close_workspace(&self, workspace_id: &str) {
+        self.inner
+            .children
+            .kill_workspace_children(&self.inner.tokens, workspace_id);
         let victims: Vec<_> = {
             let mut roots = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
             let keys: Vec<_> = roots

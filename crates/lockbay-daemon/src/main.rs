@@ -1,12 +1,16 @@
 mod api;
 mod artifacts;
+mod asks;
 mod auth;
 mod discovery;
 mod edit_request;
 mod events;
 mod goals;
 mod hook;
+mod kernel_maint;
 mod kernel_rpc;
+mod kernel_rpc_p2;
+mod kernel_rpc_p2b;
 mod manual;
 mod metering;
 mod observability;
@@ -169,27 +173,12 @@ async fn serve() -> Result<(), Box<dyn Error>> {
             allow_dev_origin: opts.allow_dev_origin,
         },
     );
-    let maintenance = app.clone();
-    let cleanup = tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            let hub = maintenance.kernel.mcp_hub();
-            let _ = tokio::task::spawn_blocking(move || hub.reap_idle()).await;
-            if maintenance
-                .access(|registry| {
-                    registry.prune_audit();
-                    Ok(())
-                })
-                .await
-                .is_err()
-            {
-                break;
-            }
-        }
-    });
+    kernel_maint::sweep_open_workspaces(&app).await;
+    let (budget_watch, cleanup) = kernel_maint::spawn_monitors(app.clone());
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             watch.shutdown().await;
+            budget_watch.abort();
             cleanup.abort();
             app.shutdown().await;
         })

@@ -97,6 +97,14 @@ pub(super) enum Event {
         workspace_id: String,
         payload: lockbay_runtime::kernel::ProcessView,
     },
+    ProcessAskRequired {
+        workspace_id: String,
+        payload: lockbay_runtime::kernel::ProcessAskView,
+    },
+    ReviewCompleted {
+        workspace_id: String,
+        payload: lockbay_runtime::kernel::VerdictView,
+    },
 }
 
 async fn stream(

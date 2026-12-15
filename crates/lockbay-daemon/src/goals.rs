@@ -17,7 +17,7 @@ use lockbay_runtime::{
     },
     manual::Terminals,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 
 pub(super) fn make_kernel(
@@ -48,6 +48,20 @@ pub(super) fn make_kernel(
                 workspace_id,
                 payload,
             },
+            KernelNotice::ProcessAskRequired {
+                workspace_id,
+                payload,
+            } => Event::ProcessAskRequired {
+                workspace_id,
+                payload,
+            },
+            KernelNotice::ReviewCompleted {
+                workspace_id,
+                payload,
+            } => Event::ReviewCompleted {
+                workspace_id,
+                payload,
+            },
         };
         let _ = events.send(ev);
     });
@@ -74,6 +88,7 @@ pub(super) fn desktop_routes() -> Router<App> {
             post(cancel_goal),
         )
         .merge(crate::processes::routes())
+        .merge(crate::asks::routes())
         .merge(crate::skills::routes())
         .merge(crate::transcript::http_routes())
 }
@@ -111,12 +126,23 @@ async fn create_goal(
     let Json(req) =
         body.map_err(|err| ApiError::new(StatusCode::BAD_REQUEST, format!("body: {err}")))?;
     let (root, terminals) = workspace_root_and_terminals(&app, ws.clone()).await?;
+    let wt_guard = if req.isolation_mode == "worktree" {
+        Some(
+            tokio::time::timeout(Duration::from_secs(10), terminals.lock_worktrees())
+                .await
+                .map_err(|_| ApiError::new(StatusCode::CONFLICT, "Workspace worktrees busy"))?,
+        )
+    } else {
+        None
+    };
     let kernel = app.kernel.clone();
     let ws_str = ws.to_string();
-    let view =
-        tokio::task::spawn_blocking(move || kernel.create_goal(&ws_str, &root, terminals, req))
-            .await
-            .map_err(|_| ApiError::internal())??;
+    let view = tokio::task::spawn_blocking(move || {
+        let _guard = wt_guard;
+        kernel.create_goal(&ws_str, &root, terminals, req)
+    })
+    .await
+    .map_err(|_| ApiError::internal())??;
     Ok((StatusCode::CREATED, Json(view)))
 }
 
@@ -174,10 +200,16 @@ async fn cancel_goal(
 ) -> Result<Json<GoalView>, ApiError> {
     let ws = workspace_id(raw_ws)?;
     let gid = parse_goal_id(raw_goal)?;
-    let (root, _) = workspace_root_and_terminals(&app, ws).await?;
-    let kernel = app.kernel.clone();
-    let view = tokio::task::spawn_blocking(move || kernel.cancel_goal(&root, &gid))
+    let (root, terminals) = workspace_root_and_terminals(&app, ws).await?;
+    let wt_guard = tokio::time::timeout(Duration::from_secs(10), terminals.lock_worktrees())
         .await
-        .map_err(|_| ApiError::internal())??;
+        .map_err(|_| ApiError::new(StatusCode::CONFLICT, "Workspace worktrees busy"))?;
+    let kernel = app.kernel.clone();
+    let view = tokio::task::spawn_blocking(move || {
+        let _guard = wt_guard;
+        kernel.cancel_goal(&root, &gid)
+    })
+    .await
+    .map_err(|_| ApiError::internal())??;
     Ok(Json(view))
 }

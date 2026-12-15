@@ -1,11 +1,13 @@
 use super::{
+    budget_tracker::ingest_stdout_usage,
+    budget_tree::cascade_kill_goal,
     handoff::{MAX_AUTO_HANDOFFS, finalize_failed_root, perform_handoff},
     root_guard::RootConfig,
     service::KernelInner,
     transcript::{TranscriptFormat, parse_line},
 };
 use lockbay_core::ProcessId;
-use lockbay_store::NewTranscriptEvent;
+use lockbay_store::{Blackboard, NewTranscriptEvent};
 use std::{
     io::{self, BufRead, BufReader, Read},
     process::{ChildStderr, ChildStdout},
@@ -27,7 +29,7 @@ pub(super) struct MonitorTarget {
 }
 
 /// 限制单行最大读取字节（2 MiB），超长无换行输出截断并安全丢弃尾段，避免内存暴涨。
-fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut String) -> io::Result<usize> {
+pub(super) fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut String) -> io::Result<usize> {
     out.clear();
     let mut buf = Vec::new();
     let n = reader
@@ -84,6 +86,23 @@ pub(super) fn spawn_io_monitors(inner: &Arc<KernelInner>, cfg: &RootConfig, targ
                         target.proc_id.as_safe_id(),
                         format!("{}\r\n", line.trim_end()),
                     );
+                    if ingest_stdout_usage(
+                        &cfg_clone.db_path,
+                        &cfg_clone.goal_id,
+                        &target.proc_id,
+                        &line,
+                    ) && Blackboard::new(&cfg_clone.db_path)
+                        .and_then(|b| b.goal_usage(&cfg_clone.goal_id))
+                        .is_ok_and(|u| u.exhausted())
+                    {
+                        cascade_kill_goal(
+                            &inner_ref,
+                            &cfg_clone.repo_root,
+                            &cfg_clone.goal_id,
+                            "Goal usage budget exhausted",
+                        );
+                        return;
+                    }
                     let mut hit_threshold = false;
                     for item in parse_line(format, &line) {
                         if item

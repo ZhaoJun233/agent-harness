@@ -5,12 +5,14 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
-    routing::get,
+    routing::{get, post},
 };
 use lockbay_core::ProcessId;
-use lockbay_runtime::kernel::{ProcessLogView, ProcessReviewView, ProcessUsageView, ProcessView};
+use lockbay_runtime::kernel::{
+    ProcessLogView, ProcessMessageRequest, ProcessReviewView, ProcessUsageView, ProcessView,
+};
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
@@ -29,6 +31,22 @@ pub(super) fn routes() -> Router<App> {
         .route(
             "/api/workspaces/{ws_id}/processes/{proc_id}/usage",
             get(process_usage),
+        )
+        .route(
+            "/api/workspaces/{ws_id}/processes/{proc_id}/pause",
+            post(pause_process),
+        )
+        .route(
+            "/api/workspaces/{ws_id}/processes/{proc_id}/resume",
+            post(resume_process),
+        )
+        .route(
+            "/api/workspaces/{ws_id}/processes/{proc_id}/message",
+            post(message_process),
+        )
+        .route(
+            "/api/workspaces/{ws_id}/processes/{proc_id}/cancel",
+            post(cancel_process),
         )
 }
 
@@ -89,6 +107,66 @@ async fn process_usage(
     let (root, _) = workspace_root_and_terminals(&app, ws).await?;
     let kernel = app.kernel.clone();
     let view = tokio::task::spawn_blocking(move || kernel.process_usage(&root, &pid))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    Ok(Json(view))
+}
+
+async fn pause_process(
+    State(app): State<App>,
+    Path((raw_ws, raw_proc)): Path<(String, String)>,
+) -> Result<Json<ProcessView>, ApiError> {
+    let ws = workspace_id(raw_ws)?;
+    let pid = parse_process_id(raw_proc)?;
+    let (root, _) = workspace_root_and_terminals(&app, ws).await?;
+    let kernel = app.kernel.clone();
+    let view = tokio::task::spawn_blocking(move || kernel.pause_process(&root, &pid))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    Ok(Json(view))
+}
+
+async fn resume_process(
+    State(app): State<App>,
+    Path((raw_ws, raw_proc)): Path<(String, String)>,
+) -> Result<Json<ProcessView>, ApiError> {
+    let ws = workspace_id(raw_ws)?;
+    let pid = parse_process_id(raw_proc)?;
+    let (root, _) = workspace_root_and_terminals(&app, ws).await?;
+    let kernel = app.kernel.clone();
+    let view = tokio::task::spawn_blocking(move || kernel.resume_process(&root, &pid))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    Ok(Json(view))
+}
+
+async fn message_process(
+    State(app): State<App>,
+    Path((raw_ws, raw_proc)): Path<(String, String)>,
+    body: Result<Json<ProcessMessageRequest>, JsonRejection>,
+) -> Result<Json<ProcessView>, ApiError> {
+    let ws = workspace_id(raw_ws)?;
+    let pid = parse_process_id(raw_proc)?;
+    let Json(req) =
+        body.map_err(|err| ApiError::new(StatusCode::BAD_REQUEST, format!("body: {err}")))?;
+    let (root, _) = workspace_root_and_terminals(&app, ws).await?;
+    let kernel = app.kernel.clone();
+    let view =
+        tokio::task::spawn_blocking(move || kernel.message_process(&root, &pid, &req.content))
+            .await
+            .map_err(|_| ApiError::internal())??;
+    Ok(Json(view))
+}
+
+async fn cancel_process(
+    State(app): State<App>,
+    Path((raw_ws, raw_proc)): Path<(String, String)>,
+) -> Result<Json<ProcessView>, ApiError> {
+    let ws = workspace_id(raw_ws)?;
+    let pid = parse_process_id(raw_proc)?;
+    let (root, _) = workspace_root_and_terminals(&app, ws).await?;
+    let kernel = app.kernel.clone();
+    let view = tokio::task::spawn_blocking(move || kernel.cancel_process(&root, &pid))
         .await
         .map_err(|_| ApiError::internal())??;
     Ok(Json(view))

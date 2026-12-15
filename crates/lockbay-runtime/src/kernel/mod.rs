@@ -1,20 +1,48 @@
+mod budget_tracker;
+mod budget_tree;
+mod child_monitor;
+mod child_prep;
+mod child_proc;
+mod child_spawn;
 mod command_inspect;
+mod fork;
+mod gc;
+mod gc_worktree;
 mod handoff;
+mod intervention;
+mod ipc;
+mod merge_arbiter;
 pub mod model;
 pub mod paths;
+pub mod phase2_wire;
+pub mod phase2b_wire;
 pub mod policy_gate;
+mod review_bundle;
+mod reviewer;
 mod root_guard;
 mod root_monitor;
 pub mod rpc_wire;
 pub mod service;
 mod service_mutations;
 mod service_ops;
+mod spawning;
 pub mod token;
 pub mod transcript;
+mod verify_cmd;
 pub mod wire;
 
+pub use fork::{MAX_CONCURRENT_CHILDREN_PER_GOAL, MAX_PROCESS_DEPTH};
+pub use gc::DEFAULT_WORKTREE_TTL_SECS;
 pub use model::{default_preset_model, resolve_model_name, resolve_reasoning_effort};
 pub use paths::{CanonicalReadOnlyPath, PathPolicyError, PathScope};
+pub use phase2_wire::{
+    AskParentRequest, AwaitProcessesRequest, AwaitProcessesResponse, DesktopReplyAskRequest,
+    ForkWorkerRequest, ProcessAskView, ProcessMessageRequest, ReplyAskRequest, SpawnProbeRequest,
+};
+pub use phase2b_wire::{
+    GcReport, MergeWorkerRequest, MergeWorkerResponse, ReviewFindingDto, SpawnReviewRequest,
+    SubmitVerdictRequest, VerdictView,
+};
 pub use policy_gate::{GateDecision, PolicyContext, PolicyGate, PolicyGateError};
 pub use rpc_wire::{
     KernelNotice, McpCallBody, McpListRequest, ProcessLogView, ProcessReviewView, ProcessUsageView,

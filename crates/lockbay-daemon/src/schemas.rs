@@ -79,6 +79,21 @@ pub(super) fn print() -> Result<(), Box<dyn Error>> {
     put_de::<kernel::McpListRequest>(&mut map, "mcp_list")?;
     put_de::<kernel::McpCallBody>(&mut map, "mcp_call")?;
     put_de::<kernel::ReapRequest>(&mut map, "reap")?;
+    put_de::<kernel::ForkWorkerRequest>(&mut map, "fork_worker")?;
+    put_de::<kernel::SpawnProbeRequest>(&mut map, "spawn_probe")?;
+    put_de::<kernel::AwaitProcessesRequest>(&mut map, "await_processes_request")?;
+    put_ser::<kernel::AwaitProcessesResponse>(&mut map, &generator, "await_processes_response")?;
+    put_de::<kernel::AskParentRequest>(&mut map, "ask_parent")?;
+    put_de::<kernel::ReplyAskRequest>(&mut map, "reply_ask")?;
+    put_de::<kernel::DesktopReplyAskRequest>(&mut map, "desktop_reply_ask")?;
+    put_ser::<kernel::ProcessAskView>(&mut map, &generator, "process_ask")?;
+    put_de::<kernel::ProcessMessageRequest>(&mut map, "process_message")?;
+    put_de::<kernel::SpawnReviewRequest>(&mut map, "spawn_review")?;
+    put_de::<kernel::SubmitVerdictRequest>(&mut map, "submit_verdict")?;
+    put_ser::<kernel::VerdictView>(&mut map, &generator, "verdict")?;
+    put_de::<kernel::MergeWorkerRequest>(&mut map, "merge_worker_request")?;
+    put_ser::<kernel::MergeWorkerResponse>(&mut map, &generator, "merge_worker_response")?;
+    put_ser::<kernel::GcReport>(&mut map, &generator, "gc_report")?;
     put_ser::<kernel::KernelNotice>(&mut map, &generator, "kernel_notice")?;
     serde_json::to_writer_pretty(io::stdout().lock(), &Value::Object(map))?;
     Ok(())

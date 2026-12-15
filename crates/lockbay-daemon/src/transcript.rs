@@ -277,6 +277,7 @@ mod tests {
                 usage_limits: None,
                 max_turns: Some(4),
                 context_threshold_pct: Some(80),
+                max_exec_ms: None,
             },
         )?;
         let gid: GoalId = goal.goal_id.parse()?;

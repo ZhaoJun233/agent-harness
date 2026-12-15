@@ -1,4 +1,8 @@
-use super::wire::{GoalView, ProcessView};
+use super::{
+    phase2_wire::ProcessAskView,
+    phase2b_wire::VerdictView,
+    wire::{GoalView, ProcessView},
+};
 use lockbay_store::{TranscriptEvent, usage::Usage};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -115,5 +119,13 @@ pub enum KernelNotice {
     ProcessReaped {
         workspace_id: String,
         payload: ProcessView,
+    },
+    ProcessAskRequired {
+        workspace_id: String,
+        payload: ProcessAskView,
+    },
+    ReviewCompleted {
+        workspace_id: String,
+        payload: VerdictView,
     },
 }

@@ -1,9 +1,11 @@
 use super::{
+    budget_tracker::BudgetTracker,
+    child_prep::validate_goal_policy,
+    child_proc::ChildPool,
     model::{resolve_model_name, resolve_reasoning_effort},
-    paths::{CanonicalReadOnlyPath, PathScope},
-    policy_gate::{PolicyContext, PolicyGate},
     root_guard::{LiveRoot, RootConfig, spawn_root},
     rpc_wire::{KernelNotice, TranscriptEventView},
+    spawning::SpawningSet,
     token::ProcessTokenRegistry,
     wire::{CreateGoalRequest, GoalView},
 };
@@ -14,7 +16,7 @@ use crate::{
     skills::{SkillRegistry, write_index_file},
     tasks::{logs::db_path, map_board_err},
 };
-use lockbay_core::{CapMask, GoalId, GoalState, IsolationMode, PermissionMode, ProcessKind};
+use lockbay_core::{GoalId, GoalState};
 use lockbay_store::{Blackboard, NewGoal, NewTranscriptEvent, usage::Limits};
 use std::{
     collections::HashMap,
@@ -31,6 +33,10 @@ pub(super) struct KernelInner {
     pub tokens: Arc<ProcessTokenRegistry>,
     pub mcp_hub: Arc<McpHub>,
     pub roots: Mutex<HashMap<GoalId, Arc<Mutex<LiveRoot>>>>,
+    pub children: ChildPool,
+    pub spawning: SpawningSet,
+    pub budgets: BudgetTracker,
+    pub merge_lock: Mutex<()>,
     pub transcripts: Mutex<HashMap<GoalId, broadcast::Sender<TranscriptEventView>>>,
     pub transcript_io: Mutex<()>,
     pub notify: Mutex<Option<KernelNotify>>,
@@ -93,6 +99,10 @@ impl AgentOsKernel {
                 tokens: Arc::new(ProcessTokenRegistry::new()),
                 mcp_hub: Arc::new(mcp_hub),
                 roots: Mutex::new(HashMap::new()),
+                children: ChildPool::default(),
+                spawning: SpawningSet::default(),
+                budgets: BudgetTracker::default(),
+                merge_lock: Mutex::new(()),
                 transcripts: Mutex::new(HashMap::new()),
                 transcript_io: Mutex::new(()),
                 notify: Mutex::new(notify),
@@ -107,45 +117,7 @@ impl AgentOsKernel {
         terminals: Terminals,
         req: CreateGoalRequest,
     ) -> Result<GoalView> {
-        if !matches!(
-            req.preset_id.as_str(),
-            "claude" | "codex" | "gemini" | "shell" | "custom"
-        ) {
-            return Err(E::Invalid(format!(
-                "Unsupported preset_id '{}'",
-                req.preset_id
-            )));
-        }
-        let permission_mode: PermissionMode = req
-            .permission_mode
-            .parse()
-            .map_err(|err: lockbay_core::InvalidAgentOsValue| E::Invalid(err.to_string()))?;
-        let isolation_mode: IsolationMode = req
-            .isolation_mode
-            .parse()
-            .map_err(|err: lockbay_core::InvalidAgentOsValue| E::Invalid(err.to_string()))?;
-        if isolation_mode == IsolationMode::Worktree && !repo_root.join(".git").exists() {
-            return Err(E::Invalid(
-                "worktree isolation requires a Git repository".into(),
-            ));
-        }
-        let mut canon_refs = Vec::with_capacity(req.reference_dirs.len());
-        let mut ref_strings = Vec::with_capacity(req.reference_dirs.len());
-        for raw in &req.reference_dirs {
-            let resolved = CanonicalReadOnlyPath::resolve(Path::new(raw), repo_root)
-                .map_err(|err| E::Invalid(err.to_string()))?;
-            ref_strings.push(resolved.as_path().display().to_string());
-            canon_refs.push(resolved);
-        }
-        let scope = PathScope::new(repo_root, canon_refs).map_err(|e| E::Invalid(e.to_string()))?;
-        PolicyGate::new(PolicyContext {
-            kind: ProcessKind::Root,
-            cap_mask: CapMask::for_kind(ProcessKind::Root),
-            permission_mode,
-            isolation_mode,
-            scope,
-        })
-        .map_err(|err| E::Invalid(err.to_string()))?;
+        let (permission_mode, isolation_mode, ref_strings) = validate_goal_policy(repo_root, &req)?;
 
         let model_name = resolve_model_name(
             &req.preset_id,
@@ -206,6 +178,7 @@ impl AgentOsKernel {
             context_threshold_pct: req.context_threshold_pct.unwrap_or(80).clamp(10, 100),
             terminals,
         };
+        let goal_max_exec = req.max_exec_ms;
         let spawned = spawn_root(&self.inner, cfg, 1, &req.prompt);
         let (_live, root_proc) = match spawned {
             Ok(pair) => pair,
@@ -216,6 +189,9 @@ impl AgentOsKernel {
                 return Err(err);
             }
         };
+        self.inner
+            .budgets
+            .set_goal_exec_limit(goal_id, goal_max_exec);
         let view = GoalView::from_record(goal, Some(root_proc.process_id));
         self.inner.emit(KernelNotice::GoalUpdated {
             workspace_id: workspace_id.to_owned(),
