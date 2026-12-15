@@ -73,6 +73,20 @@ pub(super) fn print() -> Result<(), Box<dyn Error>> {
     put_ser::<kernel::ProcessLogView>(&mut map, &generator, "process_log")?;
     put_ser::<kernel::ProcessReviewView>(&mut map, &generator, "process_review")?;
     put_ser::<kernel::ProcessUsageView>(&mut map, &generator, "process_usage")?;
+    put_ser::<crate::secondary::SkillDetail>(&mut map, &generator, "skill_detail")?;
+    put_ser::<mcp_hub::HubSnapshot>(&mut map, &generator, "mcp_hub_servers")?;
+    put_ser::<mcp_hub::ToolSnapshot>(&mut map, &generator, "mcp_hub_tools")?;
+    put_de::<crate::secondary::ProbeRequest>(&mut map, "mcp_hub_probe")?;
+    put_ser::<kernel::WorktreeLedger>(&mut map, &generator, "worktree_ledger")?;
+    put_ser::<kernel::UsageSummary>(&mut map, &generator, "usage_summary")?;
+    put_de::<kernel::UsageQuery>(&mut map, "usage_query")?;
+    put_ser::<crate::secondary::settings::Diagnostics>(&mut map, &generator, "diagnostics")?;
+    put_de::<kernel::SimulationRequest>(&mut map, "policy_simulation_request")?;
+    put_ser::<kernel::Simulation>(&mut map, &generator, "policy_simulation")?;
+    put_ser::<lockbay_runtime::personal::UiDefaults>(&mut map, &generator, "ui_defaults")?;
+    put_de::<lockbay_runtime::personal::DefaultsPatch>(&mut map, "ui_defaults_patch")?;
+    put_ser::<kernel::AuditPage>(&mut map, &generator, "audit_events")?;
+    put_de::<kernel::AuditQuery>(&mut map, "audit_query")?;
     put_ser::<skills::SkillIndex>(&mut map, &generator, "skill_index")?;
     put_ser::<skills::SkillDocument>(&mut map, &generator, "skill_document")?;
     put_ser::<mcp_hub::McpToolInfo>(&mut map, &generator, "mcp_tool")?;
@@ -97,4 +111,43 @@ pub(super) fn print() -> Result<(), Box<dyn Error>> {
     put_ser::<kernel::KernelNotice>(&mut map, &generator, "kernel_notice")?;
     serde_json::to_writer_pretty(io::stdout().lock(), &Value::Object(map))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn usage_coverage_and_nullable_preset_patch_are_in_schema() -> Result<(), Box<dyn Error>> {
+        let mut schemas = Map::new();
+        let generator = schemars::generate::SchemaSettings::draft2020_12()
+            .for_serialize()
+            .into_generator();
+        put_ser::<kernel::UsageSummary>(&mut schemas, &generator, "usage_summary")?;
+        let agent = &schemas["usage_summary"]["$defs"]["AgentLedger"];
+        for key in ["execution_measured_goals", "execution_unmeasured_goals"] {
+            assert_eq!(agent["properties"][key]["type"], "integer");
+            assert!(
+                agent["required"]
+                    .as_array()
+                    .is_some_and(|fields| fields.iter().any(|name| name == key))
+            );
+        }
+        put_de::<lockbay_runtime::personal::DefaultsPatch>(&mut schemas, "ui_defaults_patch")?;
+        let patch = &schemas["ui_defaults_patch"]["$defs"]["PresetOverridePatch"];
+        assert_eq!(patch["additionalProperties"], false);
+        for key in ["model_name", "reasoning_effort"] {
+            let types = patch["properties"][key]["type"]
+                .as_array()
+                .ok_or("nullable field")?;
+            assert!(types.iter().any(|ty| ty == "null"));
+            assert!(types.iter().any(|ty| ty == "string"));
+            assert!(
+                !patch["required"]
+                    .as_array()
+                    .is_some_and(|fields| fields.iter().any(|name| name == key))
+            );
+        }
+        Ok(())
+    }
 }

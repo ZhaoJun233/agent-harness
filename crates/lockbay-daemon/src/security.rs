@@ -47,6 +47,7 @@ impl ApiError {
             StatusCode::FORBIDDEN => "FORBIDDEN",
             StatusCode::NOT_FOUND => "NOT_FOUND",
             StatusCode::CONFLICT => "CONFLICT",
+            StatusCode::SERVICE_UNAVAILABLE => "SERVICE_UNAVAILABLE",
             StatusCode::INTERNAL_SERVER_ERROR => "INTERNAL_ERROR",
             _ => "VALIDATION_ERROR",
         };

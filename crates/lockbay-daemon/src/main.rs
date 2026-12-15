@@ -20,6 +20,7 @@ mod processes;
 mod schedule_request;
 mod scheduler;
 mod schemas;
+mod secondary;
 mod security;
 mod skills;
 mod task_request;

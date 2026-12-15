@@ -120,6 +120,13 @@ where
     })
 }
 
+pub(super) fn log_settings() -> io::Result<(&'static str, &'static str, usize)> {
+    Ok((
+        parse_level(env::var("LOCKBAY_LOG_LEVEL"))?,
+        parse_format(env::var("LOCKBAY_LOG_FORMAT"))?.as_str(),
+        parse_retention(env::var("LOCKBAY_LOG_RETENTION"))?,
+    ))
+}
 fn build_file_appender(logs_dir: &Path, retention: usize) -> io::Result<RollingFileAppender> {
     lockbay_runtime::personal::ensure_private_dir(logs_dir)?;
     RollingFileAppender::builder()

@@ -13,6 +13,15 @@ fn env_duration_ms(var: &str, default_ms: u64, min_ms: u64, max_ms: u64) -> Dura
     Duration::from_millis(ms)
 }
 
+pub(super) fn effective_ttl() -> Duration {
+    env_duration_ms(
+        "LOCKBAY_WORKTREE_TTL_MS",
+        DEFAULT_WORKTREE_TTL_SECS * 1_000,
+        0,
+        7 * 24 * 3_600 * 1_000,
+    )
+}
+
 async fn open_workspace_roots(app: &App) -> Option<Vec<(String, PathBuf, Terminals)>> {
     app.access(|registry| {
         let ids: Vec<(String, PathBuf)> = registry
@@ -55,12 +64,7 @@ pub(super) async fn sweep_open_workspaces(app: &App) {
 pub(super) fn spawn_monitors(app: App) -> (JoinHandle<()>, JoinHandle<()>) {
     let budget_tick = env_duration_ms("LOCKBAY_BUDGET_TICK_MS", 1_000, 50, 60_000);
     let gc_tick = env_duration_ms("LOCKBAY_GC_TICK_MS", 60_000, 100, 3_600_000);
-    let worktree_ttl = env_duration_ms(
-        "LOCKBAY_WORKTREE_TTL_MS",
-        DEFAULT_WORKTREE_TTL_SECS * 1_000,
-        0,
-        7 * 24 * 3_600 * 1_000,
-    );
+    let worktree_ttl = effective_ttl();
 
     let budget_app = app.clone();
     let budget_handle = tokio::spawn(async move {

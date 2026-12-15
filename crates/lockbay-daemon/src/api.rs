@@ -163,6 +163,7 @@ pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
         .merge(crate::preview::routes())
         .merge(crate::goals::desktop_routes())
         .merge(crate::personal::routes(state.clone()))
+        .merge(crate::secondary::routes(state.clone()))
         .route_layer(guard);
     let router = protected
         .merge(crate::metering::gateway(state.clone()))
