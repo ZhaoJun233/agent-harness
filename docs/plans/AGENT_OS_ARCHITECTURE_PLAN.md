@@ -56,7 +56,7 @@ Lockbay 底层通道已具备动态基础（`State.channels` 支持 128 个动�
 ```mermaid
 flowchart TB
   subgraph FE["Frontend Thin Client (Phase 3 · React 19 + TS · 仅消费冻结契约)"]
-    UI["无边框可收缩 Rail/Sidebar + Chat/CLI/Split 主舞台\n(官方 Claude/Codex/Gemini Logo · 进程树胶囊 · 64px 上方审批条 · 4档盾牌 · 按需右检视器)"]
+    UI["无边框可收缩 Rail/Sidebar + Chat/CLI/Split 主舞台\n(官方 Claude/Codex/Gemini Logo + 模型名/推理强度 · 进程树胶囊 · 64px 上方审批条 · 4档盾牌 · 按需右检视器)"]
     HK["hooks/ (useGoalSession · useTranscriptStream · useProcessTree)"]
     SV["services/ (agentOsApi · transcriptWs · wsClient) + types/ (Zod Strict)"]
     UI --> HK --> SV
@@ -209,8 +209,8 @@ pub enum VerdictStatus { Pass, NeedsFix }
 
 | 分类 | 端点 | 用途与安全边界 |
 | :--- | :--- | :--- |
-| **Goal 入口** | `POST /api/workspaces/{ws}/goals`<br>`GET /api/workspaces/{ws}/goals`<br>`POST /api/workspaces/{ws}/goals/{g}/message`<br>`PATCH /api/workspaces/{ws}/goals/{g}/permission`<br>`POST /api/workspaces/{ws}/goals/{g}/cancel` | 桌面端 Bearer 鉴权；创建/列举多并行 Goal（含 `reference_dirs`、`permission_mode`、`usage_limits`）、多轮续聊、动态切换 4 档盾牌权限、整树取消。 |
-| **Process 树与微干预** | `GET /api/workspaces/{ws}/goals/{g}/processes`<br>`GET /api/workspaces/{ws}/processes/{p}/{log\|review\|usage}`<br>`POST /api/workspaces/{ws}/processes/{p}/{pause\|resume\|message\|cancel}` | 桌面端 Bearer 鉴权；驱动前端进程树胶囊、单进程微干预与右侧按需检视器（`log/review/usage` 统一 `Cache-Control: no-store`）。 |
+| **Goal 入口** | `POST /api/workspaces/{ws}/goals`<br>`GET /api/workspaces/{ws}/goals`<br>`POST /api/workspaces/{ws}/goals/{g}/message`<br>`PATCH /api/workspaces/{ws}/goals/{g}/permission`<br>`POST /api/workspaces/{ws}/goals/{g}/cancel` | 桌面端 Bearer 鉴权；创建/列举多并行 Goal（含 `reference_dirs`、`permission_mode`、`usage_limits`、`model_name`、`reasoning_effort`）、多轮续聊、动态切换 4 档盾牌权限、整树取消。 |
+| **Process 树与微干预** | `GET /api/agent-os/presets`<br>`GET /api/workspaces/{ws}/goals/{g}/processes`<br>`GET /api/workspaces/{ws}/processes/{p}/{log\|review\|usage}`<br>`POST /api/workspaces/{ws}/processes/{p}/{pause\|resume\|message\|cancel}` | 桌面端 Bearer 鉴权；驱动前端进程树胶囊、单进程微干预与右侧按需检视器（`log/review/usage` 统一 `Cache-Control: no-store`）；`Goal / Process / AgentOsPreset` 均统一暴露 `model_name` 与 `reasoning_effort`（如 `low / medium / high / xhigh`，同时保持旧版 `/api/presets` 严格向后兼容），供 Composer 右下角直显「官方 Agent Logo + 当前生效模型名称 + 推理强度」。 |
 | **Skills / MCP / 问答** | `GET /api/workspaces/{ws}/skills`<br>`POST /api/workspaces/{ws}/asks/{ask_id}/reply` | 只读查询共享 Skills 目录；用户回复由 Root 升级而来的子进程提问。 |
 | **内核受控控制面** | `POST /api/kernel/processes/{p}/{fork\|probe\|review\|await\|ask\|reply\|verdict\|merge\|reap}`<br>`GET /api/kernel/processes/{p}/skills/{id}`<br>`POST /api/kernel/processes/{p}/mcp/{list\|call}` | **仅接受 `X-Lockbay-Client: agent-kernel` + 单进程 `LOCKBAY_PROC_TOKEN`**，逐端点校验 `cap_mask` 与 `depth`，供 `lockbay kernel` CLI 调用。 |
 | **双轨 WebSocket** | `WS /ws/transcript/{ws}/{goal}?after_seq=`<br>`WS /ws/terminal/{ws}/{proc}`（复用）<br>`WS /ws/events`（向后兼容增量事件） | `/ws/transcript` 专责结构化对话流与游标重放；`/ws/terminal` 复用原通道直连任意派生进程 PTY；`/ws/events` 增量广播 `goal_updated / process_updated / process_reaped / process_ask_required / review_completed`。 |
@@ -245,7 +245,7 @@ pub enum VerdictStatus { Pass, NeedsFix }
 ### Phase 3（前端薄客户端收口）：按冻结契约落地极简 Chat / CLI 双模式 UI
 - 严格遵循 [CHAT_DUALMODE_UI_SPEC.md](./agent-os-ui/CHAT_DUALMODE_UI_SPEC.md) 与 `components -> hooks -> services -> types` 四层架构（每文件 ≤ 250 物理行、零 `any`、`knip` 零死代码）：
   - 新增 `types/agentOs.ts`、`services/{agentOsApi,transcriptWs}.ts`、`hooks/{useGoalSession,useProcessTree,useGlobalShortcuts}.ts`；
-  - 交付无边框可收缩 `AppRail` + 侧栏、官方真实 Claude/Codex/Gemini Logo（`AgentBrandIcon.tsx`）、居中无厚框 Chat/CLI/Split 主舞台（复用 `TerminalSplitGrid.tsx:125` 稳定挂载 key 零断连）、Composer 上方 `任务/进程树` 胶囊与 `64px` 精简审批/问答条、`🛡️` 4 档权限切换器、按需滑出右侧检视器与 `Ctrl+K` 命令面板；
+  - 交付无边框可收缩 `AppRail` + 侧栏、官方真实 Claude/Codex/Gemini Logo + 当前生效模型名称与推理强度（`AgentBrandIcon.tsx` 消费后端 `model_name` 与 `reasoning_effort`，如 `Claude Opus 4.6` `High ▾` / `GPT-5.3-Codex` `XHigh ▾` / `Gemini 2.5 Pro` `Medium ▾`，工作树隔离信息留框外底条）、居中无厚框 Chat/CLI/Split 主舞台（复用 `TerminalSplitGrid.tsx:125` 稳定挂载 key 零断连）、Composer 上方 `任务/进程树` 胶囊与 `64px` 精简审批/问答条、`🛡️` 4 档权限切换器、按需滑出右侧检视器与 `Ctrl+K` 命令面板；
   - 同步修复 `CloseConfirmModal.tsx:127` 与 `StartupGuard.tsx:88` 两处既有缺陷；旧 `agent-1..4` 固定槽位降级为高级终端兼容入口并保持既有 186+ 前端测试平稳过渡。
 
 ---

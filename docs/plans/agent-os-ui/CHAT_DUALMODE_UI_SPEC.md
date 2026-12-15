@@ -10,7 +10,7 @@
 
 | 视图 | 预览图文件 | 核心验证要点 |
 | :--- | :--- | :--- |
-| **浅色主画板（Warm Paper Light）** | [v2_06_chat_page_light.png](./v2_06_chat_page_light.png) | 无边框连续壳底侧栏、居中 `740px` 无厚框对话流、输入框上方 `任务/进程树` 条 + `64px` 精简审批条、左下 `+ / 🛡️` 与右下官方 Claude Logo + 用量环 + 圆形 `↑`、右侧检视器默认隐藏。 |
+| **浅色主画板（Warm Paper Light）** | [v2_06_chat_page_light.png](./v2_06_chat_page_light.png) | 无边框连续壳底侧栏、居中 `740px` 无厚框对话流、输入框上方 `任务/进程树` 条 + `64px` 精简审批条、左下 `+ / 🛡️` 与右下官方 Claude Logo + 当前生效模型名与推理强度（如 `Claude Opus 4.6` · `High ▾`）+ 用量环 + 圆形 `↑`、右侧检视器默认隐藏。 |
 | **暗色主画板（Warm Obsidian Dark）** | [v2_06_chat_page_dualmode.png](./v2_06_chat_page_dualmode.png) | 同源暗色低饱和矿石色调、透明 `7%` 发丝线与 `1px` 顶边内高光。 |
 | **四态交互与全收缩规范** | [v2_07_chat_states_dualmode.png](./v2_07_chat_states_dualmode.png) | **状态 A**：导航条+左栏+右栏全部收缩（100% 满宽专注态 + 左边沿悬停呼出条）；**状态 B**：Chat + CLI 并排分屏（稳定挂载 key 零断连）；**状态 C**：空会话居中新版 Lockbay 图标引导；**状态 D**：盾牌 4 档权限切换弹层（含 `完全权限`）+ 按需滑出右侧 Diff/日志/只读回看抽屉。 |
 | **组件原语与 Token 总表** | [v2_05_component_system.png](./v2_05_component_system.png) | Dark/Light Token 阶梯、CVA 按钮/徽章/标签/命令面板/抽屉规范与 Focus-Ring 标尺。 |
@@ -30,7 +30,7 @@
    - **`64px` 极简命令审批条**：统一承接来自 Root 或任意派生子进程的待审批请求（首行命令 + `详情 ▾`，次行 `允许 ↵ / 本任务同类免审 / 拒绝` + `在 CLI 中查看 ↗`）。
 5. **极简无分隔线底栏 Composer + 官方真实 Agent Logo**：
    - 左下仅留 **`+`**（附件/`@引用`/参考目录/验证命令菜单）与 **`🛡️`**（4 档权限切换：`每次询问 / 自动接受编辑 / 智能审批 / 完全权限`）；
-   - 右下为内联无框预设选择（**严格复用官方 Claude `#D97757` 星芒 / OpenAI Codex / Google Gemini 真实 Logo，绝不捏造**）+ 圆形预算进度环 + `>_` 直达 CLI + 纯圆 `↑` 发送键；框外下方轻底条显示 `lockbayd · 主仓库/Worktree · 分支` 与 `↪ 进程/槽位 ▾`。
+   - 右下为内联无框模型与推理强度选择（**严格复用官方 Claude `#D97757` 星芒 / OpenAI Codex / Google Gemini 真实 Logo，绝不捏造；Logo 右侧不再显示 Agent 名称，而是依次展示当前生效的模型名称与推理强度档位，如 `Claude Opus 4.6` `High ▾` / `GPT-5.3-Codex` `XHigh ▾` / `Gemini 2.5 Pro` `Medium ▾`，分别直接消费后端 `Goal / Process / Preset` 的 `model_name` 与 `reasoning_effort` 字段，此处不含工作树隔离文案**）+ 圆形预算进度环 + `>_` 直达 CLI + 纯圆 `↑` 发送键；工作树隔离状态继续留在框外下方轻底条（`lockbayd · 主仓库/Worktree · 分支` 与 `↪ 进程/槽位 ▾`）。
 6. **零断连保活 + 两处旧缺陷修复**：
    - 严格保持 `TerminalSplitGrid.tsx:125` 稳定挂载 key，纯 `对话` 模式下仅对终端宿主置 `hidden + inert`，切换模式与工作区零重连；
    - Phase 3 同步修复 `CloseConfirmModal.tsx:127` 未定义 CSS 变量与 `StartupGuard.tsx:88` 过时 Python 后端文案。
@@ -47,7 +47,7 @@
 | `ChatTimeline.tsx` + `ChatTurnItem.tsx` | `WS /ws/transcript/{ws_id}/{goal_id}?after_seq=`（原生渲染 `text / thinking / tool_call / tool_result / diff / status` 与 `ReviewVerdict`） |
 | `ProcessTreePill.tsx`（输入框上方） | `GET /api/workspaces/{ws_id}/goals/{goal_id}/processes` + `POST .../processes/{proc_id}/{pause\|resume\|message\|cancel}` |
 | `ApprovalDockBar.tsx`（输入框上方 `64px`） | `WS /ws/events` (`approval_required` / `process_ask_required`) + `POST /api/workspaces/{ws_id}/approvals/{id}` / `.../asks/{id}/reply` |
-| `ChatComposer.tsx` + `PermissionModePopover.tsx` | `POST /api/workspaces/{ws_id}/goals`、`POST .../goals/{goal_id}/message`、`PATCH .../goals/{goal_id}/permission`、`GET .../skills` |
+| `ChatComposer.tsx` + `PermissionModePopover.tsx` | `POST /api/workspaces/{ws_id}/goals`、`POST .../goals/{goal_id}/message`、`PATCH .../goals/{goal_id}/permission`、`GET .../skills`（右下角依据 `Goal / Process / Preset` 的 `model_name` 与 `reasoning_effort` 渲染「官方 Agent Logo + 当前模型名称 + 推理强度」，工作树隔离信息仅留框外底条） |
 | `TerminalSplitGrid.tsx`（终端 / 分屏态） | `WS /ws/terminal/{ws_id}/{focused_proc_id}`（直接复用于任意 Root / Worker / Probe / Reviewer 进程） |
 | `RightInspectorPanel.tsx` + `ManualReviewSheet.tsx` | `GET /worktrees/{wt_id}/diff` + `GET /processes/{proc_id}/log` + `GET /processes/{proc_id}/review`（默认隐藏，`Ctrl+]` 按需滑出） |
 | `CommandPalette.tsx` + `useGlobalShortcuts.ts` | 统一绑定 `Ctrl+K` / `Ctrl+B` / `Ctrl+]` / `Alt+A` / `Alt+1..3`（并在 `terminalFit.ts` 放行全局组合键） |
