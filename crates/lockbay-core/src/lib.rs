@@ -3,6 +3,7 @@
 
 extern crate alloc;
 
+pub mod agent_os;
 mod ansi;
 mod design;
 mod identity;
@@ -16,6 +17,12 @@ mod secret;
 mod terminal_line;
 mod terminal_policy;
 
+pub use agent_os::{
+    CapMask, CommandDecision, ContextMode, GoalId, GoalState, GoalTransitionError,
+    InvalidAgentOsValue, IsolationMode, PermissionMode, ProcessId, ProcessKind, ProcessState,
+    ProcessTransitionError, ReviewFinding, ReviewVerdict, ReviewVerdictStatus, TranscriptKind,
+    transition_goal_state, transition_process_state,
+};
 pub use ansi::strip_ansi;
 pub use design::{is_valid_design_note, is_valid_design_screenshot};
 pub use identity::{InvalidId, SafeId, WorkspaceId};
