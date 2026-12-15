@@ -4,18 +4,27 @@ use std::{io, path::Path};
 pub mod audit;
 mod blackboard;
 mod execution;
+pub mod goals;
+pub mod processes;
 mod recovery;
 mod registry;
 mod task_record;
+pub mod transcript;
 pub mod usage;
 mod workspace_lease;
 mod worktree_tasks;
 pub use blackboard::Blackboard;
 pub mod memory;
 pub use execution::{Attempt, ExecutionTime, Step};
+pub use goals::{GoalHandoffRecord, GoalRecord, NewGoal, NewGoalHandoff};
+pub use processes::{
+    AskStatus, NewProcess, NewProcessAsk, NewProcessVerdict, ProcessAskRecord, ProcessRecord,
+    ProcessStatePatch, ProcessVerdictRecord,
+};
 pub use recovery::{Interrupted, recover_interrupted};
 pub use registry::{RegistryDisk, SavedRoots, StoreError};
 pub use task_record::{BoardError, DesignAssets, NewTask, RetryPatch, TaskRecord, TaskStatus};
+pub use transcript::{NewTranscriptEvent, TranscriptEvent};
 pub use workspace_lease::WorkspaceLease;
 pub use worktree_tasks::{Binding, WorktreeTasks};
 

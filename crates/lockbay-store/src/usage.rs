@@ -3,8 +3,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod agent_os;
+mod agent_os_requests;
 mod requests;
 mod wire;
+pub(crate) use agent_os::{SCHEMA as AGENT_OS_SCHEMA, insert_goal_limits};
 pub use requests::Receipt;
 
 pub(crate) const SCHEMA: &str = "
@@ -42,7 +45,7 @@ pub struct Usage {
 }
 
 impl Charge {
-    fn valid(&self, min: i64) -> bool {
+    pub(super) fn valid(&self, min: i64) -> bool {
         self.minor >= min
             && self.currency.len() == 3
             && self.currency.bytes().all(|byte| byte.is_ascii_uppercase())

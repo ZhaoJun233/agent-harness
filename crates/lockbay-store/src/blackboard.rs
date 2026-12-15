@@ -53,13 +53,14 @@ impl Blackboard {
             | OpenFlags::SQLITE_OPEN_NOFOLLOW;
         let conn = Connection::open_with_flags(path, flags).map_err(StoreError::from)?;
         conn.execute_batch(
-            "PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;",
+            "PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;",
         )
         .map_err(StoreError::from)?;
         conn.execute_batch(SCHEMA_SQL).map_err(StoreError::from)?;
         ensure_columns(&conn)?;
         conn.execute_batch(crate::usage::SCHEMA)
             .map_err(StoreError::from)?;
+        crate::goals::init_all(&conn)?;
         Ok(Self { conn })
     }
 
