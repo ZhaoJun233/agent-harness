@@ -85,6 +85,18 @@ pub(super) enum Event {
         workspace_id: String,
         payload: lockbay_runtime::AgentSlot,
     },
+    GoalUpdated {
+        workspace_id: String,
+        payload: lockbay_runtime::kernel::GoalView,
+    },
+    ProcessUpdated {
+        workspace_id: String,
+        payload: lockbay_runtime::kernel::ProcessView,
+    },
+    ProcessReaped {
+        workspace_id: String,
+        payload: lockbay_runtime::kernel::ProcessView,
+    },
 }
 
 async fn stream(

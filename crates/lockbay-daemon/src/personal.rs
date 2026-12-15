@@ -40,6 +40,9 @@ pub(super) async fn cache_policy(req: Request, next: Next) -> Response {
                 "/api/workspaces/{ws_id}/tasks/{task_id}/usage"
                     | "/api/workspaces/{ws_id}/tasks/{task_id}/usage/requests"
                     | "/api/workspaces/{ws_id}/tasks/{task_id}/usage/events"
+                    | "/api/workspaces/{ws_id}/processes/{proc_id}/log"
+                    | "/api/workspaces/{ws_id}/processes/{proc_id}/review"
+                    | "/api/workspaces/{ws_id}/processes/{proc_id}/usage"
                     | "/api/usage/gateway"
                     | "/api/agents/discover"
                     | "/api/mcp/servers"
@@ -191,6 +194,7 @@ mod tests {
         let (router, app) = router(
             registry,
             ServeConfig {
+                data_dir: data.clone(),
                 personal: Personal::open(&data)?,
                 auth: AuthState::init(&data)?,
                 parent_pid: None,

@@ -1,0 +1,183 @@
+use crate::{
+    api::{App, workspace_id},
+    events::Event,
+    security::ApiError,
+};
+use axum::{
+    Json, Router,
+    extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
+    routing::{get, patch, post},
+};
+use lockbay_core::{GoalId, SafeId};
+use lockbay_runtime::{
+    kernel::{
+        AgentOsKernel, AgentOsPresetView, CreateGoalRequest, GoalMessageRequest, GoalView,
+        KernelNotice, UpdatePermissionRequest,
+    },
+    manual::Terminals,
+};
+use std::{path::PathBuf, sync::Arc};
+use tokio::sync::broadcast;
+
+pub(super) fn make_kernel(
+    data_dir: PathBuf,
+    api_port: u16,
+    events: broadcast::Sender<Event>,
+) -> Arc<AgentOsKernel> {
+    let notify = Arc::new(move |notice: KernelNotice| {
+        let ev = match notice {
+            KernelNotice::GoalUpdated {
+                workspace_id,
+                payload,
+            } => Event::GoalUpdated {
+                workspace_id,
+                payload,
+            },
+            KernelNotice::ProcessUpdated {
+                workspace_id,
+                payload,
+            } => Event::ProcessUpdated {
+                workspace_id,
+                payload,
+            },
+            KernelNotice::ProcessReaped {
+                workspace_id,
+                payload,
+            } => Event::ProcessReaped {
+                workspace_id,
+                payload,
+            },
+        };
+        let _ = events.send(ev);
+    });
+    Arc::new(AgentOsKernel::new(data_dir, api_port, Some(notify)))
+}
+
+pub(super) fn desktop_routes() -> Router<App> {
+    Router::new()
+        .route("/api/agent-os/presets", get(list_presets))
+        .route(
+            "/api/workspaces/{ws_id}/goals",
+            get(list_goals).post(create_goal),
+        )
+        .route(
+            "/api/workspaces/{ws_id}/goals/{goal_id}/message",
+            post(send_message),
+        )
+        .route(
+            "/api/workspaces/{ws_id}/goals/{goal_id}/permission",
+            patch(update_permission),
+        )
+        .route(
+            "/api/workspaces/{ws_id}/goals/{goal_id}/cancel",
+            post(cancel_goal),
+        )
+        .merge(crate::processes::routes())
+        .merge(crate::skills::routes())
+        .merge(crate::transcript::http_routes())
+}
+
+pub(super) fn parse_goal_id(raw: String) -> Result<GoalId, ApiError> {
+    raw.parse().map_err(|err: lockbay_core::InvalidId| {
+        ApiError::new(StatusCode::BAD_REQUEST, format!("path.goal_id: {err}"))
+    })
+}
+
+pub(super) async fn workspace_root_and_terminals(
+    app: &App,
+    ws: SafeId,
+) -> Result<(PathBuf, Terminals), ApiError> {
+    app.access(move |r| {
+        let scope = r.scope(ws)?;
+        Ok((scope.root().to_path_buf(), scope.terminals()))
+    })
+    .await
+}
+
+async fn list_presets() -> Result<Json<Vec<AgentOsPresetView>>, ApiError> {
+    let presets = tokio::task::spawn_blocking(AgentOsPresetView::list)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    Ok(Json(presets))
+}
+
+async fn create_goal(
+    State(app): State<App>,
+    Path(raw_ws): Path<String>,
+    body: Result<Json<CreateGoalRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<GoalView>), ApiError> {
+    let ws = workspace_id(raw_ws)?;
+    let Json(req) =
+        body.map_err(|err| ApiError::new(StatusCode::BAD_REQUEST, format!("body: {err}")))?;
+    let (root, terminals) = workspace_root_and_terminals(&app, ws.clone()).await?;
+    let kernel = app.kernel.clone();
+    let ws_str = ws.to_string();
+    let view =
+        tokio::task::spawn_blocking(move || kernel.create_goal(&ws_str, &root, terminals, req))
+            .await
+            .map_err(|_| ApiError::internal())??;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+async fn list_goals(
+    State(app): State<App>,
+    Path(raw_ws): Path<String>,
+) -> Result<Json<Vec<GoalView>>, ApiError> {
+    let ws = workspace_id(raw_ws)?;
+    let (root, _) = workspace_root_and_terminals(&app, ws.clone()).await?;
+    let kernel = app.kernel.clone();
+    let ws_str = ws.to_string();
+    let goals = tokio::task::spawn_blocking(move || kernel.list_goals(&ws_str, &root))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    Ok(Json(goals))
+}
+
+async fn send_message(
+    State(app): State<App>,
+    Path((raw_ws, raw_goal)): Path<(String, String)>,
+    body: Result<Json<GoalMessageRequest>, JsonRejection>,
+) -> Result<Json<GoalView>, ApiError> {
+    let ws = workspace_id(raw_ws)?;
+    let gid = parse_goal_id(raw_goal)?;
+    let Json(req) =
+        body.map_err(|err| ApiError::new(StatusCode::BAD_REQUEST, format!("body: {err}")))?;
+    let (root, _) = workspace_root_and_terminals(&app, ws).await?;
+    let kernel = app.kernel.clone();
+    let view = tokio::task::spawn_blocking(move || kernel.send_goal_message(&root, &gid, req))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    Ok(Json(view))
+}
+
+async fn update_permission(
+    State(app): State<App>,
+    Path((raw_ws, raw_goal)): Path<(String, String)>,
+    body: Result<Json<UpdatePermissionRequest>, JsonRejection>,
+) -> Result<Json<GoalView>, ApiError> {
+    let ws = workspace_id(raw_ws)?;
+    let gid = parse_goal_id(raw_goal)?;
+    let Json(req) =
+        body.map_err(|err| ApiError::new(StatusCode::BAD_REQUEST, format!("body: {err}")))?;
+    let (root, _) = workspace_root_and_terminals(&app, ws).await?;
+    let kernel = app.kernel.clone();
+    let view = tokio::task::spawn_blocking(move || kernel.update_goal_permission(&root, &gid, req))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    Ok(Json(view))
+}
+
+async fn cancel_goal(
+    State(app): State<App>,
+    Path((raw_ws, raw_goal)): Path<(String, String)>,
+) -> Result<Json<GoalView>, ApiError> {
+    let ws = workspace_id(raw_ws)?;
+    let gid = parse_goal_id(raw_goal)?;
+    let (root, _) = workspace_root_and_terminals(&app, ws).await?;
+    let kernel = app.kernel.clone();
+    let view = tokio::task::spawn_blocking(move || kernel.cancel_goal(&root, &gid))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    Ok(Json(view))
+}

@@ -4,18 +4,24 @@ mod auth;
 mod discovery;
 mod edit_request;
 mod events;
+mod goals;
 mod hook;
+mod kernel_rpc;
 mod manual;
 mod metering;
 mod observability;
 mod personal;
 mod preview;
+mod processes;
 mod schedule_request;
 mod scheduler;
+mod schemas;
 mod security;
+mod skills;
 mod task_request;
 mod tasks;
 mod terminal;
+mod transcript;
 mod watchdog;
 
 use clap::Parser;
@@ -118,58 +124,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         .block_on(serve())
 }
 
-fn print_schemas() -> Result<(), Box<dyn Error>> {
-    let generator = schemars::generate::SchemaSettings::draft2020_12()
-        .for_serialize()
-        .into_generator();
-    let schemas = serde_json::json!({
-        "discovery":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Discovery>(),
-        "servers":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Servers>(),
-        "jobs":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Jobs>(),
-        "records":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Page>(),
-        "memory_record":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Record>(),
-        "deleted_record":generator.clone().into_root_schema_for::<lockbay_runtime::personal::Deleted>(),
-        "new_record":schemars::schema_for!(lockbay_runtime::personal::NewRecord),
-        "health": generator.clone().into_root_schema_for::<lockbay_runtime::Health>(),
-        "ws_ticket": generator.clone().into_root_schema_for::<auth::WsTicket>(),
-        "snapshot": generator.clone().into_root_schema_for::<lockbay_runtime::Snapshot>(),
-        "agents": generator.clone().into_root_schema_for::<lockbay_runtime::Agents>(),
-        "close": generator.clone().into_root_schema_for::<lockbay_runtime::Closed>(),
-        "listing": generator.clone().into_root_schema_for::<lockbay_runtime::files::Listing>(),
-        "preview": generator.clone().into_root_schema_for::<lockbay_runtime::files::Preview>(),
-        "written": generator.clone().into_root_schema_for::<lockbay_runtime::files::Written>(),
-        "diff": generator.clone().into_root_schema_for::<lockbay_runtime::worktrees::Diff>(),
-        "merged": generator.clone().into_root_schema_for::<lockbay_runtime::worktrees::Merged>(),
-        "removed": generator.clone().into_root_schema_for::<lockbay_runtime::worktrees::Removed>(),
-        "task": generator.clone().into_root_schema_for::<lockbay_runtime::tasks::TaskSpec>(),
-        "deleted_task": generator.clone().into_root_schema_for::<lockbay_runtime::tasks::DeletedTask>(),
-        "task_log": generator.clone().into_root_schema_for::<lockbay_runtime::tasks::TaskLog>(),
-        "browse": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::Browse>(),
-        "preset": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::Preset>(),
-        "cdp_status": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::BrowserStatus>(),
-        "ports": generator.clone().into_root_schema_for::<lockbay_runtime::discovery::PortList>(),
-        "preview_session": generator.clone().into_root_schema_for::<lockbay_runtime::preview::SessionInfo>(),
-        "closed_session": generator.clone().into_root_schema_for::<lockbay_runtime::preview::ClosedSession>(),
-        "design_note": generator.clone().into_root_schema_for::<lockbay_runtime::preview::DesignNote>(),
-        "new_session": schemars::schema_for!(lockbay_runtime::preview::CreateSession),
-        "new_note": schemars::schema_for!(lockbay_runtime::preview::NoteRequest),
-        "killed": generator.clone().into_root_schema_for::<lockbay_runtime::manual::Killed>(),
-        "approval": generator.clone().into_root_schema_for::<lockbay_runtime::manual::Approval>(),
-        "schedule_state": generator.clone().into_root_schema_for::<lockbay_runtime::manual::ScheduleState>(),
-        "schedule_config": schemars::schema_for!(lockbay_runtime::manual::ScheduleConfig),
-        "policy_check": generator.into_root_schema_for::<lockbay_runtime::manual::CheckResult>(),
-        "start": schemars::schema_for!(lockbay_runtime::manual::Start),
-        "decision": schemars::schema_for!(lockbay_runtime::manual::Decision),
-        "terminal_frame": schemars::schema_for!(terminal::Frame)
-    });
-    serde_json::to_writer_pretty(io::stdout().lock(), &schemas)?;
-    Ok(())
-}
-
 async fn serve() -> Result<(), Box<dyn Error>> {
     let opts = Options::parse();
     if opts.print_schema {
-        return print_schemas();
+        return schemas::print();
     }
     let _host = resolve_host(opts.host)?;
     let port = resolve_port(opts.port)?;
@@ -203,6 +161,7 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     let (router, app) = api::router(
         registry,
         api::ServeConfig {
+            data_dir: data.clone(),
             personal,
             parent_pid: parent,
             api_port: address.port(),
@@ -214,6 +173,8 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     let cleanup = tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            let hub = maintenance.kernel.mcp_hub();
+            let _ = tokio::task::spawn_blocking(move || hub.reap_idle()).await;
             if maintenance
                 .access(|registry| {
                     registry.prune_audit();

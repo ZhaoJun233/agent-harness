@@ -1,5 +1,6 @@
 use crate::{
     auth::{AuthState, WsTicket},
+    events::Event,
     security::{self, ApiError},
 };
 use axum::{
@@ -11,11 +12,12 @@ use axum::{
     routing::{delete, get, post},
 };
 use lockbay_core::SafeId;
-use lockbay_runtime::{Agents, Change, Health, Mutation, Registry, Snapshot};
+use lockbay_runtime::{Agents, Change, Health, Mutation, Registry, Snapshot, preview::PreviewPool};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
 pub(super) struct ServeConfig {
+    pub(super) data_dir: std::path::PathBuf,
     pub(super) personal: lockbay_runtime::personal::Personal,
     pub(super) parent_pid: Option<u32>,
     pub(super) api_port: u16,
@@ -28,12 +30,13 @@ pub(super) struct App {
     pub(super) personal: Arc<lockbay_runtime::personal::Personal>,
     opening: Arc<tokio::sync::Mutex<()>>,
     pub(super) registry: Arc<Mutex<Registry>>,
-    pub(super) events: broadcast::Sender<crate::events::Event>,
+    pub(super) kernel: Arc<lockbay_runtime::kernel::AgentOsKernel>,
+    pub(super) events: broadcast::Sender<Event>,
     pub(super) parent_pid: Option<u32>,
     pub(super) api_port: u16,
     pub(super) auth: AuthState,
     pub(super) allow_dev_origin: bool,
-    pub(super) preview: Arc<lockbay_runtime::preview::PreviewPool>,
+    pub(super) preview: Arc<PreviewPool>,
     pub(super) stopping: tokio::sync::watch::Sender<bool>,
 }
 
@@ -53,18 +56,20 @@ impl App {
     }
     pub(super) async fn shutdown(&self) {
         self.stopping.send_replace(true);
-        let registry = self.registry.clone();
-        let preview = self.preview.clone();
+        let reg = self.registry.clone();
+        let prv = self.preview.clone();
+        let krn = self.kernel.clone();
         if let Ok(gone) = tokio::task::spawn_blocking(move || {
+            krn.shutdown();
             // A queued worktree operation may need the registry before a worker can exit.
-            let terminals = registry
+            let terminals = reg
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .begin_shutdown();
             for hub in terminals {
                 hub.close();
             }
-            preview.retire(None)
+            prv.retire(None)
         })
         .await
         {
@@ -75,15 +80,11 @@ impl App {
         &self,
         f: impl FnOnce(&mut Registry) -> Result<T, ApiError> + Send + 'static,
     ) -> Result<T, ApiError> {
-        let registry = self.registry.clone();
-        let stopping = self.stopping.clone();
+        let (registry, stopping) = (self.registry.clone(), self.stopping.clone());
         tokio::task::spawn_blocking(move || {
             let mut registry = registry.lock().map_err(|_| ApiError::internal())?;
             if *stopping.borrow() {
-                return Err(ApiError::new(
-                    StatusCode::CONFLICT,
-                    "Workspace session is closing",
-                ));
+                return Err(ApiError::closing());
             }
             f(&mut registry)
         })
@@ -92,9 +93,9 @@ impl App {
     }
 
     async fn change(self, op: Change) -> Result<Response, ApiError> {
-        let events = self.events.clone();
-        let preview = self.preview.clone();
-        let (response, gone) = self
+        let (events, preview) = (self.events.clone(), self.preview.clone());
+        let kernel = self.kernel.clone();
+        let (response, retired_ws) = self
             .access(move |registry| {
                 let (snapshot, response, retired) = match registry.change(op)? {
                     Mutation::Updated(s) => {
@@ -106,21 +107,24 @@ impl App {
                         (s, Json(c).into_response(), Some((id, slots)))
                     }
                 };
-                let gone = retired.as_ref().map(|(id, _)| preview.retire(Some(id)));
+                let gone = retired
+                    .as_ref()
+                    .map(|(id, _)| (id.clone(), preview.retire(Some(id))));
                 // 在注册表锁内广播，确保并发 HTTP 客户端看到一致的提交顺序。
-                let _ = events.send(crate::events::Event::WorkspacesChanged { payload: snapshot });
+                let _ = events.send(Event::WorkspacesChanged { payload: snapshot });
                 if let Some((id, slots)) = retired {
-                    for slot in slots {
-                        let _ = events.send(crate::events::Event::AgentStatus {
+                    for payload in slots {
+                        let _ = events.send(Event::AgentStatus {
                             workspace_id: id.clone(),
-                            payload: slot,
+                            payload,
                         });
                     }
                 }
                 Ok((response, gone))
             })
             .await?;
-        if let Some(gone) = gone {
+        if let Some((id, gone)) = retired_ws {
+            let _ = tokio::task::spawn_blocking(move || kernel.close_workspace(&id)).await;
             gone.drain().await;
         }
         Ok(response)
@@ -129,21 +133,22 @@ impl App {
 
 pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
     let origins = security::allowed_origins(cfg.allow_dev_origin);
+    let events = broadcast::channel(1024).0;
+    let kernel = crate::goals::make_kernel(cfg.data_dir, cfg.api_port, events.clone());
     let state = App {
         personal: Arc::new(cfg.personal),
         opening: Arc::default(),
         registry: Arc::new(Mutex::new(registry)),
-        events: broadcast::channel(1024).0,
+        kernel,
+        events,
         parent_pid: cfg.parent_pid,
         api_port: cfg.api_port,
         auth: cfg.auth,
         allow_dev_origin: cfg.allow_dev_origin,
-        preview: Arc::new(lockbay_runtime::preview::PreviewPool::new(
-            cfg.api_port,
-            origins,
-        )),
+        preview: Arc::new(PreviewPool::new(cfg.api_port, origins)),
         stopping: tokio::sync::watch::channel(false).0,
     };
+    let guard = middleware::from_fn_with_state(state.clone(), require_desktop);
     let protected = Router::new()
         .route("/api/auth/ws-ticket", post(ws_ticket))
         .route("/api/workspaces", get(snapshot).post(open))
@@ -156,13 +161,12 @@ pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
         .merge(crate::manual::routes())
         .merge(crate::scheduler::routes())
         .merge(crate::preview::routes())
+        .merge(crate::goals::desktop_routes())
         .merge(crate::personal::routes(state.clone()))
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            require_desktop,
-        ));
+        .route_layer(guard);
     let router = protected
         .merge(crate::metering::gateway(state.clone()))
+        .merge(crate::kernel_rpc::public_routes())
         .route("/api/policy/check", post(crate::hook::check))
         .route("/api/health", get(health))
         .route("/ws/events", get(crate::events::upgrade))
@@ -170,10 +174,8 @@ pub(super) fn router(registry: Registry, cfg: ServeConfig) -> (Router, App) {
             "/ws/terminal/{ws_id}/{agent_id}",
             get(crate::terminal::upgrade),
         )
-        .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "Not Found") })
-        .method_not_allowed_fallback(|| async {
-            ApiError::new(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed")
-        })
+        .fallback(security::not_found)
+        .method_not_allowed_fallback(security::method_not_allowed)
         .layer(security::cors(cfg.allow_dev_origin))
         .layer(middleware::from_fn(security::local_host))
         .layer(middleware::from_fn(crate::personal::cache_policy))
@@ -188,10 +190,7 @@ async fn require_desktop(
 ) -> Result<Response, ApiError> {
     security::desktop(req.headers(), app.parent_pid, &app.auth)?;
     if *app.stopping.borrow() {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "Workspace session is closing",
-        ));
+        return Err(ApiError::closing());
     }
     Ok(next.run(req).await)
 }
