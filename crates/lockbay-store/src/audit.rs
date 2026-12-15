@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OpenFlags, params};
 use std::{path::Path, time::Duration};
 
-const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+pub(super) const WEEK_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const SCHEMA: &str = "CREATE TABLE events(
     utc_ms INTEGER NOT NULL CHECK(utc_ms >= 0),
     event_id BLOB PRIMARY KEY CHECK(length(event_id)=16),

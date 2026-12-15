@@ -2,6 +2,7 @@ use lockbay_core::WorkspaceId;
 use std::{io, path::Path};
 
 pub mod audit;
+pub mod audit_reader;
 mod blackboard;
 mod execution;
 pub mod goals;
@@ -12,6 +13,7 @@ mod task_record;
 pub mod transcript;
 pub mod usage;
 mod workspace_lease;
+mod worktree_snapshot;
 mod worktree_tasks;
 pub use blackboard::Blackboard;
 pub mod memory;

@@ -155,6 +155,9 @@ fn read(db: &Connection, task: &str) -> Result<Usage, BoardError> {
 
 impl Blackboard {
     pub fn usage(&self, task: &str) -> Result<Usage, BoardError> {
+        if !self.conn.is_autocommit() {
+            return read(&self.conn, task);
+        }
         let transaction = self
             .conn
             .unchecked_transaction()
