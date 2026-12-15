@@ -1,6 +1,8 @@
 mod client;
 mod goal;
 mod kernel;
+mod kernel_p2;
+mod kernel_p2b;
 mod panic_hook;
 
 use clap::{Parser, Subcommand};

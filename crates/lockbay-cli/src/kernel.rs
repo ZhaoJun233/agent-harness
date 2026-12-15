@@ -1,4 +1,10 @@
-use crate::client::{http_agent, read_json_body, write_json};
+use crate::{
+    client::{http_agent, read_json_body, write_json},
+    kernel_p2::{
+        AskArgs, AwaitArgs, ReplyArgs, SpawnChildArgs, post_spawn, run_ask, run_await, run_reply,
+    },
+    kernel_p2b::{MergeArgs, ReviewArgs, VerdictArgs, run_merge, run_review, run_verdict},
+};
 use clap::{Args, Subcommand};
 use lockbay_core::ProcessId;
 use serde_json::{Value, json};
@@ -23,6 +29,14 @@ enum KernelAction {
         #[arg(long)]
         failed: bool,
     },
+    Fork(SpawnChildArgs),
+    Probe(SpawnChildArgs),
+    Await(AwaitArgs),
+    Ask(AskArgs),
+    Reply(ReplyArgs),
+    Review(ReviewArgs),
+    Verdict(VerdictArgs),
+    Merge(MergeArgs),
 }
 
 #[derive(Args)]
@@ -93,6 +107,14 @@ pub(crate) fn run(base: &str, args: KernelArgs) -> Result<(), Box<dyn Error>> {
     let auth = format!("Bearer {token}");
     let agent = http_agent();
     let response = match args.action {
+        KernelAction::Fork(cmd) => return post_spawn(base, &proc_id, &auth, "fork", cmd),
+        KernelAction::Probe(cmd) => return post_spawn(base, &proc_id, &auth, "probe", cmd),
+        KernelAction::Await(cmd) => return run_await(base, &proc_id, &auth, cmd),
+        KernelAction::Ask(cmd) => return run_ask(base, &proc_id, &auth, cmd),
+        KernelAction::Reply(cmd) => return run_reply(base, &proc_id, &auth, cmd),
+        KernelAction::Review(cmd) => return run_review(base, &proc_id, &auth, cmd),
+        KernelAction::Verdict(cmd) => return run_verdict(base, &proc_id, &auth, cmd),
+        KernelAction::Merge(cmd) => return run_merge(base, &proc_id, &auth, cmd),
         KernelAction::Skill(SkillArgs {
             action: SkillAction::Read { skill_id },
         }) => {

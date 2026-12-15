@@ -60,10 +60,14 @@ pub(crate) fn resolve_token(explicit_data_dir: Option<&Path>) -> Option<String> 
 }
 
 pub(crate) fn http_agent() -> Agent {
+    http_agent_timeout(Duration::from_secs(15))
+}
+
+pub(crate) fn http_agent_timeout(timeout: Duration) -> Agent {
     Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(15)))
+        .timeout_global(Some(timeout))
         .build()
         .into()
 }

@@ -297,3 +297,304 @@ fn kernel_cli_uses_proc_token_only_and_never_falls_back_to_desktop_token() -> Te
     assert_eq!(sent["failed"], false);
     Ok(())
 }
+
+#[test]
+fn kernel_p2_cli_fork_probe_await_ask_reply_wire_contract() -> TestResult {
+    // fork
+    let (origin, server) = serve_once(201, r#"{"process_id":"proc-w1","kind":"worker"}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "fork",
+            "--prompt",
+            "build module",
+            "--preset",
+            "claude",
+            "--model",
+            "Claude Opus 4.6",
+            "--reasoning-effort",
+            "high",
+            "--summary-context",
+            "goal summary",
+        ])
+        .env("LOCKBAY_TOKEN", "desktop-must-not-be-used")
+        .env("LOCKBAY_PROC_TOKEN", "lbp_root")
+        .env("LOCKBAY_PROCESS_ID", "proc-root")
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-root/fork HTTP/1.1"
+    );
+    assert!(req.headers.contains("x-lockbay-client: agent-kernel"));
+    assert!(req.headers.contains("authorization: bearer lbp_root"));
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["prompt"], "build module");
+    assert_eq!(sent["model_name"], "Claude Opus 4.6");
+    assert_eq!(sent["reasoning_effort"], "high");
+    assert_eq!(sent["summary_context"], "goal summary");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout)?["process_id"],
+        "proc-w1"
+    );
+
+    // probe
+    let (origin, server) = serve_once(201, r#"{"process_id":"proc-p1","kind":"probe"}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "probe",
+            "--prompt",
+            "inspect repo",
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_root")
+        .env("LOCKBAY_PROCESS_ID", "proc-root")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-root/probe HTTP/1.1"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&req.body)?["prompt"],
+        "inspect repo"
+    );
+
+    // await
+    let (origin, server) = serve_once(
+        200,
+        r#"{"completed":true,"timed_out":false,"processes":[]}"#,
+    )?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "await",
+            "--process",
+            "proc-w1",
+            "--process",
+            "proc-p1",
+            "--timeout-ms",
+            "5000",
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_root")
+        .env("LOCKBAY_PROCESS_ID", "proc-root")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-root/await HTTP/1.1"
+    );
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["process_ids"], json!(["proc-w1", "proc-p1"]));
+    assert_eq!(sent["timeout_ms"], 5000);
+
+    // ask
+    let (origin, server) = serve_once(201, r#"{"ask_id":"ask-1","status":"OPEN"}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "ask",
+            "--question",
+            "which port?",
+            "--escalate",
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_child")
+        .env("LOCKBAY_PROCESS_ID", "proc-p1")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-p1/ask HTTP/1.1"
+    );
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["question"], "which port?");
+    assert_eq!(sent["escalate_to_user"], true);
+
+    // reply (answer)
+    let (origin, server) = serve_once(200, r#"{"ask_id":"ask-1","status":"ANSWERED"}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "reply",
+            "--ask-id",
+            "ask-1",
+            "--answer",
+            "8080",
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_root")
+        .env("LOCKBAY_PROCESS_ID", "proc-root")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-root/reply HTTP/1.1"
+    );
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["ask_id"], "ask-1");
+    assert_eq!(sent["answer"], "8080");
+    assert_eq!(sent["escalate_to_user"], false);
+
+    // reply (escalate)
+    let (origin, server) = serve_once(200, r#"{"ask_id":"ask-2","escalated_to_user":true}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "reply",
+            "--ask-id",
+            "ask-2",
+            "--escalate",
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_root")
+        .env("LOCKBAY_PROCESS_ID", "proc-root")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["ask_id"], "ask-2");
+    assert_eq!(sent["escalate_to_user"], true);
+    Ok(())
+}
+
+#[test]
+fn kernel_p2b_cli_review_verdict_merge_wire_contract() -> Result<(), Box<dyn Error>> {
+    // review (worker target + verify_cmd)
+    let (origin, server) = serve_once(201, r#"{"process_id":"proc-rev1","kind":"reviewer"}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "review",
+            "--target",
+            "proc-w1",
+            "--verify-cmd",
+            "cargo test --quiet",
+            "--preset",
+            "codex",
+            "--reasoning-effort",
+            "high",
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_root")
+        .env("LOCKBAY_PROCESS_ID", "proc-root")
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-root/review HTTP/1.1"
+    );
+    assert!(req.headers.contains("x-lockbay-client: agent-kernel"));
+    assert!(req.headers.contains("authorization: bearer lbp_root"));
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["target_process_id"], "proc-w1");
+    assert_eq!(sent["verify_cmd"], "cargo test --quiet");
+    assert_eq!(sent["preset_id"], "codex");
+    assert_eq!(sent["reasoning_effort"], "high");
+
+    // review (goal-level omits target_process_id)
+    let (origin, server) = serve_once(201, r#"{"process_id":"proc-rev2","kind":"reviewer"}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args(["--api-url", &origin, "kernel", "review", "--target", "goal"])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_root")
+        .env("LOCKBAY_PROCESS_ID", "proc-root")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert!(sent.get("target_process_id").is_none());
+
+    // verdict (needs_fix + findings)
+    let (origin, server) = serve_once(201, r#"{"verdict_id":"vrd-1","status":"NEEDS_FIX"}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "verdict",
+            "--status",
+            "needs_fix",
+            "--summary",
+            "Found bug",
+            "--target",
+            "proc-w1",
+            "--findings-json",
+            r#"[{"severity":"high","location":"src/lib.rs:10","message":"missing check"}]"#,
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_rev")
+        .env("LOCKBAY_PROCESS_ID", "proc-rev1")
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-rev1/verdict HTTP/1.1"
+    );
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["status"], "needs_fix");
+    assert_eq!(sent["summary"], "Found bug");
+    assert_eq!(sent["target_process_id"], "proc-w1");
+    assert_eq!(sent["findings"][0]["severity"], "high");
+
+    // merge
+    let (origin, server) = serve_once(
+        200,
+        r#"{"worker_process_id":"proc-w1","merged":true,"worktree_removed":true}"#,
+    )?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "merge",
+            "--worker",
+            "proc-w1",
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_root")
+        .env("LOCKBAY_PROCESS_ID", "proc-root")
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-root/merge HTTP/1.1"
+    );
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["worker_process_id"], "proc-w1");
+    let stdout_json: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(stdout_json["merged"], true);
+    assert_eq!(stdout_json["worktree_removed"], true);
+    Ok(())
+}
