@@ -1,6 +1,7 @@
 mod ipc;
 mod record;
 mod schema;
+mod verdict;
 
 use crate::{
     Blackboard, BoardError, StoreError,

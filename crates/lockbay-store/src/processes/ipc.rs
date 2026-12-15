@@ -3,12 +3,9 @@ use crate::{
     Blackboard, BoardError, StoreError,
     goals::{now_utc, require_goal},
 };
-use lockbay_core::{GoalId, ProcessId, ProcessKind};
-use record::{NewProcessAsk, NewProcessVerdict, ProcessAskRecord, ProcessVerdictRecord};
+use lockbay_core::{GoalId, ProcessId};
+use record::{NewProcessAsk, ProcessAskRecord};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-
-const VERDICT_COLS: &str = "verdict_id,goal_id,reviewer_process_id,target_process_id,status,\
-summary,findings_json,snapshot_commit,created_at";
 
 const ASK_COLS: &str = "ask_id,goal_id,from_process_id,to_process_id,question,answer,\
 escalated_to_user,status,created_at,answered_at";
@@ -29,78 +26,6 @@ fn fetch_ask(
 }
 
 impl Blackboard {
-    pub fn record_verdict(
-        &mut self,
-        input: &NewProcessVerdict,
-    ) -> Result<ProcessVerdictRecord, BoardError> {
-        if input.verdict_id.trim().is_empty() || !input.verdict.is_valid() {
-            return Err(BoardError::Validation(
-                "Verdict requires non-empty id, summary, and findings for NEEDS_FIX".into(),
-            ));
-        }
-        let findings_json =
-            serde_json::to_string(&input.verdict.findings).map_err(StoreError::from)?;
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(StoreError::from)?;
-        let reviewer = require_process(&tx, &input.reviewer_process_id)?;
-        if reviewer.goal_id != input.goal_id || reviewer.kind != ProcessKind::Reviewer {
-            return Err(BoardError::Validation(
-                "Only a reviewer process in the same goal can submit a verdict".into(),
-            ));
-        }
-        if let Some(target_id) = &input.target_process_id {
-            let target = require_process(&tx, target_id)?;
-            if target.goal_id != input.goal_id {
-                return Err(BoardError::Validation(
-                    "Target process must belong to the same goal".into(),
-                ));
-            }
-        }
-        let now = now_utc(&tx)?;
-        tx.execute(
-            "INSERT INTO process_verdicts (verdict_id,goal_id,reviewer_process_id,\
-             target_process_id,status,summary,findings_json,snapshot_commit,created_at) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9);",
-            params![
-                input.verdict_id,
-                input.goal_id.as_str(),
-                input.reviewer_process_id.as_str(),
-                input.target_process_id.as_ref().map(ProcessId::as_str),
-                input.verdict.status.as_str(),
-                input.verdict.summary,
-                findings_json,
-                input.snapshot_commit,
-                now,
-            ],
-        )
-        .map_err(StoreError::from)?;
-        let sql = format!("SELECT {VERDICT_COLS} FROM process_verdicts WHERE verdict_id = ?1;");
-        let created = tx
-            .query_row(&sql, [&input.verdict_id], record::map_verdict_row)
-            .map_err(StoreError::from)??;
-        tx.commit().map_err(StoreError::from)?;
-        Ok(created)
-    }
-
-    pub fn list_verdicts(&self, goal_id: &GoalId) -> Result<Vec<ProcessVerdictRecord>, BoardError> {
-        require_goal(&self.conn, goal_id)?;
-        let sql = format!(
-            "SELECT {VERDICT_COLS} FROM process_verdicts WHERE goal_id = ?1 \
-             ORDER BY created_at ASC, rowid ASC;"
-        );
-        let mut stmt = self.conn.prepare(&sql).map_err(StoreError::from)?;
-        let rows = stmt
-            .query_map([goal_id.as_str()], record::map_verdict_row)
-            .map_err(StoreError::from)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)?;
-        rows.into_iter()
-            .map(|r| r.map_err(BoardError::from))
-            .collect()
-    }
-
     pub fn create_ask(&mut self, ask: &NewProcessAsk) -> Result<ProcessAskRecord, BoardError> {
         if ask.ask_id.trim().is_empty() || ask.question.trim().is_empty() {
             return Err(BoardError::Validation(
@@ -205,6 +130,10 @@ impl Blackboard {
 }
 
 impl Blackboard {
+    pub fn get_ask(&self, ask_id: &str) -> Result<Option<ProcessAskRecord>, BoardError> {
+        fetch_ask(&self.conn, ask_id)
+    }
+
     pub fn list_asks(
         &self,
         goal_id: &GoalId,
