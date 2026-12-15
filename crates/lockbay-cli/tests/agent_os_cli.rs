@@ -1,0 +1,299 @@
+use serde_json::{Value, json};
+use std::{
+    error::Error,
+    io::{BufRead, BufReader, Read, Write},
+    net::TcpListener,
+    process::Command,
+    thread,
+};
+
+type TestResult = Result<(), Box<dyn Error>>;
+type ServerHandle = thread::JoinHandle<Result<CapturedReq, String>>;
+
+struct CapturedReq {
+    request_line: String,
+    headers: String,
+    body: String,
+}
+
+fn serve_once(status: u16, response_body: &str) -> Result<(String, ServerHandle), Box<dyn Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let origin = format!("http://{}", listener.local_addr()?);
+    let body_out = response_body.to_owned();
+    let handle = thread::spawn(move || -> Result<CapturedReq, String> {
+        let (mut conn, _) = listener.accept().map_err(|e| e.to_string())?;
+        let mut reader = BufReader::new(&conn);
+        let mut request_line = String::new();
+        reader
+            .read_line(&mut request_line)
+            .map_err(|e| e.to_string())?;
+        let mut headers = String::new();
+        let mut content_len = 0usize;
+        loop {
+            let mut line = String::new();
+            let n = reader.read_line(&mut line).map_err(|e| e.to_string())?;
+            if n == 0 || line == "\r\n" {
+                break;
+            }
+            if let Some(val) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                content_len = val.trim().parse().unwrap_or(0);
+            }
+            headers.push_str(&line);
+        }
+        let mut buf = vec![0u8; content_len];
+        if content_len > 0 {
+            reader.read_exact(&mut buf).map_err(|e| e.to_string())?;
+        }
+        let body = String::from_utf8_lossy(&buf).into_owned();
+        write!(
+            conn,
+            "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_out}",
+            body_out.len()
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(CapturedReq {
+            request_line: request_line.trim().to_owned(),
+            headers: headers.to_ascii_lowercase(),
+            body,
+        })
+    });
+    Ok((origin, handle))
+}
+
+#[test]
+fn goal_cli_subcommands_use_desktop_auth_and_output_pure_json() -> TestResult {
+    let goal_resp = json!({
+        "goal_id": "goal-1",
+        "workspace_id": "ws-1",
+        "model_name": "Claude Opus 4.6",
+        "reasoning_effort": "high"
+    })
+    .to_string();
+    let (origin, server) = serve_once(201, &goal_resp)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "goal",
+            "create",
+            "--workspace",
+            "ws-1",
+            "--title",
+            "Ship Batch 1C",
+            "--prompt",
+            "Implement kernel",
+            "--preset",
+            "claude",
+            "--model",
+            "Claude Opus 4.6",
+            "--reasoning-effort",
+            "high",
+            "--permission",
+            "auto",
+            "--isolation",
+            "worktree",
+            "--reference-dir",
+            "../docs",
+        ])
+        .env("LOCKBAY_TOKEN", "desktop-secret")
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(req.request_line, "POST /api/workspaces/ws-1/goals HTTP/1.1");
+    assert!(req.headers.contains("x-lockbay-client: desktop-ui"));
+    assert!(req.headers.contains("authorization: bearer desktop-secret"));
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["model_name"], "Claude Opus 4.6");
+    assert_eq!(sent["reasoning_effort"], "high");
+    assert_eq!(sent["reference_dirs"], json!(["../docs"]));
+    let parsed_stdout: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(parsed_stdout["goal_id"], "goal-1");
+
+    // list
+    let (origin, server) = serve_once(200, "[]")?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args(["--api-url", &origin, "goal", "list", "--workspace", "ws-1"])
+        .env("LOCKBAY_TOKEN", "desktop-secret")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(req.request_line, "GET /api/workspaces/ws-1/goals HTTP/1.1");
+    assert_eq!(serde_json::from_slice::<Value>(&out.stdout)?, json!([]));
+
+    // message
+    let (origin, server) = serve_once(200, &goal_resp)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "goal",
+            "message",
+            "--workspace",
+            "ws-1",
+            "--goal",
+            "goal-1",
+            "--content",
+            "continue",
+        ])
+        .env("LOCKBAY_TOKEN", "desktop-secret")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/workspaces/ws-1/goals/goal-1/message HTTP/1.1"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&req.body)?["content"],
+        "continue"
+    );
+
+    // cancel
+    let (origin, server) = serve_once(200, &goal_resp)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "goal",
+            "cancel",
+            "--workspace",
+            "ws-1",
+            "--goal",
+            "goal-1",
+        ])
+        .env("LOCKBAY_TOKEN", "desktop-secret")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/workspaces/ws-1/goals/goal-1/cancel HTTP/1.1"
+    );
+    Ok(())
+}
+
+#[test]
+fn kernel_cli_uses_proc_token_only_and_never_falls_back_to_desktop_token() -> TestResult {
+    // Missing LOCKBAY_PROC_TOKEN must fail even when LOCKBAY_TOKEN is present.
+    let bad = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args(["--api-url", "http://127.0.0.1:18420", "kernel", "reap"])
+        .env_remove("LOCKBAY_PROC_TOKEN")
+        .env("LOCKBAY_TOKEN", "desktop-secret")
+        .env("LOCKBAY_PROCESS_ID", "proc-abc")
+        .output()?;
+    assert!(!bad.status.success());
+    assert!(bad.stdout.is_empty());
+
+    // skill read
+    let (origin, server) = serve_once(200, r#"{"id":"lockbay.kernel","body":"guide"}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "skill",
+            "read",
+            "lockbay.kernel",
+        ])
+        .env("LOCKBAY_TOKEN", "desktop-secret-must-not-be-used")
+        .env("LOCKBAY_PROC_TOKEN", "lbp_proc_only")
+        .env("LOCKBAY_PROCESS_ID", "proc-abc")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "GET /api/kernel/processes/proc-abc/skills/lockbay.kernel HTTP/1.1"
+    );
+    assert!(req.headers.contains("x-lockbay-client: agent-kernel"));
+    assert!(req.headers.contains("authorization: bearer lbp_proc_only"));
+    assert!(!req.headers.contains("desktop-secret"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout)?["id"],
+        "lockbay.kernel"
+    );
+
+    // mcp list
+    let (origin, server) = serve_once(200, r#"[{"name":"ping","read_only":true}]"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "mcp",
+            "list",
+            "--server",
+            "mock",
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_proc_only")
+        .env("LOCKBAY_PROCESS_ID", "proc-abc")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-abc/mcp/list HTTP/1.1"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&req.body)?["server_id"],
+        "mock"
+    );
+
+    // mcp call
+    let (origin, server) = serve_once(200, r#"{"ok":true}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "mcp",
+            "call",
+            "--server",
+            "mock",
+            "--tool",
+            "ping",
+            "--args-json",
+            r#"{"k":1}"#,
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_proc_only")
+        .env("LOCKBAY_PROCESS_ID", "proc-abc")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-abc/mcp/call HTTP/1.1"
+    );
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["tool_name"], "ping");
+    assert_eq!(sent["arguments"], json!({ "k": 1 }));
+
+    // reap
+    let (origin, server) = serve_once(200, r#"{"process_id":"proc-abc","state":"reaped"}"#)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            &origin,
+            "kernel",
+            "reap",
+            "--summary",
+            "all done",
+        ])
+        .env("LOCKBAY_PROC_TOKEN", "lbp_proc_only")
+        .env("LOCKBAY_PROCESS_ID", "proc-abc")
+        .output()?;
+    assert!(out.status.success());
+    let req = server.join().map_err(|_| "server panicked")??;
+    assert_eq!(
+        req.request_line,
+        "POST /api/kernel/processes/proc-abc/reap HTTP/1.1"
+    );
+    let sent: Value = serde_json::from_str(&req.body)?;
+    assert_eq!(sent["exit_summary"], "all done");
+    assert_eq!(sent["failed"], false);
+    Ok(())
+}
