@@ -35,6 +35,7 @@ const isTab = (v: unknown): v is InspectorTab =>
   typeof v === "string" && VALID_TABS.has(v as InspectorTab);
 
 const BOOL_KEYS = [
+  "railOpen",
   "sidebarOpen",
   "terminalOpen",
   "rightPanelOpen",
@@ -131,6 +132,7 @@ function sanitizeRecordToV2(r: Record<string, unknown>): LayoutPreferences {
       ).slice(0, 16)
     : [];
   out.previewFreeSize = sanitizeFreeSize(r.previewFreeSize);
+  out.stageMode = r.stageMode === "cli" || r.stageMode === "split" ? r.stageMode : "chat";
   out.viewMode = r.viewMode === "tabs" ? "tabs" : "grid";
   out.byRepo = sanitizeByRepo(r.byRepo);
   return out as unknown as LayoutPreferences;

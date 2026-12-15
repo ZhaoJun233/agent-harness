@@ -8,6 +8,44 @@ import type { WorkbenchSessionPrefs } from "./useWorkbenchSessionPrefs";
 import type { WorkspaceFilesHandle } from "./useWorkspaceFiles";
 import type { useWorkspaceNavigation } from "./useWorkspaceNavigation";
 
+export function computeModalBusy(
+  actions: ReturnType<typeof useLockbayActions>,
+  activeWsId: string | null,
+): boolean {
+  if (actions.isBusy("open-workspace") || actions.isScopedBusy("create-task")) return true;
+  return activeWsId
+    ? Array.from(actions.busyKeys).some((k) => k.startsWith(`${activeWsId}:retry-`))
+    : false;
+}
+
+export function resolveMaximizeTarget(
+  region: "terminal" | "inspector",
+  terminalOpen: boolean,
+  rightPanelOpen: boolean,
+): "terminal" | "inspector" | null {
+  if (region === "inspector" && rightPanelOpen) return "inspector";
+  if (terminalOpen) return "terminal";
+  return rightPanelOpen ? "inspector" : null;
+}
+
+export function isInspectorTabActive(
+  prefs: LayoutPreferencesHandle["prefs"],
+  tab: "files" | "preview",
+): boolean {
+  return (
+    prefs.rightPanelOpen &&
+    prefs.openInspectorTabs.includes(tab) &&
+    prefs.activeInspectorTab === tab
+  );
+}
+
+export function focusForegroundApprovalDock(): void {
+  const target =
+    document.querySelector<HTMLElement>('[data-approval-dock-primary="true"]') ??
+    document.querySelector<HTMLElement>("[data-approval-dock] input, [data-approval-dock] button");
+  target?.focus();
+}
+
 export interface SlotActionDeps {
   readonly state: LockbayStateResult;
   readonly actions: ReturnType<typeof useLockbayActions>;
@@ -37,7 +75,7 @@ export function createWorkbenchSlotHandlers(deps: SlotActionDeps) {
   const currentRepo = state.workspace?.repo_root ?? null;
 
   const focusWorkspaceAgent = (wsId: string, agentId: string): void => {
-    if (!layout.prefs.terminalOpen) pane.openTerminalCanvas();
+    if (!layout.prefs.terminalOpen || layout.prefs.stageMode === "chat") pane.openTerminalCanvas();
     if (wsId === state.activeWorkspaceId) {
       navigation.cancel();
       if (!openSlotIds.includes(agentId)) pane.openSlot(currentRepo, prefs.paneCount, agentId);
@@ -56,7 +94,7 @@ export function createWorkbenchSlotHandlers(deps: SlotActionDeps) {
     );
 
   const startWorkspaceAgent = (wsId: string, id: string): void => {
-    if (!layout.prefs.terminalOpen) pane.openTerminalCanvas();
+    if (!layout.prefs.terminalOpen || layout.prefs.stageMode === "chat") pane.openTerminalCanvas();
     const targetSlice = state.workspacesById[wsId];
     const useWorktree = Boolean(targetSlice?.summary.is_git_repo);
     void actions.startManualAgent(id, prefs.selectedPreset, prefs.customCmd, useWorktree, wsId);

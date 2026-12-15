@@ -45,9 +45,7 @@ export function useWorkbenchPaneLayout(layout: LayoutPreferencesHandle) {
     wideInspector,
   });
 
-  const toggleWideInspector = useCallback((): void => {
-    setWideInspector((prev) => !prev);
-  }, []);
+  const toggleWideInspector = useCallback(() => setWideInspector((prev) => !prev), []);
 
   const toggleMaximizeRegion = useCallback(
     (region: "terminal" | "inspector"): void => {
@@ -111,13 +109,14 @@ export function useWorkbenchPaneLayout(layout: LayoutPreferencesHandle) {
     [layout],
   );
 
-  const collapseSidebar = useCallback((): void => {
-    layout.patchPrefs((prev) => ({ ...prev, sidebarOpen: false }));
-  }, [layout]);
-
-  const resetSidebarWidth = useCallback((): void => {
-    layout.patchPrefs((prev) => ({ ...prev, sidebarWidth: SIDEBAR_DEFAULT_WIDTH }));
-  }, [layout]);
+  const collapseSidebar = useCallback(
+    () => layout.patchPrefs((prev) => ({ ...prev, sidebarOpen: false })),
+    [layout],
+  );
+  const resetSidebarWidth = useCallback(
+    () => layout.patchPrefs((prev) => ({ ...prev, sidebarWidth: SIDEBAR_DEFAULT_WIDTH })),
+    [layout],
+  );
 
   const commitRightPanelWidth = useCallback(
     (widthPx: number): void => {
@@ -149,7 +148,11 @@ export function useWorkbenchPaneLayout(layout: LayoutPreferencesHandle) {
 
   const openTerminalCanvas = useCallback((): void => {
     setMaximizedSnapshot(null);
-    layout.patchPrefs((prev) => (prev.terminalOpen ? prev : { ...prev, terminalOpen: true }));
+    layout.patchPrefs((p) =>
+      p.terminalOpen && p.stageMode !== "chat"
+        ? p
+        : { ...p, terminalOpen: true, stageMode: p.stageMode === "chat" ? "cli" : p.stageMode },
+    );
   }, [layout]);
 
   const openInspectorSurface = useCallback(
@@ -165,10 +168,7 @@ export function useWorkbenchPaneLayout(layout: LayoutPreferencesHandle) {
     [layout],
   );
 
-  const clearWideInspector = useCallback((): void => {
-    setWideInspector(false);
-  }, []);
-
+  const clearWideInspector = useCallback(() => setWideInspector(false), []);
   const resetLayout = useCallback((): void => {
     setMaximizedSnapshot(null);
     setWideInspector(false);
@@ -212,6 +212,7 @@ export function useWorkbenchPaneLayout(layout: LayoutPreferencesHandle) {
       layout.patchPrefs((prev) => ({
         ...prev,
         terminalOpen: true,
+        stageMode: prev.stageMode === "chat" ? "cli" : prev.stageMode,
         byRepo: repoRoot
           ? upsertRepoLayoutPrefs(prev.byRepo, repoRoot, { openSlotIds: nextIds })
           : prev.byRepo,

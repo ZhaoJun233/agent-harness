@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, createApiClient } from "../services/apiClient";
 import { isInstanceMismatchError } from "../services/apiErrors";
 import { createEventsSocket, type WsConnectionState } from "../services/wsClient";
+import { isAgentOsWsEvent } from "../types/agentOsPayloads";
 import type {
   AgentSlotState,
   ApprovalRequest,
@@ -15,6 +16,7 @@ import type {
   BackgroundApprovalSummary,
   WorkspaceSlice,
 } from "../types/workspaces";
+import { emitAgentOsEvent } from "./agentOsEventBus";
 import { createWorkspaceSyncRegistry } from "./snapshotSync";
 import {
   type CloseGuardState,
@@ -84,7 +86,6 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
     registry.clear();
     clearMulti();
   }, [clearMulti, registry]);
-
   const bootstrap = useHealthBootstrap(
     api,
     (health) => {
@@ -94,7 +95,6 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
     clearAll,
   );
   const { failOwnership } = bootstrap;
-
   const reportError = useCallback(
     (err: unknown): void => {
       if (isInstanceMismatchError(err)) {
@@ -108,7 +108,6 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
     },
     [clearAll, failOwnership],
   );
-
   const dismissError = useCallback((): void => setBannerError(null), []);
 
   const sync = useLockbaySync({
@@ -158,6 +157,10 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
   const applyEvent = useCallback(
     (event: WsEvent): void => {
       if (!registry.authority.acceptsEvent(event)) return;
+      if (isAgentOsWsEvent(event)) {
+        emitAgentOsEvent(event);
+        return;
+      }
       registry.recordEvent(event);
       if (event.type === "workspaces_changed") {
         void applyWorkspacesUpdate(event.payload);
@@ -195,7 +198,6 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
     bootstrap.bootPhase !== "daemon_failed" &&
     bootstrap.bootPhase !== "port_conflict" &&
     multi.activeWorkspaceHasWork;
-
   const forceStopAll = useCallback(async (): Promise<void> => {
     registry.advanceAllAgentSeq();
     if (bootstrap.bootPhase === "daemon_failed" || bootstrap.bootPhase === "port_conflict") {
@@ -208,7 +210,6 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
     await Promise.allSettled(targets.map((wsId) => api.stopOrchestrator(wsId, 5000)));
     await refreshAll();
   }, [api, bootstrap.bootPhase, clearAll, refreshAll, registry, storeRef]);
-
   const closeGuard = useCloseGuard(
     totalActiveWork,
     forceStopAll,

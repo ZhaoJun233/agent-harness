@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AgentOsWsEventSchema } from "./agentOsPayloads";
 import {
   type WorkspaceInfo,
   WorkspaceInfoSchema,
@@ -161,7 +162,7 @@ export const CliPresetStatusSchema = z
   .readonly();
 export type CliPresetStatus = z.infer<typeof CliPresetStatusSchema>;
 
-export const WsEventSchema = z
+const LegacyWsEventSchema = z
   .discriminatedUnion("type", [
     z.object({
       type: z.literal("agent_status"),
@@ -199,8 +200,11 @@ export const WsEventSchema = z
     }),
   ])
   .readonly();
+type LegacyWsEvent = z.infer<typeof LegacyWsEventSchema>;
+
+export const WsEventSchema = z.union([LegacyWsEventSchema, AgentOsWsEventSchema]);
 export type WsEvent = z.infer<typeof WsEventSchema>;
-export type ScopedWsEvent = Exclude<WsEvent, { readonly type: "workspaces_changed" }>;
+export type ScopedWsEvent = Exclude<LegacyWsEvent, { readonly type: "workspaces_changed" }>;
 
 export const TerminalClientFrameSchema = z
   .discriminatedUnion("type", [

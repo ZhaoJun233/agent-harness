@@ -1,3 +1,4 @@
+import { isAgentOsWsEvent } from "../types/agentOsPayloads";
 import type {
   AgentSlotState,
   ApprovalRequest,
@@ -200,7 +201,7 @@ export function createWorkspaceSyncRegistry() {
       for (const coord of coordinators.values()) coord.advanceAgentSeq();
     },
     recordEvent: (event: WsEvent): void => {
-      if (event.type === "workspaces_changed") return;
+      if (event.type === "workspaces_changed" || isAgentOsWsEvent(event)) return;
       get(event.workspace_id).recordEvent(event);
     },
   };

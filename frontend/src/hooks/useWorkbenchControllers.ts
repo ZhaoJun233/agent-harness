@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { StageMode } from "../types/agentOs";
 import type { AgentSlotState, DesignAssets } from "../types/protocol";
 import type { WorkspaceSummary } from "../types/workspaces";
 import { useCodeEditor } from "./useCodeEditor";
+import { useGlobalShortcuts } from "./useGlobalShortcuts";
+import { useGoalSession } from "./useGoalSession";
 import { useInspectorPanelPrefs } from "./useInspectorPanelPrefs";
 import type { LayoutPreferencesHandle } from "./useLayoutPreferences";
 import type { useLockbayActions } from "./useLockbayActions";
 import type { LockbayStateResult } from "./useLockbayState";
 import { usePreviewSession } from "./usePreviewSession";
+import { useProcessTree } from "./useProcessTree";
 import type { ThemePreferenceState } from "./useThemePreference";
 import { isSlotBusy } from "./useWorkbenchLayout";
 import { useWorkbenchPaneLayout } from "./useWorkbenchPaneLayout";
@@ -14,7 +18,13 @@ import type { WorkbenchSessionPrefs } from "./useWorkbenchSessionPrefs";
 import { useWorkbenchShortcuts } from "./useWorkbenchShortcuts";
 import { useWorkspaceFiles } from "./useWorkspaceFiles";
 import type { useWorkspaceNavigation } from "./useWorkspaceNavigation";
-import { createWorkbenchSlotHandlers } from "./workbenchSlotActions";
+import {
+  computeModalBusy,
+  createWorkbenchSlotHandlers,
+  focusForegroundApprovalDock,
+  isInspectorTabActive,
+  resolveMaximizeTarget,
+} from "./workbenchSlotActions";
 
 interface ControllerOptions {
   readonly navigation: ReturnType<typeof useWorkspaceNavigation>;
@@ -28,28 +38,28 @@ interface ControllerOptions {
   readonly onSetAlias: (agentId: string, name: string, targetRepoRoot?: string | null) => void;
 }
 
-function computeModalBusy(
-  actions: ReturnType<typeof useLockbayActions>,
-  activeWsId: string | null,
-): boolean {
-  if (actions.isBusy("open-workspace") || actions.isScopedBusy("create-task")) return true;
-  if (!activeWsId) return false;
-  return Array.from(actions.busyKeys).some((k) => k.startsWith(`${activeWsId}:retry-`));
-}
-
 export function useWorkbenchControllers(opts: ControllerOptions) {
   const { state, actions, prefs, theme, layout, visibleSlots, onSetAlias, navigation } = opts;
   const openSlotIds = opts.openSlotIds ?? visibleSlots.map((slot) => slot.agent_id);
   const [contextMenuOpen, setContextMenuOpen] = useState(false);
   const [closeActiveEditorTabSeq, setCloseActiveEditorTabSeq] = useState(0);
+  const [commandPaletteSeq, setCommandPaletteSeq] = useState(0);
   const currentRepo = state.workspace?.repo_root ?? null;
+
+  const goalSession = useGoalSession({
+    workspaceId: state.activeWorkspaceId,
+    apiBaseUrl: state.apiBaseUrl,
+  });
+  const processTree = useProcessTree({
+    workspaceId: state.activeWorkspaceId,
+    goalId: goalSession.activeGoalId,
+    apiBaseUrl: state.apiBaseUrl,
+  });
+
   const workspaceFiles = useWorkspaceFiles({
     workspaceId: state.activeWorkspaceId,
     repoRoot: currentRepo,
-    active:
-      layout.prefs.rightPanelOpen &&
-      layout.prefs.openInspectorTabs.includes("files") &&
-      layout.prefs.activeInspectorTab === "files",
+    active: isInspectorTabActive(layout.prefs, "files"),
   });
   const codeEditor = useCodeEditor({
     workspaceId: state.activeWorkspaceId,
@@ -60,18 +70,19 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     state.setDirtyTabCount(codeEditor.totalDirtyCount);
   }, [codeEditor.totalDirtyCount, state.setDirtyTabCount]);
   useEffect(() => () => state.setDirtyTabCount(0), [state.setDirtyTabCount]);
+
   const previewSession = usePreviewSession({
     workspaceId: state.activeWorkspaceId,
-    active:
-      layout.prefs.rightPanelOpen &&
-      layout.prefs.openInspectorTabs.includes("preview") &&
-      layout.prefs.activeInspectorTab === "preview",
+    active: isInspectorTabActive(layout.prefs, "preview"),
   });
   const openDesignTask = useCallback(
-    (title: string, prompt: string, designAssets: DesignAssets): void => {
-      const initial = { initialTitle: title, initialPrompt: prompt, designAssets };
-      prefs.setTaskFormMode({ kind: "create", ...initial });
-    },
+    (title: string, prompt: string, designAssets: DesignAssets) =>
+      prefs.setTaskFormMode({
+        kind: "create",
+        initialTitle: title,
+        initialPrompt: prompt,
+        designAssets,
+      }),
     [prefs],
   );
   const pane = useWorkbenchPaneLayout(layout);
@@ -79,6 +90,19 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     onClosePreview: () => void previewSession.disconnect(),
     onClosedAll: pane.clearWideInspector,
   });
+  const selectStageMode = useCallback(
+    (mode: StageMode) =>
+      layout.patchPrefs((p) => ({
+        ...p,
+        stageMode: mode,
+        terminalOpen: mode === "chat" ? p.terminalOpen : true,
+      })),
+    [layout],
+  );
+  const toggleRail = useCallback(
+    () => layout.patchPrefs((p) => ({ ...p, railOpen: !p.railOpen })),
+    [layout],
+  );
 
   const workspaceSummaries = useMemo(
     (): readonly WorkspaceSummary[] =>
@@ -88,34 +112,46 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     [state.workspaceOrder, state.workspacesById],
   );
 
+  const approvalInDock = layout.prefs.stageMode !== "cli";
+  const focusApproval = useCallback((): void => {
+    const targetWs = state.backgroundApprovals[0]?.workspaceId;
+    if (targetWs) {
+      pane.openTerminalCanvas();
+      navigation.navigate(targetWs, "approval");
+    } else focusForegroundApprovalDock();
+  }, [navigation, pane, state.backgroundApprovals]);
+  const hasSecurityModal =
+    (!approvalInDock && state.approvals.length > 0) || state.closeGuard.closeConfirmOpen;
+  useGlobalShortcuts({
+    disabled: hasSecurityModal,
+    onCommandPalette: () => setCommandPaletteSeq((seq) => seq + 1),
+    onToggleSidebar: pane.toggleSidebar,
+    onToggleInspector: pane.toggleRightPanel,
+    onSelectStageMode: selectStageMode,
+    onFocusApproval: focusApproval,
+  });
+
   useWorkbenchShortcuts({
     hasOpenContextMenu: contextMenuOpen,
     isRenaming: prefs.renameTarget !== null,
-    hasSecurityModal: state.approvals.length > 0 || state.closeGuard.closeConfirmOpen,
+    hasSecurityModal,
     hasNonSecurityModal: prefs.taskFormMode !== null || prefs.pickerOpen,
     modalBusy: computeModalBusy(actions, state.activeWorkspaceId),
     hasDesignSelection: previewSession.selection !== null,
+    skipSidebarShortcut: true,
     onToggleSidebar: pane.toggleSidebar,
     onToggleTerminal: pane.toggleTerminal,
     onToggleRightPanel: pane.toggleRightPanel,
     onToggleMaximizeRegion: (region) => {
-      const target =
-        region === "inspector" && layout.prefs.rightPanelOpen
-          ? "inspector"
-          : layout.prefs.terminalOpen
-            ? "terminal"
-            : layout.prefs.rightPanelOpen
-              ? "inspector"
-              : null;
+      const target = resolveMaximizeTarget(
+        region,
+        layout.prefs.terminalOpen,
+        layout.prefs.rightPanelOpen,
+      );
       if (target) pane.toggleMaximizeRegion(target);
     },
     onCloseActiveEditorTab: () => {
-      if (
-        layout.prefs.rightPanelOpen &&
-        layout.prefs.openInspectorTabs.includes("files") &&
-        layout.prefs.activeInspectorTab === "files" &&
-        codeEditor.activeTab
-      ) {
+      if (isInspectorTabActive(layout.prefs, "files") && codeEditor.activeTab) {
         setCloseActiveEditorTabSeq((seq) => seq + 1);
       }
     },
@@ -158,6 +194,14 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   });
 
   return {
+    goalSession,
+    processTree,
+    stageMode: layout.prefs.stageMode,
+    railOpen: layout.prefs.railOpen,
+    commandPaletteSeq,
+    selectStageMode,
+    toggleRail,
+    focusApproval,
     workspaceFiles,
     codeEditor,
     previewSession,

@@ -124,7 +124,7 @@ export function CloseConfirmModal({
               data-close-window-only="true"
               disabled={busy}
               onClick={() => void onCloseWindowOnly()}
-              className="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-card)] disabled:opacity-50"
             >
               {windowOnlyLabel}
             </button>

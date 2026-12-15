@@ -1,5 +1,6 @@
 import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
+import { isGlobalAgentOsChord } from "./useGlobalShortcuts";
 
 export interface AnsiScanState {
   mode: "none" | "start" | "csi" | "osc";
@@ -163,6 +164,7 @@ function handleCopyKey(term: Terminal, event: KeyboardEvent, isAlive: () => bool
 }
 
 function isWorkbenchGlobalChord(event: KeyboardEvent): boolean {
+  if (isGlobalAgentOsChord(event)) return true;
   const mod = event.ctrlKey || event.metaKey;
   if (!mod || event.altKey) return false;
   const key = event.key.toLowerCase();

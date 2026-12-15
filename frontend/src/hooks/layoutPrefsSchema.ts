@@ -1,3 +1,5 @@
+import type { StageMode } from "../types/agentOs";
+
 export const LAYOUT_PREFS_V1_KEY = "ah.layoutPrefs.v1";
 export const LEGACY_LAYOUT_PREFS_V2_KEY = "ah.layoutPrefs.v2";
 export const LAYOUT_PREFS_V2_KEY = "lockbay.layoutPrefs.v2";
@@ -44,6 +46,8 @@ export interface RepoLayoutPrefs {
 }
 export interface LayoutPreferences {
   readonly version: 2;
+  readonly railOpen: boolean;
+  readonly stageMode: StageMode;
   readonly sidebarOpen: boolean;
   readonly sidebarWidth: number;
   readonly sidebarTreeRatio: number;
@@ -79,6 +83,8 @@ export const DEFAULT_REPO_LAYOUT_PREFS: RepoLayoutPrefs = {
 
 export const DEFAULT_LAYOUT_PREFS_V2: LayoutPreferences = {
   version: 2,
+  railOpen: true,
+  stageMode: "chat",
   sidebarOpen: true,
   sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
   sidebarTreeRatio: SIDEBAR_TREE_DEFAULT_RATIO,

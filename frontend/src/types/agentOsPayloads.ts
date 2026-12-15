@@ -1,0 +1,103 @@
+import { z } from "zod";
+import {
+  AgentOsGoalSchema,
+  AgentOsProcessSchema,
+  type IsolationMode,
+  type LimitsDto,
+  type PermissionMode,
+  ProcessAskSchema,
+  ReviewVerdictSchema,
+} from "./agentOs";
+
+export const ProcessLogSchema = z
+  .object({
+    process_id: z.string(),
+    content: z.string(),
+    truncated: z.boolean(),
+  })
+  .readonly();
+export type ProcessLog = z.infer<typeof ProcessLogSchema>;
+
+export const ProcessReviewSchema = z
+  .object({
+    process_id: z.string(),
+    content: z.string(),
+    truncated: z.boolean(),
+    exit_summary: z.string().nullable(),
+  })
+  .readonly();
+export type ProcessReview = z.infer<typeof ProcessReviewSchema>;
+
+export const ProcessUsageSchema = z
+  .object({
+    process_id: z.string(),
+    goal_id: z.string(),
+    tokens: z.number().int().nullable(),
+    costs: z.record(z.string(), z.number().int()).readonly(),
+    requests: z.number().int().nonnegative(),
+    missing_tokens: z.number().int().nonnegative(),
+    missing_cost: z.number().int().nonnegative(),
+  })
+  .readonly();
+export type ProcessUsage = z.infer<typeof ProcessUsageSchema>;
+
+export interface CreateGoalPayload {
+  readonly title: string;
+  readonly prompt: string;
+  readonly preset_id?: string;
+  readonly model_name?: string | null;
+  readonly reasoning_effort?: string | null;
+  readonly custom_cmd?: string | null;
+  readonly permission_mode?: PermissionMode;
+  readonly isolation_mode?: IsolationMode;
+  readonly reference_dirs?: readonly string[];
+  readonly usage_limits?: LimitsDto | null;
+}
+
+export interface UpdatePermissionPayload {
+  readonly permission_mode: PermissionMode;
+  readonly reasoning_effort?: string | null;
+}
+
+export const AgentOsWsEventSchema = z
+  .discriminatedUnion("type", [
+    z.object({
+      type: z.literal("goal_updated"),
+      workspace_id: z.string(),
+      payload: AgentOsGoalSchema,
+    }),
+    z.object({
+      type: z.literal("process_updated"),
+      workspace_id: z.string(),
+      payload: AgentOsProcessSchema,
+    }),
+    z.object({
+      type: z.literal("process_reaped"),
+      workspace_id: z.string(),
+      payload: AgentOsProcessSchema,
+    }),
+    z.object({
+      type: z.literal("process_ask_required"),
+      workspace_id: z.string(),
+      payload: ProcessAskSchema,
+    }),
+    z.object({
+      type: z.literal("review_completed"),
+      workspace_id: z.string(),
+      payload: ReviewVerdictSchema,
+    }),
+  ])
+  .readonly();
+export type AgentOsWsEvent = z.infer<typeof AgentOsWsEventSchema>;
+
+const AGENT_OS_EVENTS = new Set<string>([
+  "goal_updated",
+  "process_updated",
+  "process_reaped",
+  "process_ask_required",
+  "review_completed",
+]);
+
+export function isAgentOsWsEvent(event: { readonly type: string }): event is AgentOsWsEvent {
+  return AGENT_OS_EVENTS.has(event.type);
+}

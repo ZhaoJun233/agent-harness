@@ -44,8 +44,11 @@ export function handlePolicyClose(event: CloseEvent, options: SocketStatusCallba
  * 拼装 WebSocket 连接地址：仅附加 parent_pid 与短时单次票据，绝不将长效 Bearer Token 放入 URL。
  */
 function buildWsUrl(httpBase: string, wsPath: string, ticket: string): string {
-  const base = `${toWsBaseUrl(httpBase)}${wsPath}`;
-  const params = new URLSearchParams();
+  const qIndex = wsPath.indexOf("?");
+  const pathname = qIndex >= 0 ? wsPath.slice(0, qIndex) : wsPath;
+  const rawQuery = qIndex >= 0 ? wsPath.slice(qIndex + 1) : "";
+  const base = `${toWsBaseUrl(httpBase)}${pathname}`;
+  const params = new URLSearchParams(rawQuery);
   const pid = readExpectedParentPid();
   if (pid !== null) params.set("parent_pid", String(pid));
   params.set("ticket", ticket);

@@ -85,7 +85,7 @@ function GuardTroublePanel(opts: {
           <li>
             已尝试 {attempt + 1} 次探测{" "}
             <code className="font-mono text-[var(--text-primary)]">{endpoint.healthUrl}</code>
-            ，请确认本地 Python 后端已启动。
+            ，请确认本地 Lockbay 守护进程（lockbayd）已启动。
           </li>
         ) : (
           <TroubleGuide phase={phase} hostPort={endpoint.hostPort} port={endpoint.port} />

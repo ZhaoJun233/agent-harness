@@ -20,6 +20,7 @@ export interface UseWorkbenchShortcutsOptions {
   readonly onCancelRename: () => void;
   readonly onCloseModals: () => void;
   readonly onCloseRightPanel?: () => void;
+  readonly skipSidebarShortcut?: boolean;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -99,7 +100,7 @@ function dispatchPlainOrThemeChord(
     return true;
   }
   if (e.shiftKey) return false;
-  if (key === "b") {
+  if (key === "b" && !cur.skipSidebarShortcut) {
     e.preventDefault();
     cur.onToggleSidebar();
     return true;
