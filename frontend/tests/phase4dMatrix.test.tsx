@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { idleDiagnostics } from "./diagnosticsFixture";
 import { audit, diff, doc, hub, skill, summary, trees, uncached } from "./phase4dFixtures";
@@ -195,7 +195,7 @@ function baseline() {
     expect(counters.closed).not.toHaveBeenCalled();
   };
 }
-beforeEach(() => {
+function setup() {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
@@ -213,16 +213,33 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-});
-afterEach(async () => {
+}
+async function teardown() {
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
-});
+}
 
-it.each(["1", "2", "3"])(
-  "Alt+%s: retains both resident workspaces through all four overlays and real focus responses",
-  async (mode) => {
+// Preserve the shared baseline on success; a failed case may leave an overlay open.
+function shareApp(mount: () => Promise<void>) {
+  let dirty = false;
+  beforeAll(mount);
+  beforeEach(async ({ onTestFailed }) => {
+    onTestFailed(() => {
+      dirty = true;
+    });
+    if (!dirty) return;
+    await teardown();
+    await mount();
+    dirty = false;
+  });
+  afterAll(teardown);
+}
+
+describe.each(["1", "2", "3"])("Alt+%s: both resident workspaces", (mode) => {
+  let unchanged: ReturnType<typeof baseline>;
+  shareApp(async () => {
+    setup();
     routes(false, false);
     await act(async () => root.render(<App />));
     await key(mode, { altKey: true });
@@ -232,39 +249,47 @@ it.each(["1", "2", "3"])(
     await key("Escape");
     for (const id of ["a", "b"])
       expect(counters.opened).toHaveBeenCalledWith(`/ws/terminal/${id}/agent-1`);
-    const unchanged = baseline();
-    for (const page of pages) {
-      await open(page);
-      expect(find("[data-workbench-surface]").hidden).toBe(true);
-      expect(find("[data-workbench-surface]").hasAttribute("inert")).toBe(true);
-      await switchWorkspace("b");
-      unchanged();
-      await switchWorkspace("a");
-      unchanged();
-      await key("Escape");
-      expect(host.querySelector(overlay)).toBeNull();
-      expect(document.activeElement).toBe(find(`[data-workbench-surface] [data-route="${page}"]`));
-      unchanged();
-    }
-  },
-);
+    unchanged = baseline();
+  });
+  it.each(pages)("retains both through %s and real focus responses", async (page) => {
+    await open(page);
+    expect(find("[data-workbench-surface]").hidden).toBe(true);
+    expect(find("[data-workbench-surface]").hasAttribute("inert")).toBe(true);
+    await switchWorkspace("b");
+    unchanged();
+    await switchWorkspace("a");
+    unchanged();
+    await key("Escape");
+    expect(host.querySelector(overlay)).toBeNull();
+    expect(document.activeElement).toBe(find(`[data-workbench-surface] [data-route="${page}"]`));
+    unchanged();
+  });
+});
 
-it("preserves the active Goal transcript in all 12 page/stage pairs, Ctrl+, moves to settings", async () => {
-  routes(false, true);
-  await act(async () => root.render(<App />));
-  expect(counters.opened).toHaveBeenCalledWith("/ws/transcript/a/goal-a");
-  const unchanged = baseline();
-  for (const mode of ["1", "2", "3"]) {
-    await key(mode, { altKey: true });
-    for (const page of pages) {
-      await open(page);
-      if (page !== "settings") await key(",", { ctrlKey: true });
-      expect(find(overlay).dataset.secondaryPage).toBe("settings");
-      await key(",", { metaKey: true });
-      expect(host.querySelector(overlay)).toBeNull();
-      unchanged();
-    }
-  }
+describe("active Goal transcript across all 12 page/stage pairs", () => {
+  let unchanged: ReturnType<typeof baseline>;
+  shareApp(async () => {
+    setup();
+    routes(false, true);
+    await act(async () => root.render(<App />));
+    expect(counters.opened).toHaveBeenCalledWith("/ws/transcript/a/goal-a");
+    unchanged = baseline();
+  });
+
+  it.each(["1", "2", "3"])(
+    "Alt+%s: Ctrl+, moves to settings and preserves the transcript",
+    async (mode) => {
+      await key(mode, { altKey: true });
+      for (const page of pages) {
+        await open(page);
+        if (page !== "settings") await key(",", { ctrlKey: true });
+        expect(find(overlay).dataset.secondaryPage).toBe("settings");
+        await key(",", { metaKey: true });
+        expect(host.querySelector(overlay)).toBeNull();
+        unchanged();
+      }
+    },
+  );
 });
 
 const composer = () => find<HTMLTextAreaElement>("[data-chat-composer] textarea");
@@ -284,121 +309,136 @@ const choose = (label: string, value: string) =>
     el.dispatchEvent(new Event("change", { bubbles: true }));
   });
 
-it.each(["A1", "A11"])(
-  "%s keeps the selected Goal, unsent reply and one resident subscription through B without Goals",
-  async (scenario) => {
-    routes(false, true);
-    await act(async () => root.render(<App />));
-    await key("1", { altKey: true });
-    if (scenario === "A11") {
-      await key("k", { ctrlKey: true });
-      const item = Array.from(host.querySelectorAll<HTMLButtonElement>("[data-command-item]")).find(
-        (b) => b.textContent?.includes("Older"),
-      );
-      await act(async () => item?.click());
-    }
-    const goalId = scenario === "A11" ? "goal-older" : "goal-a";
-    expect(counters.opened).toHaveBeenCalledWith(`/ws/transcript/a/${goalId}`);
-    const count = counters.closed.mock.calls.length;
-    await fill(composer(), "unsent reply");
-    expect(host.querySelector('[aria-label="新建 Goal 硬限额"]')).toBeNull();
-    await open("usage-budgets");
-    await switchWorkspace("b");
-    expect(composer().value).toBe("");
-    await switchWorkspace("a");
-    await key("Escape");
-    expect(counters.closed).toHaveBeenCalledTimes(count);
-    expect(
-      counters.opened.mock.calls.filter(([path]) => path === `/ws/transcript/a/${goalId}`),
-    ).toHaveLength(1);
-    expect(composer().value).toBe("unsent reply");
-  },
-);
+async function mountGoalState(active: boolean) {
+  setup();
+  routes(false, active);
+  await act(async () => root.render(<App />));
+}
 
-it.each(["A2", "A10"])(
-  "%s restores new Goal text, preset, effort, permission and limits after settings and workspace or CLI navigation",
-  async (scenario) => {
-    routes(false, false);
-    await act(async () => root.render(<App />));
-    await key("1", { altKey: true });
-    await fill(composer(), "unsent");
-    await choose("选择模型预设", "codex");
-    await choose("推理强度", "low");
-    await click("[data-permission-shield]");
-    await click('[data-permission-option="ask"]');
-    await click('[aria-label="新建 Goal 硬限额"]');
-    await fill(find('[aria-label="Token 上限"]'), "125");
-    await open("settings");
-    if (scenario === "A2") {
+describe("selected Goal", () => {
+  beforeEach(() => mountGoalState(true));
+  afterEach(teardown);
+
+  it.each(["A1", "A11"])(
+    "%s keeps the selected Goal, unsent reply and one resident subscription through B without Goals",
+    async (scenario) => {
+      await key("1", { altKey: true });
+      if (scenario === "A11") {
+        await key("k", { ctrlKey: true });
+        const item = Array.from(
+          host.querySelectorAll<HTMLButtonElement>("[data-command-item]"),
+        ).find((b) => b.textContent?.includes("Older"));
+        await act(async () => item?.click());
+      }
+      const goalId = scenario === "A11" ? "goal-older" : "goal-a";
+      expect(counters.opened).toHaveBeenCalledWith(`/ws/transcript/a/${goalId}`);
+      const count = counters.closed.mock.calls.length;
+      await fill(composer(), "unsent reply");
+      expect(host.querySelector('[aria-label="新建 Goal 硬限额"]')).toBeNull();
+      await open("usage-budgets");
       await switchWorkspace("b");
       expect(composer().value).toBe("");
-      await fill(composer(), "B");
       await switchWorkspace("a");
       await key("Escape");
-    } else {
-      await key("2", { altKey: true });
+      expect(counters.closed).toHaveBeenCalledTimes(count);
+      expect(
+        counters.opened.mock.calls.filter(([path]) => path === `/ws/transcript/a/${goalId}`),
+      ).toHaveLength(1);
+      expect(composer().value).toBe("unsent reply");
+    },
+  );
+});
+
+describe("new Goal and settings state", () => {
+  beforeEach(() => mountGoalState(false));
+  afterEach(teardown);
+
+  it.each(["A2", "A10"])(
+    "%s restores new Goal text, preset, effort, permission and limits after settings and workspace or CLI navigation",
+    async (scenario) => {
       await key("1", { altKey: true });
+      await fill(composer(), "unsent");
+      await choose("选择模型预设", "codex");
+      await choose("推理强度", "low");
+      await click("[data-permission-shield]");
+      await click('[data-permission-option="ask"]');
+      await click('[aria-label="新建 Goal 硬限额"]');
+      await fill(find('[aria-label="Token 上限"]'), "125");
+      await open("settings");
+      if (scenario === "A2") {
+        await switchWorkspace("b");
+        expect(composer().value).toBe("");
+        await fill(composer(), "B");
+        await switchWorkspace("a");
+        await key("Escape");
+      } else {
+        await key("2", { altKey: true });
+        await key("1", { altKey: true });
+      }
+      expect(composer().value).toBe("unsent");
+      expect(select("选择模型预设").value).toBe("codex");
+      expect(select("选择模型预设").selectedOptions[0]?.textContent).toBe("codex-model");
+      expect(select("推理强度").value).toBe("low");
+      expect(find("[data-permission-shield]").getAttribute("aria-label")).toContain("每次询问");
+      await click('[aria-label="新建 Goal 硬限额"]');
+      expect(find<HTMLInputElement>('[aria-label="Token 上限"]').value).toBe("125");
+    },
+  );
+
+  it("A4 keeps unsaved global settings visible across A → B → A", async () => {
+    await open("settings");
+    const preset = `${overlay} .segments button:nth-child(3)`;
+    await click(preset);
+    for (const id of ["b", "a"]) {
+      await switchWorkspace(id);
+      expect(find(overlay).textContent).toContain("有未保存的更改");
+      expect(find(preset).getAttribute("aria-pressed")).toBe("true");
     }
-    expect(composer().value).toBe("unsent");
-    expect(select("选择模型预设").value).toBe("codex");
-    expect(select("选择模型预设").selectedOptions[0]?.textContent).toBe("codex-model");
-    expect(select("推理强度").value).toBe("low");
-    expect(find("[data-permission-shield]").getAttribute("aria-label")).toContain("每次询问");
-    await click('[aria-label="新建 Goal 硬限额"]');
-    expect(find<HTMLInputElement>('[aria-label="Token 上限"]').value).toBe("125");
-  },
-);
+  });
 
-it("A4 keeps unsaved global settings visible across A → B → A", async () => {
-  routes(false, false);
-  await act(async () => root.render(<App />));
-  await open("settings");
-  const preset = `${overlay} .segments button:nth-child(3)`;
-  await click(preset);
-  for (const id of ["b", "a"]) {
-    await switchWorkspace(id);
-    expect(find(overlay).textContent).toContain("有未保存的更改");
-    expect(find(preset).getAttribute("aria-pressed")).toBe("true");
-  }
+  it("A5 refreshes diagnostic health on focus change", async () => {
+    await open("settings");
+    await click(`${overlay} [aria-label="守护进程与诊断"]`);
+    const current = () =>
+      Array.from(host.querySelectorAll(`${overlay} .setting-row`))
+        .find((el) => el.textContent?.includes("当前工作区 ID"))
+        ?.querySelector("code")?.textContent;
+    expect(current()).toBe("a");
+    await switchWorkspace("b");
+    expect(current()).toBe("b");
+  });
 });
 
-it("A5 refreshes diagnostic health on focus change", async () => {
-  routes(false, false);
-  await act(async () => root.render(<App />));
-  await open("settings");
-  await click(`${overlay} [aria-label="守护进程与诊断"]`);
-  const current = () =>
-    Array.from(host.querySelectorAll(`${overlay} .setting-row`))
-      .find((el) => el.textContent?.includes("当前工作区 ID"))
-      ?.querySelector("code")?.textContent;
-  expect(current()).toBe("a");
-  await switchWorkspace("b");
-  expect(current()).toBe("b");
-});
+describe("drawers and pending approval", () => {
+  shareApp(async () => {
+    setup();
+    routes(true, true);
+    await act(async () => root.render(<App />));
+  });
 
-it("closes only the visible drawer, drops hidden layers on navigation and reaches pending approval from every page", async () => {
-  routes(true, true);
-  await act(async () => root.render(<App />));
-  await open("skills-mcp");
-  await click(`${overlay} tbody button`);
-  expect(find(`${overlay} aside pre`)).toBeTruthy();
-  await key("Escape");
-  expect(host.querySelector(`${overlay} aside`)).toBeNull();
-  await click(`${overlay} .segments button:nth-child(2)`);
-  await click(`${overlay} tbody button`);
-  expect(find(`${overlay} aside`).textContent).toContain("Probe");
-  await click(`${overlay} [data-route="worktrees-audit"]`);
-  await click(`${overlay} tbody button`);
-  expect(find(`${overlay} aside pre`).textContent).toBe(diff.diff);
-  await key(",", { ctrlKey: true });
-  expect(find(overlay).dataset.secondaryPage).toBe("settings");
-  await key("Escape");
-  expect(host.querySelector(overlay)).toBeNull();
-  for (const page of pages) {
+  it("closes only the visible drawer and drops hidden layers on navigation", async () => {
+    await open("skills-mcp");
+    await click(`${overlay} tbody button`);
+    expect(find(`${overlay} aside pre`)).toBeTruthy();
+    await key("Escape");
+    expect(host.querySelector(`${overlay} aside`)).toBeNull();
+    await click(`${overlay} .segments button:nth-child(2)`);
+    await click(`${overlay} tbody button`);
+    expect(find(`${overlay} aside`).textContent).toContain("Probe");
+    await click(`${overlay} [data-route="worktrees-audit"]`);
+    await click(`${overlay} tbody button`);
+    expect(find(`${overlay} aside pre`).textContent).toBe(diff.diff);
+    await key(",", { ctrlKey: true });
+    expect(find(overlay).dataset.secondaryPage).toBe("settings");
+    await key("Escape");
+    expect(host.querySelector(overlay)).toBeNull();
+  });
+
+  it.each(pages)("reaches pending approval from %s", async (page) => {
     await key("k", { ctrlKey: true });
     await click(`[data-command-item="${page}:open"]`);
     expect(find(overlay).dataset.secondaryPage).toBe(page);
     await key("a", { altKey: true });
     expect(document.activeElement).toBe(find("[data-approval-dock-primary]"));
-  }
+  });
 });
