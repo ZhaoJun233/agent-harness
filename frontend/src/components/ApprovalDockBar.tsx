@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isImeComposingKeyEvent } from "../hooks/useKeymap";
 import type { ProcessAsk } from "../types/agentOs";
 import type { ApprovalRequest } from "../types/protocol";
 import { ChevronIcon } from "./Icons";
@@ -185,7 +186,7 @@ function ProcessAskDock(props: {
           disabled={busy}
           onChange={(e) => setAnswer(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !isImeComposingKeyEvent(e)) {
               e.preventDefault();
               void submitAnswer();
             }

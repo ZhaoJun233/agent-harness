@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useEscapeLayer } from "../hooks/useKeymap";
 import type { ThemePreferenceState } from "../hooks/useThemePreference";
 import type { ThemeMode } from "../types/terminalThemes";
 import { MonitorIcon, MoonIcon, RefreshIcon, SunIcon, TerminalIcon } from "./Icons";
@@ -28,6 +29,7 @@ export function AppearanceMenu({ theme, onResetLayout }: AppearanceMenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
+  useEscapeLayer(open, () => setOpen(false), rootRef);
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent): void => {
@@ -35,18 +37,8 @@ export function AppearanceMenu({ theme, onResetLayout }: AppearanceMenuProps) {
         setOpen(false);
       }
     };
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
-    };
     window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
+    return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [open]);
 
   return (

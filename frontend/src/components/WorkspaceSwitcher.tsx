@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useEscapeLayer } from "../hooks/useKeymap";
 import type { WorkspaceInfo } from "../types/protocol";
 import { repoDisplayName, type WorkspaceSummary } from "../types/workspaces";
 import { ChevronIcon, FolderIcon } from "./Icons";
@@ -28,20 +29,14 @@ export function WorkspaceSwitcher({
   const openRoots = new Set(workspaces.map((item) => item.repo_root));
   const unopenedRecents = recentWorkspaces.filter((item) => !openRoots.has(item));
 
+  useEscapeLayer(open, () => setOpen(false), rootRef);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent): void => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) setOpen(false);
-    };
     window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("mousedown", onDown);
   }, [open]);
 
   return (

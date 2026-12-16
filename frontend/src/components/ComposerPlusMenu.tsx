@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isImeComposingKeyEvent, useEscapeLayer } from "../hooks/useKeymap";
 import type { SkillSummary } from "../types/agentOs";
 import { CloseIcon, PlusIcon } from "./Icons";
 
@@ -16,25 +17,19 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps) {
   const [dirInput, setDirInput] = useState("");
   const rootRef = useRef<HTMLDivElement | null>(null);
 
+  useEscapeLayer(open, () => setOpen(false), rootRef);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent): void => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setOpen(false);
-    };
     window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("mousedown", onDown);
   }, [open]);
 
   const addDir = (): void => {
     const trimmed = dirInput.trim();
-    if (!trimmed) return;
+    if (!trimmed || props.referenceDirs.length >= 8) return;
     props.onAddReferenceDir(trimmed);
     setDirInput("");
   };
@@ -85,7 +80,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps) {
                 value={dirInput}
                 onChange={(e) => setDirInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (e.key === "Enter" && !isImeComposingKeyEvent(e)) {
                     e.preventDefault();
                     addDir();
                   }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getClosedInspectorTabs } from "../hooks/inspectorTabLayout";
 import { ALL_INSPECTOR_TABS, type InspectorTab } from "../hooks/layoutPrefsSchema";
+import { useEscapeLayer } from "../hooks/useKeymap";
 import { CloseIcon, PlusIcon } from "./Icons";
 import { StatusDot } from "./StatusDot";
 
@@ -61,6 +62,7 @@ function InspectorAddMenu({
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  useEscapeLayer(open, () => setOpen(false), rootRef);
 
   useEffect(() => {
     if (!open) return;
@@ -69,18 +71,8 @@ function InspectorAddMenu({
         setOpen(false);
       }
     };
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
-    };
     window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
+    return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [open]);
 
   if (closedTabs.length === 0) return null;

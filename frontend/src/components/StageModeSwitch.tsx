@@ -1,7 +1,7 @@
 import type { StageMode } from "../types/agentOs";
 
 export interface StageModeSwitchProps {
-  readonly mode: StageMode;
+  readonly mode?: StageMode;
   readonly onChange: (mode: StageMode) => void;
 }
 

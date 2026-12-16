@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { MAX_AGENT_ALIAS_LENGTH } from "../hooks/useAgentAliases";
+import { isImeComposingKeyEvent } from "../hooks/useKeymap";
 
 export interface InlineRenameInputProps {
   readonly initialValue: string;
@@ -10,12 +11,7 @@ export interface InlineRenameInputProps {
   readonly onCancel: () => void;
 }
 
-export function isImeComposingKeyEvent(
-  event: { readonly keyCode?: number; readonly nativeEvent?: { readonly isComposing?: boolean } },
-  refComposing: boolean,
-): boolean {
-  return refComposing || Boolean(event.nativeEvent?.isComposing) || event.keyCode === 229;
-}
+export { isImeComposingKeyEvent };
 
 export function InlineRenameInput({
   initialValue,

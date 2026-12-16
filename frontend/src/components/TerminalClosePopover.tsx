@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useRef } from "react";
+import { useEscapeLayer } from "../hooks/useKeymap";
 
 export interface TerminalClosePopoverProps {
   readonly open: boolean;
@@ -13,23 +14,14 @@ export interface TerminalClosePopoverProps {
 export function TerminalClosePopover(props: TerminalClosePopoverProps) {
   const { open, onCancel } = props;
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onCancel, open]);
+  const root = useRef<HTMLDivElement>(null);
+  useEscapeLayer(open, onCancel, root);
 
   if (!open) return null;
 
   return (
     <div
+      ref={root}
       data-close-slot-popover={props.agentId}
       role="dialog"
       aria-label="关闭运行中终端选项"

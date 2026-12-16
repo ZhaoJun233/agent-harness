@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useEscapeLayer } from "../hooks/useKeymap";
 import { isSlotBusy } from "../hooks/useWorkbenchLayout";
 import type { AgentSlotState } from "../types/protocol";
 
@@ -36,22 +37,18 @@ function clampPosition(x: number, y: number): { readonly left: number; readonly 
 export function AgentContextMenu(props: AgentContextMenuProps) {
   const { menu, slot, displayName, hasAlias, canStart, onClose } = props;
   const menuRef = useRef<HTMLDivElement | null>(null);
+  useEscapeLayer(Boolean(menu), onClose, menuRef);
 
   useEffect(() => {
     if (!menu) return;
     const onDown = (e: MouseEvent): void => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) onClose();
     };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") onClose();
-    };
     window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
     window.addEventListener("resize", onClose);
     window.addEventListener("scroll", onClose, true);
     return () => {
       window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
       window.removeEventListener("resize", onClose);
       window.removeEventListener("scroll", onClose, true);
     };

@@ -1,4 +1,5 @@
 import type { FormEvent } from "react";
+import { guardFormEnter } from "../hooks/useKeymap";
 import type { PreviewSessionHandle } from "../hooks/usePreviewSession";
 import { PREVIEW_VIEWPORT_PRESETS } from "../types/designMode";
 import { ChevronIcon } from "./Icons";
@@ -77,7 +78,11 @@ export function PreviewHeaderControls(opts: {
 
   return (
     <div className="flex flex-col gap-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5">
-      <form onSubmit={handleSubmit} className="flex items-center gap-1.5">
+      <form
+        onKeyDown={guardFormEnter}
+        onSubmit={handleSubmit}
+        className="flex items-center gap-1.5"
+      >
         <input
           type="text"
           aria-label="本地预览地址"

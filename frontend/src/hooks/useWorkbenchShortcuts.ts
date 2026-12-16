@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useKeymap } from "./useKeymap";
 
 export interface UseWorkbenchShortcutsOptions {
+  readonly disabled?: boolean;
   readonly hasOpenContextMenu: boolean;
   readonly isRenaming: boolean;
   readonly hasSecurityModal?: boolean;
@@ -143,12 +144,8 @@ function dispatchShortcut(e: KeyboardEvent, cur: UseWorkbenchShortcutsOptions): 
 }
 
 export function useWorkbenchShortcuts(options: UseWorkbenchShortcutsOptions): void {
-  const optRef = useRef(options);
-  optRef.current = options;
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent): void => dispatchShortcut(e, optRef.current);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  useKeymap(-1, (event) => {
+    if (!options.disabled && !options.hasSecurityModal) dispatchShortcut(event, options);
+    return event.defaultPrevented;
+  });
 }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildCommandPaletteItems, type CommandBuilderInput } from "../hooks/commandPaletteItems";
+import { isImeComposingKeyEvent, useEscapeLayer } from "../hooks/useKeymap";
 
 export interface CommandPaletteProps extends CommandBuilderInput {
   readonly open: boolean;
@@ -7,6 +8,7 @@ export interface CommandPaletteProps extends CommandBuilderInput {
 }
 
 export function CommandPalette(props: CommandPaletteProps) {
+  useEscapeLayer(props.open, props.onClose, undefined, 4);
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -71,10 +73,8 @@ export function CommandPalette(props: CommandPaletteProps) {
               setSelectedIdx(0);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                e.preventDefault();
-                props.onClose();
-              } else if (e.key === "ArrowDown" && filtered.length > 0) {
+              if (isImeComposingKeyEvent(e)) return;
+              if (e.key === "ArrowDown" && filtered.length > 0) {
                 e.preventDefault();
                 setSelectedIdx((i) => (i + 1) % filtered.length);
               } else if (e.key === "ArrowUp" && filtered.length > 0) {

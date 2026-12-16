@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { EditorBatchCloseMode, EditorTab } from "../hooks/editorTabsState";
+import { useEscapeLayer } from "../hooks/useKeymap";
 
 const fileBasename = (relPath: string): string => relPath.split("/").pop() || relPath;
 
@@ -25,6 +26,7 @@ export function EditorBatchMenu({
   readonly onDismiss: () => void;
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  useEscapeLayer(true, onDismiss, menuRef);
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent): void => {
@@ -32,18 +34,8 @@ export function EditorBatchMenu({
         onDismiss();
       }
     };
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      onDismiss();
-    };
     window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
+    return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [onDismiss]);
 
   const itemCls =

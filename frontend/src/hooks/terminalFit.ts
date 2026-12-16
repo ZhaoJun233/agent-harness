@@ -177,7 +177,8 @@ function isWorkbenchGlobalChord(event: KeyboardEvent): boolean {
 
 export function attachSmartKeyHandler(term: Terminal, isAlive: () => boolean): void {
   term.attachCustomKeyEventHandler((event) => {
-    if (event.type !== "keydown") return true;
+    if (event.type !== "keydown" || event.isComposing || event.keyCode === 229) return true;
+    if (event.defaultPrevented) return false;
     if (isWorkbenchGlobalChord(event)) return false;
     if (event.key.toLowerCase() === "c") return handleCopyKey(term, event, isAlive);
     if (isPasteChord(event)) {

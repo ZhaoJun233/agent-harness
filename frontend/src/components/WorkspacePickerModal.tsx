@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { guardFormEnter, useEscapeLayer } from "../hooks/useKeymap";
 import type { DirectoryBrowseResponse } from "../types/requests";
 
 interface WorkspacePickerModalProps {
@@ -75,14 +76,14 @@ export function WorkspacePickerModal({
     }
   }, [initialPath, loadPath, open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === "Escape" && !switching && !e.isComposing && e.keyCode !== 229) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, open, switching]);
+  useEscapeLayer(
+    open,
+    () => {
+      if (!switching) onClose();
+    },
+    undefined,
+    3,
+  );
 
   const handleConfirmSelect = useCallback(async (): Promise<void> => {
     if (switching || loading || submitLockRef.current) return;
@@ -138,6 +139,7 @@ export function WorkspacePickerModal({
           )}
 
           <form
+            onKeyDown={guardFormEnter}
             className="flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();

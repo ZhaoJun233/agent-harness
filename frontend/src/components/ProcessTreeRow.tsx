@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isImeComposingKeyEvent } from "../hooks/useKeymap";
 import type { AgentOsProcess } from "../types/agentOs";
 import type { StatusTone } from "../types/statusMeta";
 import { StatusDot } from "./StatusDot";
@@ -179,7 +180,7 @@ export function ProcessTreeRow(props: {
             value={msgText}
             onChange={(e) => setMsgText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              if (e.key === "Enter" && !isImeComposingKeyEvent(e)) {
                 e.preventDefault();
                 void sendIntervention();
               }

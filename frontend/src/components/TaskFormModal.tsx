@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { guardFormEnter, useEscapeLayer } from "../hooks/useKeymap";
 import type { TaskSpec } from "../types/protocol";
 import type { TaskFormMode } from "../types/requests";
 
@@ -39,6 +40,7 @@ export function TaskFormModal({
 
   useEffect(() => {
     if (!mode) return;
+    submitLockRef.current = false;
     if (mode.kind === "retry") {
       setTitle(mode.task.title);
       setPrompt(mode.task.prompt);
@@ -52,15 +54,14 @@ export function TaskFormModal({
     }
   }, [mode]);
 
-  useEffect(() => {
-    if (!mode) return;
-    submitLockRef.current = false;
-    const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === "Escape" && !submitting && !e.isComposing && e.keyCode !== 229) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mode, onClose, submitting]);
+  useEscapeLayer(
+    Boolean(mode),
+    () => {
+      if (!submitting) onClose();
+    },
+    undefined,
+    3,
+  );
 
   if (!mode) return null;
 
@@ -102,6 +103,7 @@ export function TaskFormModal({
       style={{ backgroundColor: "var(--overlay-scrim)" }}
     >
       <form
+        onKeyDown={guardFormEnter}
         onSubmit={handleSubmit}
         className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 shadow-2xl"
       >

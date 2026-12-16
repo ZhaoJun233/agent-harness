@@ -51,6 +51,7 @@ export function ApprovalModal({
 
   return (
     <div
+      data-security-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
       style={{ backgroundColor: "var(--overlay-scrim)" }}
     >

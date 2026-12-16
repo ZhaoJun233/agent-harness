@@ -1,5 +1,6 @@
 import type { TerminalSplitDirection, ThreePaneLayout } from "../hooks/layoutPrefsSchema";
 import { resolveAgentDisplayName } from "../hooks/useAgentAliases";
+import { isImeComposingKeyEvent } from "../hooks/useKeymap";
 import type { TerminalViewMode } from "../hooks/useLayoutPreferences";
 import type { AgentSlotState } from "../types/protocol";
 import { AGENT_STATUS_META } from "../types/statusMeta";
@@ -43,6 +44,7 @@ function SlotTabItem(opts: {
       aria-selected={active}
       onClick={() => opts.onSelect(slot.agent_id)}
       onKeyDown={(e) => {
+        if (isImeComposingKeyEvent(e)) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           opts.onSelect(slot.agent_id);
