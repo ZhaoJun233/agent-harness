@@ -13,6 +13,7 @@
 | [docs/plans/AGENT_OS_ARCHITECTURE_PLAN.md](./plans/AGENT_OS_ARCHITECTURE_PLAN.md) | Agent OS 架构定稿（多进程、双轨 Transcript、Skills / McpHub、两阶段 GC）；Phase 1–4 已落地 | 定稿 + 已实现 |
 | [docs/plans/agent-os-ui/CHAT_DUALMODE_UI_SPEC.md](./plans/agent-os-ui/CHAT_DUALMODE_UI_SPEC.md) | 主工作台 Chat / CLI 双模式视觉与交互规范；Phase 3 已落地 | 定稿 + 已实现 |
 | [docs/plans/agent-os-ui/SECONDARY_PAGES_UI_SPEC.md](./plans/agent-os-ui/SECONDARY_PAGES_UI_SPEC.md) | 设置页与二级核心页视觉、交互与契约规范；Phase 4 已落地 | 定稿 + 已实现 |
+| [docs/plans/PHASE5_RUNTIME_DESKTOP_PLAN.md](./plans/PHASE5_RUNTIME_DESKTOP_PLAN.md) | Phase 5 多 Provider 运行时、Tauri v2 桌面端闭环与交互收口规划（Batch 5A / 5B / 5C） | 定稿待实施 |
 | [docs/plans/agent-os-ui/ORCA_UI_REFERENCE_DIGEST.md](./plans/agent-os-ui/ORCA_UI_REFERENCE_DIGEST.md) | Orca 桌面 ADE 空间比例与组件原语参考摘要（零第三方代码 / 运行时耦合） | 参考 |
 | [models/CONTRACTS.md](../models/CONTRACTS.md) / [models/README.md](../models/README.md) | TLA+ 有限模型与可执行契约、属性语料与运行方式 | 当前 |
 | [tests/loopback/HISTORY_BEHAVIOR.md](../tests/loopback/HISTORY_BEHAVIOR.md) | 历史协议行为回放、双轨可见语义与因果独立验收 | 当前 |
