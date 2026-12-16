@@ -99,6 +99,7 @@ export function WorkbenchModals({
 
       <CloseConfirmModal
         open={state.closeGuard.closeConfirmOpen}
+        diagnostics={state.diagnostics}
         busy={state.closeGuard.forceClosing}
         activeWorkspaces={state.closeGuard.activeWorkspaces}
         dirtyTabCount={state.closeGuard.dirtyTabCount}

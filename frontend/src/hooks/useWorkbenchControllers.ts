@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import type { StageMode } from "../types/agentOs";
 import type { AgentSlotState, DesignAssets } from "../types/protocol";
 import type { WorkspaceSummary } from "../types/workspaces";
 import { useCodeEditor } from "./useCodeEditor";
-import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import { useGoalSession } from "./useGoalSession";
 import { useInspectorPanelPrefs } from "./useInspectorPanelPrefs";
 import type { LayoutPreferencesHandle } from "./useLayoutPreferences";
@@ -11,20 +10,16 @@ import type { useLockbayActions } from "./useLockbayActions";
 import type { LockbayStateResult } from "./useLockbayState";
 import { usePreviewSession } from "./usePreviewSession";
 import { useProcessTree } from "./useProcessTree";
+import { useSecondaryRoute } from "./useSecondaryRoute";
+import { useSettingsDefaults } from "./useSettingsDefaults";
+import { useShellShortcuts } from "./useShellShortcuts";
 import type { ThemePreferenceState } from "./useThemePreference";
 import { isSlotBusy } from "./useWorkbenchLayout";
 import { useWorkbenchPaneLayout } from "./useWorkbenchPaneLayout";
 import type { WorkbenchSessionPrefs } from "./useWorkbenchSessionPrefs";
-import { useWorkbenchShortcuts } from "./useWorkbenchShortcuts";
 import { useWorkspaceFiles } from "./useWorkspaceFiles";
 import type { useWorkspaceNavigation } from "./useWorkspaceNavigation";
-import {
-  computeModalBusy,
-  createWorkbenchSlotHandlers,
-  focusForegroundApprovalDock,
-  isInspectorTabActive,
-  resolveMaximizeTarget,
-} from "./workbenchSlotActions";
+import { createWorkbenchSlotHandlers, isInspectorTabActive } from "./workbenchSlotActions";
 
 interface ControllerOptions {
   readonly navigation: ReturnType<typeof useWorkspaceNavigation>;
@@ -41,12 +36,11 @@ interface ControllerOptions {
 export function useWorkbenchControllers(opts: ControllerOptions) {
   const { state, actions, prefs, theme, layout, visibleSlots, onSetAlias, navigation } = opts;
   const openSlotIds = opts.openSlotIds ?? visibleSlots.map((slot) => slot.agent_id);
-  const [contextMenuOpen, setContextMenuOpen] = useState(false);
-  const [closeActiveEditorTabSeq, setCloseActiveEditorTabSeq] = useState(0);
-  const [commandPaletteSeq, setCommandPaletteSeq] = useState(0);
   const currentRepo = state.workspace?.repo_root ?? null;
 
+  const settings = useSettingsDefaults(state.apiBaseUrl, state.activeWorkspaceId);
   const goalSession = useGoalSession({
+    workspaceIds: state.workspaceOrder,
     workspaceId: state.activeWorkspaceId,
     apiBaseUrl: state.apiBaseUrl,
   });
@@ -112,59 +106,24 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     [state.workspaceOrder, state.workspacesById],
   );
 
-  const approvalInDock = layout.prefs.stageMode !== "cli";
-  const focusApproval = useCallback((): void => {
-    const targetWs = state.backgroundApprovals[0]?.workspaceId;
-    if (targetWs) {
-      pane.openTerminalCanvas();
-      navigation.navigate(targetWs, "approval");
-    } else focusForegroundApprovalDock();
-  }, [navigation, pane, state.backgroundApprovals]);
-  const hasSecurityModal =
-    (!approvalInDock && state.approvals.length > 0) || state.closeGuard.closeConfirmOpen;
-  useGlobalShortcuts({
-    disabled: hasSecurityModal,
-    onCommandPalette: () => setCommandPaletteSeq((seq) => seq + 1),
-    onToggleSidebar: pane.toggleSidebar,
-    onToggleInspector: pane.toggleRightPanel,
-    onSelectStageMode: selectStageMode,
-    onFocusApproval: focusApproval,
+  const route = useSecondaryRoute({
+    stageMode: layout.prefs.stageMode,
+    selectStageMode,
+    navigation,
+    workspaceId: state.activeWorkspaceId,
+    foregroundPending: state.approvals.length + processTree.asks.length > 0,
+    backgroundId: state.backgroundApprovals[0]?.workspaceId,
   });
-
-  useWorkbenchShortcuts({
-    hasOpenContextMenu: contextMenuOpen,
-    isRenaming: prefs.renameTarget !== null,
-    hasSecurityModal,
-    hasNonSecurityModal: prefs.taskFormMode !== null || prefs.pickerOpen,
-    modalBusy: computeModalBusy(actions, state.activeWorkspaceId),
-    hasDesignSelection: previewSession.selection !== null,
-    skipSidebarShortcut: true,
-    onToggleSidebar: pane.toggleSidebar,
-    onToggleTerminal: pane.toggleTerminal,
-    onToggleRightPanel: pane.toggleRightPanel,
-    onToggleMaximizeRegion: (region) => {
-      const target = resolveMaximizeTarget(
-        region,
-        layout.prefs.terminalOpen,
-        layout.prefs.rightPanelOpen,
-      );
-      if (target) pane.toggleMaximizeRegion(target);
-    },
-    onCloseActiveEditorTab: () => {
-      if (isInspectorTabActive(layout.prefs, "files") && codeEditor.activeTab) {
-        setCloseActiveEditorTabSeq((seq) => seq + 1);
-      }
-    },
-    onClearDesignSelection: previewSession.clearSelection,
-    onCycleTheme: theme.cycleTheme,
-    onStartRenameFocused: () =>
-      prefs.startRename(prefs.focusedAgentId, pane.effectiveSidebarOpen ? "sidebar" : "terminal"),
-    onCloseContextMenu: () => setContextMenuOpen(false),
-    onCancelRename: prefs.cancelRename,
-    onCloseModals: () => {
-      prefs.setTaskFormMode(null);
-      prefs.setPickerOpen(false);
-    },
+  const shortcuts = useShellShortcuts({
+    state,
+    actions,
+    prefs,
+    layout,
+    theme,
+    pane,
+    codeEditor,
+    previewSession,
+    route,
   });
 
   const selectedPresetInfo = state.presets.find((item) => item.preset_id === prefs.selectedPreset);
@@ -194,21 +153,21 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   });
 
   return {
+    settings,
     goalSession,
     processTree,
     stageMode: layout.prefs.stageMode,
     railOpen: layout.prefs.railOpen,
-    commandPaletteSeq,
-    selectStageMode,
+    ...shortcuts,
+    selectStageMode: route.selectStageMode,
     toggleRail,
-    focusApproval,
+    route,
     workspaceFiles,
     codeEditor,
     previewSession,
     openDesignTask,
     pane,
     inspectorPrefs,
-    closeActiveEditorTabSeq,
     wideInspector: pane.wideInspector,
     effectiveSidebarOpen: pane.effectiveSidebarOpen,
     effectiveRightPanelWidth: pane.effectiveRightPanelWidth,
@@ -225,7 +184,6 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     toggleSidebar: pane.toggleSidebar,
     toggleTerminal: pane.toggleTerminal,
     toggleRightPanel: pane.toggleRightPanel,
-    setContextMenuOpen,
     ...slotHandlers,
   };
 }

@@ -23,6 +23,7 @@ import {
   computeEffectiveActiveWorkspaces,
   useCloseGuard,
 } from "./useCloseGuard";
+import { useDaemonDiagnostics } from "./useDaemonDiagnostics";
 import { type BootPhase, useHealthBootstrap } from "./useHealthBootstrap";
 import { useLockbaySync } from "./useLockbaySync";
 import {
@@ -61,6 +62,7 @@ export interface LockbayStateResult {
   readonly bannerError: string | null;
   readonly apiBaseUrl: string;
   readonly closeGuard: CloseGuardState;
+  readonly diagnostics: ReturnType<typeof useDaemonDiagnostics>;
   readonly setDirtyTabCount: (count: number) => void;
   readonly retryBootstrap: () => void;
   readonly refreshAll: () => Promise<void>;
@@ -193,14 +195,14 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
     bootstrap.bootPhase,
     multi.activeWorkspacesSummary,
   );
-  const totalActiveWork = effectiveActiveWorkspaces.length > 0;
-  const hasActiveWork =
-    bootstrap.bootPhase !== "daemon_failed" &&
-    bootstrap.bootPhase !== "port_conflict" &&
-    multi.activeWorkspaceHasWork;
+  const diagnostics = useDaemonDiagnostics(api.baseUrl, bootstrap.bootPhase === "ready");
+  const totalActiveWork = effectiveActiveWorkspaces.length > 0 || diagnostics.active;
+  const offline =
+    bootstrap.bootPhase === "daemon_failed" || bootstrap.bootPhase === "port_conflict";
+  const hasActiveWork = !offline && multi.activeWorkspaceHasWork;
   const forceStopAll = useCallback(async (): Promise<void> => {
     registry.advanceAllAgentSeq();
-    if (bootstrap.bootPhase === "daemon_failed" || bootstrap.bootPhase === "port_conflict") {
+    if (offline) {
       clearAll();
       return;
     }
@@ -209,22 +211,20 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
     if (targets.length === 0) return;
     await Promise.allSettled(targets.map((wsId) => api.stopOrchestrator(wsId, 5000)));
     await refreshAll();
-  }, [api, bootstrap.bootPhase, clearAll, refreshAll, registry, storeRef]);
+  }, [api, offline, clearAll, refreshAll, registry, storeRef]);
+  const pending = { dirtyTabCount, diagnostics };
   const closeGuard = useCloseGuard(
     totalActiveWork,
     forceStopAll,
     reportError,
     effectiveActiveWorkspaces,
-    dirtyTabCount,
+    pending,
   );
 
   return {
     ...bootstrap,
     wsStatus,
-    activeWorkspaceId: multi.store.activeWorkspaceId,
-    workspaceOrder: multi.store.workspaceOrder,
-    workspacesById: multi.store.workspacesById,
-    recentWorkspaces: multi.store.recentWorkspaces,
+    ...multi.store,
     workspace: multi.workspace,
     presets,
     tasks: multi.tasks,
@@ -239,6 +239,7 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
     bannerError,
     apiBaseUrl: api.baseUrl,
     closeGuard,
+    diagnostics,
     setDirtyTabCount,
     refreshAll,
     hydrateWorkspace,

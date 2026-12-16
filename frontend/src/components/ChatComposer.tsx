@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { parseGoalLimits } from "../hooks/goalLimits";
+import { type GoalDraftStore, useGoalDraft } from "../hooks/useGoalDraft";
+import { isImeComposingKeyEvent } from "../hooks/useKeymap";
 import type {
   AgentOsGoal,
   AgentOsPreset,
@@ -7,12 +9,17 @@ import type {
   SkillSummary,
 } from "../types/agentOs";
 import type { CreateGoalPayload, ProcessUsage } from "../types/agentOsPayloads";
+import type { SettingsDefaults } from "../types/settingsDefaults";
 import { BudgetRing, ComposerModelControls } from "./ComposerModelControls";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
+import { GoalLimitControls } from "./GoalLimitControls";
 import { TerminalIcon } from "./Icons";
 import { PermissionModePopover } from "./PermissionModePopover";
 
 export interface ChatComposerProps {
+  readonly workspaceId?: string | null;
+  readonly draftStore?: GoalDraftStore;
+  readonly defaults?: SettingsDefaults | null;
   readonly workspaceName: string | null;
   readonly branch: string | null;
   readonly presets: readonly AgentOsPreset[];
@@ -74,43 +81,36 @@ function ComposerFooterStrip(props: {
 }
 
 export function ChatComposer(props: ChatComposerProps) {
-  const { activeGoal, presets, workspaceName, submitting } = props;
-  const defaultPreset = presets.find((p) => p.available) ?? presets[0] ?? null;
-  const [draft, setDraft] = useState("");
-  const [presetId, setPresetId] = useState(() => defaultPreset?.preset_id ?? "claude");
-  const [effort, setEffort] = useState(() => defaultPreset?.reasoning_effort ?? "high");
-  const [permMode, setPermMode] = useState<PermissionMode>("auto");
-  const [refDirs, setRefDirs] = useState<readonly string[]>([]);
-
-  const currentPreset = presets.find((p) => p.preset_id === presetId) ?? defaultPreset ?? null;
+  const { activeGoal, workspaceName, submitting } = props;
+  const editor = useGoalDraft({
+    ...props,
+    goalId: activeGoal?.goal_id,
+    defaults: activeGoal ? null : props.defaults,
+  });
+  const limits = parseGoalLimits(editor.limits);
+  const { draft, presets, presetId, currentPreset, effort, permMode, refDirs } = editor;
   const rootProc = props.processes.find((p) => p.kind === "root");
   const effectivePerm = activeGoal?.permission_mode ?? permMode;
   const effectiveIsolation = activeGoal?.isolation_mode ?? "worktree";
 
-  useEffect(() => {
-    if (defaultPreset && !presets.some((p) => p.preset_id === presetId)) {
-      setPresetId(defaultPreset.preset_id);
-      setEffort(defaultPreset.reasoning_effort ?? "high");
-    }
-  }, [defaultPreset, presetId, presets]);
-
+  const create = (text: string) =>
+    props.onCreateGoal({
+      title: text.split(/\r?\n/, 1)[0]?.slice(0, 60) || "新会话",
+      prompt: text,
+      preset_id: presetId,
+      model_name: currentPreset?.model_name ?? null,
+      reasoning_effort: effort,
+      permission_mode: permMode,
+      isolation_mode: "worktree",
+      reference_dirs: refDirs,
+      ...(limits.value && { usage_limits: limits.value }),
+    });
   const submit = async (): Promise<void> => {
     const text = draft.trim();
     if (!text || submitting || !workspaceName) return;
-    const title = text.split(/\r?\n/, 1)[0]?.slice(0, 60) || "新会话";
-    const res = activeGoal
-      ? await props.onSendMessage(text)
-      : await props.onCreateGoal({
-          title,
-          prompt: text,
-          preset_id: currentPreset?.preset_id ?? presetId,
-          model_name: currentPreset?.model_name ?? null,
-          reasoning_effort: effort,
-          permission_mode: permMode,
-          isolation_mode: "worktree",
-          reference_dirs: refDirs,
-        });
-    if (res !== null && res !== false) setDraft("");
+    if (!activeGoal && (limits.error || !editor.confirmPermission(workspaceName))) return;
+    const res = await (activeGoal ? props.onSendMessage(text) : create(text));
+    if (res !== null && res !== false) editor.reset();
   };
 
   return (
@@ -122,9 +122,9 @@ export function ChatComposer(props: ChatComposerProps) {
           placeholder={resolveComposerPlaceholder(workspaceName, Boolean(activeGoal))}
           value={draft}
           disabled={!workspaceName || submitting}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => editor.setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === "Enter" && !e.shiftKey && !isImeComposingKeyEvent(e)) {
               e.preventDefault();
               void submit();
             }
@@ -132,25 +132,33 @@ export function ChatComposer(props: ChatComposerProps) {
           className="w-full resize-none bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:opacity-50"
         />
 
+        {!activeGoal && (
+          <GoalLimitControls
+            fields={editor.limits}
+            onChange={editor.setLimits}
+            error={limits.error}
+            disabled={!workspaceName || submitting}
+          />
+        )}
         <div className="mt-1.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1">
             <ComposerPlusMenu
               skills={props.skills}
               referenceDirs={refDirs}
               disabled={!workspaceName}
-              onInsertToken={(tok) => setDraft((prev) => `${prev}${tok}`)}
-              onAddReferenceDir={(dir) =>
-                setRefDirs((prev) => (prev.includes(dir) ? prev : [...prev, dir]))
-              }
-              onRemoveReferenceDir={(dir) => setRefDirs((prev) => prev.filter((d) => d !== dir))}
+              onInsertToken={(tok) => editor.setText(draft + tok)}
+              onAddReferenceDir={(dir) => {
+                if (!refDirs.includes(dir)) editor.setDirs([...refDirs, dir]);
+              }}
+              onRemoveReferenceDir={(dir) => editor.setDirs(refDirs.filter((d) => d !== dir))}
             />
             <PermissionModePopover
               mode={effectivePerm}
               isolationMode={effectiveIsolation}
               disabled={!workspaceName}
               onChange={(nextMode) => {
-                setPermMode(nextMode);
                 if (activeGoal) void props.onUpdatePermission(nextMode);
+                else editor.setPermission(nextMode);
               }}
             />
           </div>
@@ -161,21 +169,19 @@ export function ChatComposer(props: ChatComposerProps) {
               activeGoal={activeGoal}
               selectedPresetId={presetId}
               currentPreset={currentPreset}
-              rootPresetId={rootProc?.preset_id}
+              rootPresetId={activeGoal ? rootProc?.preset_id : undefined}
               effort={effort}
-              onSelectPreset={(nextId) => {
-                setPresetId(nextId);
-                const m = presets.find((p) => p.preset_id === nextId);
-                if (m?.reasoning_effort) setEffort(m.reasoning_effort);
-              }}
+              onSelectPreset={editor.setPreset}
               onSelectEffort={(nextEffort) => {
-                setEffort(nextEffort);
                 if (activeGoal) void props.onUpdatePermission(effectivePerm, nextEffort);
+                else editor.setEffort(nextEffort);
               }}
             />
             <BudgetRing
               usage={props.rootUsage}
-              tokenLimit={activeGoal?.usage_limits.tokens ?? null}
+              tokenLimit={
+                activeGoal ? activeGoal.usage_limits.tokens : (limits.value?.tokens ?? null)
+              }
             />
             <button
               type="button"
@@ -191,7 +197,7 @@ export function ChatComposer(props: ChatComposerProps) {
             <button
               type="button"
               aria-label="发送消息"
-              disabled={!draft.trim() || !workspaceName || submitting}
+              disabled={!draft.trim() || !workspaceName || submitting || Boolean(limits.error)}
               onClick={() => void submit()}
               className="ui-transition flex h-7 w-7 items-center justify-center rounded-full bg-[var(--cta-primary-bg)] text-xs font-bold text-[var(--cta-primary-fg)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
             >

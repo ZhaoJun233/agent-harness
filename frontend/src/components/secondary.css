@@ -1,0 +1,123 @@
+.settings-stage.secondary-stage {
+  display: flex;
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.secondary-scroll {
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 18px clamp(12px, 3vw, 28px) 24px;
+}
+.secondary-stage .settings-head {
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.secondary-drawer {
+  width: min(100%, 332px);
+  padding: 14px;
+  border-left: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  overflow: auto;
+  font-size: 12px;
+}
+.secondary-drawer pre {
+  margin-top: 12px;
+  padding: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+.secondary-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0;
+}
+.secondary-table {
+  overflow-x: auto;
+}
+.secondary-table table {
+  width: 100%;
+  text-align: left;
+  font-size: 12px;
+  border-collapse: collapse;
+}
+.secondary-table :is(td, th) {
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--border-hairline);
+  overflow-wrap: anywhere;
+}
+.secondary-table th {
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.secondary-table tr[data-selected="true"] {
+  background: var(--bg-elevated);
+}
+.secondary-table tr[data-process] {
+  background: var(--bg-chrome);
+}
+.secondary-table .link {
+  padding: 2px 4px;
+  white-space: normal;
+  text-align: left;
+  color: var(--info-ink);
+  background: transparent;
+  border: 0;
+}
+.secondary-table .audit-id {
+  white-space: nowrap;
+}
+.secondary-stage .summary-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-block: 1px solid var(--border-hairline);
+  margin-block: 14px;
+}
+.summary-strip > div {
+  padding: 10px 12px;
+}
+.summary-strip > div + div {
+  border-left: 1px solid var(--border-hairline);
+}
+.secondary-stage .settings-head > div:first-child {
+  flex: 1 1 300px;
+}
+.summary-strip dt {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.summary-strip dd {
+  font-size: 15px;
+  margin-top: 3px;
+  font-weight: 600;
+}
+.secondary-table .amount {
+  min-width: 95px;
+  max-width: 220px;
+}
+.secondary-stage progress {
+  display: block;
+  width: min(100%, 100px);
+  height: 5px;
+  accent-color: var(--info-ink);
+}
+@media (max-width: 940px) {
+  .secondary-drawer {
+    position: absolute;
+    inset: 0 0 0 auto;
+  }
+  .secondary-stage .summary-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

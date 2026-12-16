@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type LockbayStateResult, useLockbayState } from "../src/hooks/useLockbayState";
 import type { WsEvent } from "../src/types/protocol";
+import { idleDiagnostics } from "./diagnosticsFixture";
 
 const mocks = vi.hoisted(() => ({
   tasks: vi.fn<() => Promise<never[]>>(),
@@ -70,6 +71,7 @@ function Probe() {
 beforeEach(async () => {
   vi.resetAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", async () => Response.json(idleDiagnostics));
   Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
   mocks.tasks.mockResolvedValue([]);
   mocks.socket.mockReturnValue({ dispose: () => {} });

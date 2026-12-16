@@ -1,6 +1,8 @@
 import type { AgentOsGoal, SkillSummary, StageMode } from "../types/agentOs";
 import { repoDisplayName, type WorkspaceSummary } from "../types/workspaces";
 
+import { type SecondaryRoute, secondaryPages } from "./useSecondaryRoute";
+
 export interface CommandPaletteItem {
   readonly id: string;
   readonly group: string;
@@ -23,6 +25,8 @@ export interface CommandBuilderInput {
   readonly onToggleInspector: () => void;
   readonly onCycleTheme: () => void;
   readonly onOpenManualReview: () => void;
+  readonly onOpenSettings?: () => void;
+  readonly onNavigate?: (page: SecondaryRoute) => void;
 }
 
 export function buildCommandPaletteItems(
@@ -86,6 +90,20 @@ export function buildCommandPaletteItems(
       run: input.onOpenManualReview,
     },
   ];
+  if (input.onOpenSettings)
+    core.push({
+      id: "settings:open",
+      group: "外观",
+      title: "打开设置",
+      shortcut: "Ctrl+,",
+      run: input.onOpenSettings,
+    });
+  const { onNavigate } = input;
+  if (onNavigate) {
+    for (const { id, label } of secondaryPages) {
+      core.push({ id: `${id}:open`, group: "导航", title: label, run: () => onNavigate(id) });
+    }
+  }
   const wsItems: CommandPaletteItem[] = input.workspaces.map((ws) => ({
     id: `ws:${ws.workspace_id}`,
     group: "工作区",
@@ -105,7 +123,7 @@ export function buildCommandPaletteItems(
     group: "共享 Skills",
     title: s.name,
     subtitle: `${s.id} · ${s.trigger_summary}`,
-    run: input.onOpenManualReview,
+    run: onNavigate ? () => onNavigate("skills-mcp") : input.onOpenManualReview,
   }));
   return [...core, ...goalItems, ...wsItems, ...skillItems];
 }

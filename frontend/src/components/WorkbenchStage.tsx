@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useAttachedProcessCli } from "../hooks/useAttachedProcessCli";
+import { createGoalDraftStore, type GoalDraftStore } from "../hooks/useGoalDraft";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
 import type { useLockbayActions } from "../hooks/useLockbayActions";
 import type { LockbayStateResult } from "../hooks/useLockbayState";
@@ -10,11 +12,10 @@ import type { useWorkspaceNavigation } from "../hooks/useWorkspaceNavigation";
 import type { StageMode } from "../types/agentOs";
 import type { AgentSlotState } from "../types/protocol";
 import { repoDisplayName } from "../types/workspaces";
-import { ApprovalDockBar } from "./ApprovalDockBar";
 import { ChatComposer } from "./ChatComposer";
+import { ChatStageDock } from "./ChatStageDock";
 import { ChatTimeline } from "./ChatTimeline";
 import { EmptyWorkbenchCanvas } from "./EmptyWorkbenchCanvas";
-import { ProcessTreePill } from "./ProcessTreePill";
 import { TerminalWorkspace } from "./TerminalWorkspace";
 
 export interface WorkbenchStageProps {
@@ -42,6 +43,7 @@ function resolveStageVisibility(stageMode: StageMode | undefined, terminalOpen: 
 
 function ChatStagePane(props: {
   readonly stageMode: StageMode;
+  readonly draftStore: GoalDraftStore;
   readonly state: LockbayStateResult;
   readonly actions: ReturnType<typeof useLockbayActions>;
   readonly theme: ThemePreferenceState;
@@ -49,7 +51,7 @@ function ChatStagePane(props: {
   readonly onOpenCli: (procId?: string) => void;
   readonly onInspectProcess?: (procId: string) => void;
 }) {
-  const { stageMode, state, actions, theme, ctrl, onOpenCli } = props;
+  const { stageMode, state, theme, ctrl, onOpenCli } = props;
   const { pane, goalSession, processTree } = ctrl;
   const workspaceName = state.workspace ? repoDisplayName(state.workspace.repo_root) : null;
   const rootProcId = goalSession?.activeGoal?.root_process_id ?? null;
@@ -62,10 +64,6 @@ function ChatStagePane(props: {
   });
   if (!goalSession) return null;
 
-  const inspectProc = (procId: string): void => {
-    props.onInspectProcess?.(procId);
-    pane.openInspectorSurface("log");
-  };
   const cls =
     stageMode === "split"
       ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-r border-[var(--border-hairline)]"
@@ -93,34 +91,13 @@ function ChatStagePane(props: {
         onCancelGoal={goalSession.cancelGoal}
         onOpenInspector={() => pane.openInspectorSurface("diff")}
         onDismissError={goalSession.dismissGoalError}
-        dockSlot={
-          processTree ? (
-            <>
-              <ProcessTreePill
-                processes={processTree.processes}
-                busyProcessIds={processTree.busyProcessIds}
-                onPause={processTree.pauseProcess}
-                onResume={processTree.resumeProcess}
-                onMessage={processTree.messageProcess}
-                onCancel={processTree.cancelProcess}
-                onAttachCli={onOpenCli}
-                onInspectProcess={inspectProc}
-              />
-              <ApprovalDockBar
-                approvals={state.approvals}
-                asks={processTree.asks}
-                busy={actions.hasActiveWorkspaceBusy}
-                onResolveApproval={(id, approved, allowSimilar) =>
-                  actions.resolveApproval(id, approved, allowSimilar)
-                }
-                onReplyAsk={processTree.replyAsk}
-                onViewInCli={onOpenCli}
-              />
-            </>
-          ) : undefined
-        }
+        dockSlot={<ChatStageDock {...props} />}
         composerSlot={
           <ChatComposer
+            key={JSON.stringify([state.activeWorkspaceId, goalSession.activeGoalId])}
+            workspaceId={state.activeWorkspaceId}
+            draftStore={props.draftStore}
+            defaults={ctrl.settings?.base}
             workspaceName={workspaceName}
             branch={state.workspace?.branch ?? null}
             presets={goalSession.agentOsPresets}
@@ -143,6 +120,7 @@ function ChatStagePane(props: {
 export function WorkbenchStage(props: WorkbenchStageProps) {
   const { stageMode, state, actions, prefs, theme, layout, ctrl, navigation, aliases } = props;
   const { pane } = ctrl;
+  const [draftStore] = useState(createGoalDraftStore);
   const terminalRenId =
     prefs.renameTarget?.surface === "terminal" ? prefs.renameTarget.agentId : null;
   const { showChat, showTerminal } = resolveStageVisibility(stageMode, layout.prefs.terminalOpen);
@@ -165,6 +143,7 @@ export function WorkbenchStage(props: WorkbenchStageProps) {
     <>
       {showChat && stageMode && (
         <ChatStagePane
+          draftStore={draftStore}
           stageMode={stageMode}
           state={state}
           actions={actions}

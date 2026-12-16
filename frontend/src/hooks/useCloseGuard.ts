@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AgentSlotState } from "../types/protocol";
 import type { ActiveWorkspaceWorkSummary } from "../types/workspaces";
+import type { useDaemonDiagnostics } from "./useDaemonDiagnostics";
 import type { BootPhase } from "./useHealthBootstrap";
 import { isSlotBusy } from "./useWorkbenchLayout";
 
@@ -116,14 +117,19 @@ export async function runForceCloseFlow(deps: ForceCloseDeps): Promise<boolean> 
 export function useCloseGuard(
   hasActiveWork: boolean,
   onForceStop: () => Promise<void>,
-  onError?: (err: unknown) => void,
-  activeWorkspaces: readonly ActiveWorkspaceWorkSummary[] = [],
-  dirtyTabCount = 0,
+  onError: (err: unknown) => void,
+  activeWorkspaces: readonly ActiveWorkspaceWorkSummary[],
+  {
+    dirtyTabCount,
+    diagnostics,
+  }: { dirtyTabCount: number; diagnostics: ReturnType<typeof useDaemonDiagnostics> },
 ): CloseGuardState {
+  const refreshRef = useRef(diagnostics.refresh);
+  refreshRef.current = diagnostics.refresh;
   const safeDirtyCount = Math.max(0, Math.trunc(dirtyTabCount));
-  const hasPendingGuard = hasActiveWork || safeDirtyCount > 0;
+  const hasPendingGuard = hasActiveWork || diagnostics.uncertain || safeDirtyCount > 0;
   const activeRef = useRef(hasActiveWork);
-  activeRef.current = hasActiveWork;
+  activeRef.current = hasActiveWork || diagnostics.uncertain;
   const dirtyRef = useRef(safeDirtyCount);
   dirtyRef.current = safeDirtyCount;
   const forceStopRef = useRef(onForceStop);
@@ -155,19 +161,13 @@ export function useCloseGuard(
     let unlisten: (() => void) | null = null;
     void import("@tauri-apps/api/window")
       .then(({ getCurrentWindow }) =>
-        getCurrentWindow().onCloseRequested((event) => {
-          if (
-            !shouldInterceptCloseRequest(
-              disposed,
-              activeRef.current,
-              forceClosingRef.current,
-              dirtyRef.current,
-            )
-          ) {
-            return;
+        getCurrentWindow().onCloseRequested(async (event) => {
+          const pending = await refreshRef.current();
+          if (disposed) return event.preventDefault();
+          if (pending || activeRef.current || dirtyRef.current > 0 || forceClosingRef.current) {
+            event.preventDefault();
+            setCloseConfirmOpen(true);
           }
-          event.preventDefault();
-          setCloseConfirmOpen(true);
         }),
       )
       .then((fn) => {

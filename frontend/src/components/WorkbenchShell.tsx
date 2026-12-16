@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { resolveStartAllSlotIds } from "../hooks/terminalSplitLayout";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
 import type { useLockbayActions } from "../hooks/useLockbayActions";
 import type { LockbayStateResult } from "../hooks/useLockbayState";
@@ -11,9 +10,10 @@ import { useWorkspaceNavigation } from "../hooks/useWorkspaceNavigation";
 import type { DiffDrawerTarget } from "../hooks/useWorktreeDiff";
 import type { AgentSlotState } from "../types/protocol";
 import { CommandPalette } from "./CommandPalette";
-import { Toolbar } from "./Toolbar";
+import { SecondaryShell } from "./SecondaryShell";
 import { WorkbenchMainArea } from "./WorkbenchMainArea";
 import { WorkbenchModals } from "./WorkbenchModals";
+import { WorkbenchToolbar } from "./WorkbenchToolbar";
 import { useWorkspaceClosePrompt } from "./WorkspaceClosePrompt";
 
 export interface WorkbenchShellProps {
@@ -35,7 +35,6 @@ export interface WorkbenchShellProps {
 
 export function WorkbenchShell(props: WorkbenchShellProps) {
   const { state, actions, prefs, theme, layout, aliases, visibleSlots } = props;
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const [inspectedProcessId, setInspectedProcessId] = useState<string | null>(null);
 
   const approvalAgent = state.approvals[0]?.agent_id;
@@ -69,9 +68,8 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
     onSetAlias: props.onSetAlias,
   });
 
-  useEffect(() => {
-    if (ctrl.commandPaletteSeq > 0) setPaletteOpen((v) => !v);
-  }, [ctrl.commandPaletteSeq]);
+  const { route } = ctrl;
+  const blocked = ctrl.hasSecurityModal || route.paletteOpen;
 
   const activeWsId = state.activeWorkspaceId;
   const activeGoalId = ctrl.goalSession.activeGoalId;
@@ -110,105 +108,94 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      <Toolbar
-        workspace={state.workspace}
-        workspaces={ctrl.workspaceSummaries}
-        recentWorkspaces={state.recentWorkspaces}
-        backgroundApprovals={state.backgroundApprovals}
-        presets={state.presets}
-        selectedPreset={prefs.selectedPreset}
-        selectedPresetAvailable={ctrl.selectedPresetAvailable}
-        customCmd={prefs.customCmd}
-        paneCount={props.effectivePaneCount}
-        minPaneCount={props.minPaneCount}
-        activeSlotCount={ctrl.activeSlotCount}
-        autoFix={ctrl.effectiveAutoFix}
-        orchestratorRunning={state.orchestratorRunning}
-        hasActiveWork={state.hasActiveWork}
-        wsStatus={state.wsStatus}
-        hasAnyBusy={actions.hasActiveWorkspaceBusy}
-        openingWorkspace={actions.isBusy("open-workspace")}
-        stoppingOrchestrator={actions.isScopedBusy("orchestrator-stop")}
-        sidebarOpen={ctrl.effectiveSidebarOpen}
-        terminalOpen={layout.prefs.terminalOpen}
-        rightPanelOpen={layout.prefs.rightPanelOpen}
-        stageMode={ctrl.stageMode}
-        theme={theme}
-        onSelectStageMode={ctrl.selectStageMode}
-        onResetLayout={ctrl.pane.resetLayout}
-        onToggleSidebar={ctrl.toggleSidebar}
-        onToggleTerminal={ctrl.toggleTerminal}
-        onToggleRightPanel={ctrl.toggleRightPanel}
-        onSelectPreset={prefs.selectPreset}
-        onCustomCmdChange={prefs.setCustomCmd}
-        onPaneCountChange={(next) => {
-          navigation.cancel();
-          const bounded = Math.max(next, props.minPaneCount);
-          prefs.setPaneCount(bounded);
-          ctrl.pane.setRepoPaneCount(state.workspace?.repo_root ?? null, bounded);
-        }}
-        onAutoFixChange={prefs.setAutoFix}
-        onFocusWorkspace={(wsId) => navigation.navigate(wsId)}
-        onFocusApproval={(wsId) => {
-          ctrl.pane.openTerminalCanvas();
-          navigation.navigate(wsId, "approval");
-        }}
-        onOpenWorkspace={(root) => void openWorkspace(root)}
-        onOpenPicker={() => prefs.setPickerOpen(true)}
-        onStartAll={() =>
-          void actions.startOrchestrator(
-            resolveStartAllSlotIds(openSlotIds),
-            prefs.selectedPreset,
-            prefs.customCmd,
-            ctrl.effectiveAutoFix,
-          )
-        }
-        onStopAll={() => void actions.stopOrchestrator()}
-      />
+    <>
+      <div
+        data-workbench-surface="true"
+        hidden={route.covered}
+        inert={route.covered || blocked}
+        className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+      >
+        <WorkbenchToolbar
+          {...props}
+          ctrl={ctrl}
+          navigation={navigation}
+          openSlotIds={openSlotIds}
+          openWorkspace={openWorkspace}
+        />
 
-      <WorkbenchMainArea
-        state={state}
-        actions={actions}
-        prefs={prefs}
-        theme={theme}
-        layout={layout}
-        ctrl={ctrl}
-        navigation={navigation}
-        aliases={aliases}
-        aliasesByRepo={props.aliasesByRepo}
-        visibleSlots={visibleSlots}
-        openSlotIds={openSlotIds}
-        diffTarget={props.diffTarget}
-        stageMode={ctrl.stageMode}
-        inspectedProcessId={inspectedProcessId}
-        onInspectProcess={inspectProcess}
-        onClearAlias={props.onClearAlias}
-        onOpenWorkspace={openWorkspace}
-        onRequestCloseWorkspace={close.request}
-      />
-
+        <WorkbenchMainArea
+          state={state}
+          actions={actions}
+          prefs={prefs}
+          theme={theme}
+          layout={layout}
+          ctrl={ctrl}
+          navigation={navigation}
+          aliases={aliases}
+          aliasesByRepo={props.aliasesByRepo}
+          visibleSlots={visibleSlots}
+          openSlotIds={openSlotIds}
+          diffTarget={props.diffTarget}
+          stageMode={ctrl.stageMode}
+          inspectedProcessId={inspectedProcessId}
+          onInspectProcess={inspectProcess}
+          onClearAlias={props.onClearAlias}
+          onOpenWorkspace={openWorkspace}
+          onRequestCloseWorkspace={close.request}
+        />
+      </div>
+      {route.covered && (
+        <SecondaryShell
+          key={route.page}
+          ctrl={ctrl}
+          state={state}
+          theme={theme}
+          layout={layout}
+          inert={blocked}
+          onWorkspace={(id) => navigation.navigate(id)}
+          onPickWorkspace={() => {
+            route.back();
+            prefs.setPickerOpen(true);
+          }}
+        />
+      )}
       <CommandPalette
-        open={paletteOpen}
+        open={route.paletteOpen && !ctrl.hasSecurityModal}
+        onOpenSettings={() => route.go("settings")}
+        onNavigate={route.go}
         workspaces={ctrl.workspaceSummaries}
         goals={ctrl.goalSession.goals}
         skills={ctrl.goalSession.skills}
-        onClose={() => setPaletteOpen(false)}
-        onFocusWorkspace={(wsId) => navigation.navigate(wsId)}
+        onClose={route.closePalette}
+        onFocusWorkspace={(wsId) => {
+          route.back();
+          navigation.navigate(wsId);
+        }}
         onSelectGoal={(goalId) => {
+          route.back();
           ctrl.goalSession.selectGoal(goalId);
           if (ctrl.stageMode === "cli") ctrl.selectStageMode("chat");
         }}
         onNewGoal={() => {
+          route.back();
           ctrl.goalSession.startNewChat();
           if (ctrl.stageMode === "cli") ctrl.selectStageMode("chat");
         }}
         onSelectStageMode={ctrl.selectStageMode}
-        onFocusApproval={ctrl.focusApproval}
-        onToggleSidebar={ctrl.toggleSidebar}
-        onToggleInspector={ctrl.toggleRightPanel}
+        onFocusApproval={route.focusApproval}
+        onToggleSidebar={() => {
+          route.back();
+          ctrl.toggleSidebar();
+        }}
+        onToggleInspector={() => {
+          route.back();
+          ctrl.toggleRightPanel();
+        }}
         onCycleTheme={theme.cycleTheme}
-        onOpenManualReview={openManualReview}
+        onOpenManualReview={() => {
+          route.back();
+          openManualReview();
+        }}
       />
 
       <WorkbenchModals
@@ -221,13 +208,13 @@ export function WorkbenchShell(props: WorkbenchShellProps) {
             : undefined
         }
         approvalSlotVisible={visibleSlots.some((s) => s.agent_id === approvalAgent)}
-        suppressApprovalModal={ctrl.stageMode !== "cli"}
+        suppressApprovalModal={route.covered || ctrl.stageMode !== "cli"}
         state={state}
         actions={{ ...actions, openWorkspace }}
         prefs={prefs}
         aliases={aliases}
       />
       {close.dialog}
-    </div>
+    </>
   );
 }

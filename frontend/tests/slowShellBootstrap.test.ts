@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type LockbayStateResult, useLockbayState } from "../src/hooks/useLockbayState";
 
+import { idleDiagnostics } from "./diagnosticsFixture";
+
 const listeners = new Map<string, (event: { payload: string }) => void>();
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (name: string, handler: (event: { payload: string }) => void) => {
@@ -26,6 +28,7 @@ const responses: Record<string, unknown> = {
     parent_pid: null,
   },
   "/api/auth/ws-ticket": { ticket: "once", expires_in_secs: 30 },
+  "/api/diagnostics": idleDiagnostics,
   "/api/presets": [],
   "/api/workspaces": {
     revision: 1,
@@ -94,6 +97,7 @@ it("waits through polling and manual retry, then immediately uses the late shell
   const requests = fetchMock.mock.calls.filter(([url]) => !String(url).endsWith("/api/health"));
   expect(requests.map(([url]) => new URL(String(url)).pathname).sort()).toEqual([
     "/api/auth/ws-ticket",
+    "/api/diagnostics",
     "/api/presets",
     "/api/workspaces",
   ]);

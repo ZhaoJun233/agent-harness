@@ -67,6 +67,9 @@ export function WorkbenchMainArea(props: WorkbenchMainAreaProps) {
       {stageMode !== undefined && (
         <AppRail
           open={ctrl.railOpen ?? true}
+          page={ctrl.route?.page}
+          onNavigate={ctrl.route?.go}
+          onToggleSettings={ctrl.route?.toggleSettings}
           stageMode={stageMode}
           sidebarOpen={pane.effectiveSidebarOpen}
           rightPanelOpen={layout.prefs.rightPanelOpen}

@@ -1,8 +1,10 @@
+import type { useDaemonDiagnostics } from "../hooks/useDaemonDiagnostics";
 import type { ActiveWorkspaceWorkSummary } from "../types/workspaces";
 
 interface CloseConfirmModalProps {
   readonly open: boolean;
   readonly busy: boolean;
+  readonly diagnostics?: ReturnType<typeof useDaemonDiagnostics>;
   readonly activeWorkspaces?: readonly ActiveWorkspaceWorkSummary[];
   readonly dirtyTabCount?: number;
   readonly onCancel: () => void;
@@ -40,6 +42,7 @@ function resolveCloseModalCopy(hasActiveWork: boolean, dirtyTabCount: number) {
 export function CloseConfirmModal({
   open,
   busy,
+  diagnostics,
   activeWorkspaces = [],
   dirtyTabCount = 0,
   onCancel,
@@ -51,13 +54,21 @@ export function CloseConfirmModal({
   const totalAgents = activeWorkspaces.reduce((sum, item) => sum + item.activeAgents, 0);
   const hasActiveWork = activeWorkspaces.length > 0;
   const hasDirtyTabs = dirtyTabCount > 0;
-  const { heading, description, windowOnlyLabel, confirmLabel } = resolveCloseModalCopy(
-    hasActiveWork,
-    dirtyTabCount,
-  );
+  const kernel = diagnostics?.active || diagnostics?.uncertain;
+  const { heading, description, windowOnlyLabel, confirmLabel } = kernel
+    ? {
+        heading: "关闭前请确认跨工作区任务",
+        description: diagnostics.uncertain
+          ? "无法确认当前活跃任务。退出可能会中断其他工作区的任务。"
+          : `所有工作区共有 ${diagnostics.snapshot?.active_goals_count} 个活跃 Goal、${diagnostics.snapshot?.active_processes_count} 个活跃进程。退出可能会中断任务。`,
+        windowOnlyLabel: "仅关闭桌面窗口（后台运行）",
+        confirmLabel: "确认退出",
+      }
+    : resolveCloseModalCopy(hasActiveWork, dirtyTabCount);
 
   return (
     <div
+      data-security-modal="true"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
       style={{ backgroundColor: "var(--overlay-scrim)" }}
     >

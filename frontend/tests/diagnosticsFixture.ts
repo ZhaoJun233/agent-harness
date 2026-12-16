@@ -1,0 +1,16 @@
+export const idleDiagnostics = {
+  listen_address: "127.0.0.1:18420",
+  memory_enabled: false,
+  memory_max_bytes: null,
+  startup_worktree_ttl_ms: 86400000,
+  effective_worktree_ttl_ms: 0,
+  logs_dir: "C:\\private\\logs",
+  log_filename_pattern: "lockbayd.YYYY-MM-DD.log",
+  log_level: "info",
+  log_format: "json",
+  log_retention: 7,
+  crash_log: "C:\\private\\logs\\crash.log",
+  cli_crash_log: "C:\\private\\logs\\cli-crash.log",
+  active_goals_count: 0,
+  active_processes_count: 0,
+};

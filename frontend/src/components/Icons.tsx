@@ -27,6 +27,13 @@ function Svg({
   );
 }
 
+export const SettingsIcon = ({ className }: IconProps) => (
+  <Svg className={className}>
+    <circle cx="12" cy="12" r="3" />
+    <path d="m10 2-.6 2.6-2.2 1.3-2.5-.8-2 3.5 1.9 1.8v3.2l-1.9 1.8 2 3.5 2.5-.8 2.2 1.3L10 22h4l.6-2.6 2.2-1.3 2.5.8 2-3.5-1.9-1.8v-3.2l1.9-1.8-2-3.5-2.5.8-2.2-1.3L14 2Z" />
+  </Svg>
+);
+
 export const SunIcon = ({ className }: IconProps) => (
   <Svg className={className}>
     <circle cx="12" cy="12" r="4" />

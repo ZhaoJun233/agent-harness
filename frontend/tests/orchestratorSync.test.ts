@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type LockbayStateResult, useLockbayState } from "../src/hooks/useLockbayState";
 import type { AgentSlotState, WsEvent } from "../src/types/protocol";
+import { idleDiagnostics } from "./diagnosticsFixture";
 
 const mocks = vi.hoisted(() => ({
   getAgents: vi.fn(),
@@ -89,6 +90,7 @@ describe("orchestratorSync (D3)", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-28T08:00:00Z"));
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("fetch", async () => Response.json(idleDiagnostics));
     mocks.getAgents.mockResolvedValue({
       agents: [makeSlot("agent-1", "IDLE")],
       orchestrator_running: false,

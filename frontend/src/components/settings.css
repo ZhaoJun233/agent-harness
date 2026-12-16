@@ -1,0 +1,219 @@
+.settings-page {
+  --text-muted: #9a938c;
+  --ok-ink: #6ee7b7;
+  --info-ink: #7dd3fc;
+  --warning-ink: #fcd34d;
+  --error-ink: #fca5a5;
+  display: flex;
+  height: 100vh;
+  flex-direction: column;
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+[data-theme="light"] .settings-page {
+  --text-muted: #57524c;
+  --ok-ink: #047857;
+  --info-ink: #0369a1;
+  --warning-ink: #92400e;
+  --error-ink: #b91c1c;
+}
+.settings-nav {
+  display: flex;
+  width: 210px;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding: 16px 10px 10px 8px;
+  overflow: auto;
+}
+.settings-nav button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  text-align: left;
+  color: var(--text-secondary);
+}
+.settings-stage {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--bg-canvas);
+  padding: 18px clamp(12px, 3vw, 28px) 24px;
+  overflow-wrap: anywhere;
+}
+.settings-page p,
+.settings-stage small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+.setting-row,
+.settings-head,
+.settings-stage h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.settings-head {
+  align-items: flex-start;
+  padding: 0 0 12px;
+}
+.settings-stage h2 {
+  margin-top: 12px;
+  font-weight: 600;
+  padding-bottom: 6px;
+}
+.settings-stage h1:focus {
+  outline: none;
+}
+.settings-actions,
+.segments {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  text-align: right;
+}
+.settings-actions {
+  max-width: 45%;
+}
+.settings-stage :is(button, input, select),
+.settings-page kbd,
+.segments {
+  padding: 4px 9px;
+  min-height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.settings-stage input::placeholder {
+  color: var(--text-muted);
+}
+.settings-page kbd,
+.settings-stage code {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.settings-page kbd {
+  min-height: 0;
+  padding: 2px 6px;
+}
+.settings-stage button {
+  white-space: nowrap;
+}
+.settings-page button:not(:disabled) {
+  cursor: pointer;
+}
+.settings-stage button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.settings-stage button.primary,
+.settings-stage button.primary:hover:not(:disabled) {
+  background: var(--cta-primary-bg);
+  color: var(--cta-primary-fg);
+}
+.settings-stage button.primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.settings-stage .segments {
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg-chrome);
+  border-color: var(--border-hairline);
+  flex-shrink: 0;
+}
+.settings-stage .segments button {
+  background: transparent;
+  border: none;
+  min-height: 23px;
+  padding: 2px 8px;
+  color: var(--text-muted);
+}
+.settings-nav button:is([aria-current], :hover),
+.settings-stage button:hover:not(:disabled),
+.settings-stage .segments [aria-pressed="true"] {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+.settings-stage [role="switch"] {
+  width: 34px;
+  min-height: 19px;
+  padding: 2px;
+  border: none;
+  border-radius: 999px;
+  background: var(--border-subtle);
+}
+.settings-stage [role="switch"]::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg-card);
+}
+.settings-stage button[aria-checked="true"],
+.settings-stage button[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--ok-ink);
+}
+.settings-stage [aria-checked="true"]::before {
+  transform: translateX(16px);
+}
+.settings-stage .badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  white-space: nowrap;
+  font-size: 11px;
+}
+.settings-stage .badge.ok {
+  color: var(--ok-ink);
+  background: var(--diff-add-bg);
+}
+.settings-stage .badge.info {
+  color: var(--info-ink);
+  background: color-mix(in srgb, var(--info-ink) 6%, var(--bg-card));
+}
+.settings-page .warning,
+.settings-stage p.warning,
+.settings-stage .badge.warning {
+  color: var(--warning-ink);
+}
+.settings-stage [role="alert"],
+.settings-stage .badge.danger {
+  color: var(--error-ink);
+}
+@media (max-width: 940px) {
+  .setting-row,
+  .settings-head {
+    flex-wrap: wrap;
+  }
+  .settings-actions {
+    max-width: 100%;
+  }
+}
+@media (max-width: 740px) {
+  .settings-nav {
+    width: 52px;
+  }
+  .settings-nav :is(h2, span, p) {
+    display: none;
+  }
+}

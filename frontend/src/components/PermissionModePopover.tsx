@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useEscapeLayer } from "../hooks/useKeymap";
 import type { IsolationMode, PermissionMode } from "../types/agentOs";
 
 export interface PermissionModePopoverProps {
@@ -8,7 +9,7 @@ export interface PermissionModePopoverProps {
   readonly onChange: (mode: PermissionMode) => void;
 }
 
-const MODE_OPTIONS: ReadonlyArray<{
+export const MODE_OPTIONS: ReadonlyArray<{
   readonly id: PermissionMode;
   readonly label: string;
   readonly desc: string;
@@ -46,20 +47,14 @@ export function PermissionModePopover(props: PermissionModePopoverProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const current = MODE_OPTIONS.find((item) => item.id === props.mode) ?? MODE_OPTIONS[2];
 
+  useEscapeLayer(open, () => setOpen(false), rootRef);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent): void => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setOpen(false);
-    };
     window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("mousedown", onDown);
   }, [open]);
 
   return (

@@ -1,9 +1,20 @@
+import { type SecondaryRoute, secondaryPages } from "../hooks/useSecondaryRoute";
 import type { StageMode } from "../types/agentOs";
-import { MoonIcon, PanelIcon, SplitHorizontalIcon, SunIcon, TerminalIcon } from "./Icons";
+import {
+  MoonIcon,
+  PanelIcon,
+  SettingsIcon,
+  SplitHorizontalIcon,
+  SunIcon,
+  TerminalIcon,
+} from "./Icons";
 
 export interface AppRailProps {
   readonly open: boolean;
-  readonly stageMode: StageMode;
+  readonly stageMode?: StageMode;
+  readonly page?: SecondaryRoute;
+  readonly onToggleSettings?: () => void;
+  readonly onNavigate?: (page: SecondaryRoute) => void;
   readonly sidebarOpen: boolean;
   readonly rightPanelOpen: boolean;
   readonly resolvedTheme: "dark" | "light";
@@ -13,6 +24,12 @@ export interface AppRailProps {
   readonly onCycleTheme: () => void;
   readonly onToggleRail: () => void;
 }
+
+const railPaths = {
+  "skills-mcp": "M12 2 2 7l10 5 10-5Z M2 12l10 5 10-5M2 17l10 5 10-5",
+  "usage-budgets": "M5 20v-6m7 6V4m7 16V9",
+  "worktrees-audit": "M12 2 3 6v6c0 5 9 10 9 10s9-5 9-10V6ZM8 12l3 3 5-6",
+};
 
 function ChatBubbleIcon() {
   return (
@@ -106,21 +123,56 @@ export function AppRail(props: AppRailProps) {
           <SplitHorizontalIcon className="h-4 w-4" />
         </RailButton>
 
-        <RailButton
-          label="切换侧栏 (Ctrl+B)"
-          active={props.sidebarOpen}
-          onClick={props.onToggleSidebar}
-        >
-          <PanelIcon className="h-3.5 w-3.5" />
-        </RailButton>
+        {props.stageMode && (
+          <>
+            <RailButton
+              label="切换侧栏 (Ctrl+B)"
+              active={props.sidebarOpen}
+              onClick={props.onToggleSidebar}
+            >
+              <PanelIcon className="h-3.5 w-3.5" />
+            </RailButton>
 
-        <RailButton
-          label="右侧检视器 (Ctrl+])"
-          active={props.rightPanelOpen}
-          onClick={props.onToggleRightPanel}
-        >
-          <PanelIcon className="h-3.5 w-3.5 rotate-180" />
-        </RailButton>
+            <RailButton
+              label="右侧检视器 (Ctrl+])"
+              active={props.rightPanelOpen}
+              onClick={props.onToggleRightPanel}
+            >
+              <PanelIcon className="h-3.5 w-3.5 rotate-180" />
+            </RailButton>
+          </>
+        )}
+        {props.onNavigate && (
+          <>
+            <span className="my-1 h-px w-5 bg-[var(--border-hairline)]" />
+            {secondaryPages.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                data-route={id}
+                aria-label={label}
+                title={label}
+                aria-current={props.page === id ? "page" : undefined}
+                onClick={() => props.onNavigate?.(id)}
+                className="ui-transition relative flex size-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] aria-[current=page]:bg-[var(--bg-elevated)] aria-[current=page]:text-[var(--text-primary)] aria-[current=page]:before:absolute aria-[current=page]:before:-left-1.5 aria-[current=page]:before:h-4 aria-[current=page]:before:w-0.5 aria-[current=page]:before:bg-current"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d={railPaths[id]} />
+                </svg>
+              </button>
+            ))}
+          </>
+        )}
       </div>
 
       <div className="flex flex-col items-center gap-1">
@@ -132,6 +184,19 @@ export function AppRail(props: AppRailProps) {
           )}
         </RailButton>
 
+        {props.onToggleSettings && (
+          <button
+            type="button"
+            data-route="settings"
+            title="设置 (Ctrl+,)"
+            aria-label="设置"
+            aria-current={props.page === "settings" ? "page" : undefined}
+            onClick={props.onToggleSettings}
+            className="ui-transition relative flex size-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] aria-[current=page]:bg-[var(--bg-elevated)] aria-[current=page]:text-[var(--text-primary)] aria-[current=page]:before:absolute aria-[current=page]:before:-left-1.5 aria-[current=page]:before:h-4 aria-[current=page]:before:w-0.5 aria-[current=page]:before:bg-current"
+          >
+            <SettingsIcon className="size-4" />
+          </button>
+        )}
         <button
           type="button"
           title="收起导航轨"
