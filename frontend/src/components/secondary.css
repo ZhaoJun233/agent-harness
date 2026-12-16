@@ -110,7 +110,28 @@
   display: block;
   width: min(100%, 100px);
   height: 5px;
-  accent-color: var(--info-ink);
+  -webkit-appearance: none;
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background-color: var(--border-subtle);
+}
+.secondary-stage progress::-webkit-progress-bar {
+  background-color: var(--border-subtle);
+  border-radius: inherit;
+}
+.secondary-stage progress::-webkit-progress-value {
+  background-color: var(--info-ink);
+}
+.secondary-stage progress::-moz-progress-bar {
+  background-color: var(--info-ink);
+}
+.secondary-stage progress[data-exhausted="true"]::-webkit-progress-value {
+  background-color: var(--state-danger);
+}
+.secondary-stage progress[data-exhausted="true"]::-moz-progress-bar {
+  background-color: var(--state-danger);
 }
 @media (max-width: 940px) {
   .secondary-drawer {

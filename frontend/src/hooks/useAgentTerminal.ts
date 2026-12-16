@@ -3,7 +3,7 @@ import { type ITheme, Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createTerminalSocket, type TerminalSocketHandle } from "../services/wsClient";
 import type { WsConnectionState } from "../types/protocol";
-import { WARM_DARK_XTERM_THEME } from "../types/terminalThemes";
+import { WARM_DARK_XTERM_THEME, WARM_LIGHT_XTERM_THEME } from "../types/terminalThemes";
 import { makeTerminalKey } from "../types/workspaces";
 import {
   attachSmartKeyHandler,
@@ -25,6 +25,10 @@ export interface UseAgentTerminalOptions {
     terminalKey: string,
     writer: ((text: string) => void) | null,
   ) => void;
+}
+
+function minimumContrast(theme: ITheme): number {
+  return theme.background === WARM_LIGHT_XTERM_THEME.background ? 4.5 : 1;
 }
 
 export function useAgentTerminal(options: UseAgentTerminalOptions) {
@@ -69,6 +73,7 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
       fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
       scrollback: 5000,
       theme: initialThemeRef.current,
+      minimumContrastRatio: minimumContrast(initialThemeRef.current),
     });
     let disposed = false;
     const fitAddon = new FitAddon();
@@ -142,6 +147,7 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
     const term = termRef.current;
     if (!term) return;
     term.options.theme = xtermTheme;
+    term.options.minimumContrastRatio = minimumContrast(xtermTheme);
     term.options.fontSize = fontSize;
     fitAndSendRef.current?.(true);
   }, [fontSize, xtermTheme]);

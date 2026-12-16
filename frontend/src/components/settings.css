@@ -21,6 +21,7 @@
 }
 .settings-nav {
   display: flex;
+  align-self: stretch;
   width: 210px;
   flex-shrink: 0;
   flex-direction: column;
@@ -53,6 +54,9 @@
   font-weight: 400;
   color: var(--text-muted);
   margin-top: 3px;
+}
+.settings-nav > p {
+  margin-top: auto;
 }
 .setting-row,
 .settings-head,

@@ -33,6 +33,7 @@ function Limit({
       <p>限额 {currency ? formatMinor(currency, maximum) : maximum}</p>
       {percent !== null && (
         <progress
+          data-exhausted={percent >= 100n}
           aria-label={currency ? `${currency} 限额进度` : "Token 限额进度"}
           max={100}
           value={String(percent > 100n ? 100n : percent)}

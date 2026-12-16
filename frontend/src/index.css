@@ -28,7 +28,7 @@
   --border-subtle: #38332e;
   --text-primary: #fafaf9;
   --text-secondary: #b5afa9;
-  --text-muted: #8a837c;
+  --text-muted: #9a938c;
   --cta-primary-bg: #fafaf9;
   --cta-primary-fg: #0c0a09;
   --state-running: #38bdf8;
@@ -73,7 +73,7 @@
   --state-completed: #059669;
   --state-warning: #d97706;
   --state-verifying: #4f46e5;
-  --state-danger: #dc2626;
+  --state-danger: #b21b1b;
   --cta-danger-bg: #fef2f2;
   --diff-add-bg: rgba(5, 150, 105, 0.1);
   --diff-del-bg: rgba(220, 38, 38, 0.1);
