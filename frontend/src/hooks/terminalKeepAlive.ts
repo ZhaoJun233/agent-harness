@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { AgentSlotState } from "../types/protocol";
 import { makeBusyKey, makeTerminalKey, type WorkspaceSlice } from "../types/workspaces";
 import { isSlotBusy } from "./useWorkbenchLayout";
@@ -40,7 +41,7 @@ function collectBusyWorkspaceKeys(
   }
 }
 
-export function reconcileMountedTerminalKeys(
+function reconcileMountedTerminalKeys(
   prevKeys: readonly string[],
   openWorkspaceIds: readonly string[],
   activeWorkspaceId: string | null,
@@ -81,7 +82,7 @@ export function resolveEntryAliases(
   return repo && Object.hasOwn(aliasesByRepo, repo) ? (aliasesByRepo[repo] ?? {}) : {};
 }
 
-export function sameTerminalKeyList(a: readonly string[], b: readonly string[]): boolean {
+function sameTerminalKeyList(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
     if (a[i] !== b[i]) return false;
@@ -89,7 +90,7 @@ export function sameTerminalKeyList(a: readonly string[], b: readonly string[]):
   return true;
 }
 
-export function resolveMountedEntries(
+function resolveMountedEntries(
   keys: readonly string[],
   activeWorkspaceId: string | null,
   activeSlots: readonly AgentSlotState[],
@@ -106,4 +107,52 @@ export function resolveMountedEntries(
       slot: fromActive ?? fromSlice ?? idleFallbackSlot(agentId),
     };
   });
+}
+
+export function useTerminalResidents(
+  workspaceOrder: readonly string[],
+  activeWorkspaceId: string | null,
+  slots: readonly AgentSlotState[],
+  workspacesById: Readonly<Record<string, WorkspaceSlice>>,
+  terminalOpen: boolean,
+) {
+  const [closed, setClosed] = useState<readonly string[]>([]);
+  const [mountedKeys, setMountedKeys] = useState<readonly string[]>(() =>
+    reconcileMountedTerminalKeys([], workspaceOrder, activeWorkspaceId, slots, workspacesById),
+  );
+
+  // The last slot stays in layout preferences when the terminal canvas closes.
+  // Suppress killed keys (including busy snapshots) until explicitly reopened.
+  const reopened = new Set(
+    terminalOpen && activeWorkspaceId
+      ? slots.map((slot) => makeTerminalKey(activeWorkspaceId, slot.agent_id))
+      : [],
+  );
+  const excluded = closed.filter(
+    (key) =>
+      !reopened.has(key) &&
+      (parseTerminalKey(key).workspaceId === activeWorkspaceId ||
+        workspaceOrder.includes(parseTerminalKey(key).workspaceId)),
+  );
+  useEffect(() => {
+    if (excluded.length !== closed.length) setClosed(excluded);
+  }, [closed, excluded]);
+  const effectiveKeys = reconcileMountedTerminalKeys(
+    mountedKeys,
+    workspaceOrder,
+    activeWorkspaceId,
+    slots,
+    workspacesById,
+  ).filter((key) => !excluded.includes(key));
+  useEffect(() => {
+    if (!sameTerminalKeyList(mountedKeys, effectiveKeys)) setMountedKeys(effectiveKeys);
+  }, [effectiveKeys, mountedKeys]);
+
+  return {
+    entries: resolveMountedEntries(effectiveKeys, activeWorkspaceId, slots, workspacesById),
+    release(agentId: string) {
+      if (activeWorkspaceId)
+        setClosed((prev) => [...prev, makeTerminalKey(activeWorkspaceId, agentId)]);
+    },
+  };
 }

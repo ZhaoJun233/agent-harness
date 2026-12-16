@@ -474,6 +474,53 @@ describe("Phase 2 terminal slot toggle, internal split resize, and keep-alive", 
     expect(findBtn(container, "新增终端槽位")?.disabled).toBe(true);
   });
 
+  it.each(["A9b", "A9c"])(
+    "%s disposes only the killed terminal, even when it was the last slot",
+    async (scenario) => {
+      vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
+      const box: HarnessBox = {
+        layout: null,
+        openSlotIds: [],
+        addSlot: vi.fn(),
+        hideSlot: vi.fn(),
+      };
+      const onKill = vi.fn();
+      const render = (running: boolean) =>
+        act(async () =>
+          root.render(
+            <Phase2WorkspaceHarness
+              wsId="ws-a"
+              repoRoot="E:/repo-a"
+              agents={[
+                makeSlot("agent-1", running ? "RUNNING" : "IDLE"),
+                makeSlot("agent-2", "RUNNING"),
+              ]}
+              box={box}
+              onKill={onKill}
+            />,
+          ),
+        );
+      await render(true);
+      const first = container.querySelector('[data-slot-id="agent-1"]');
+      const second = container.querySelector('[data-slot-id="agent-2"]');
+      expect(first).not.toBeNull();
+      if (scenario === "A9b") await act(async () => box.hideSlot("agent-2"));
+      await act(async () => findBtn(container, "关闭终端 agent-1")?.click());
+      await act(async () => findBtn(container, "强杀进程并关闭")?.click());
+      expect(onKill).toHaveBeenCalledWith("agent-1");
+      await render(false);
+      expect(first?.isConnected).toBe(false);
+      expect(container.querySelector('[data-slot-id="agent-1"]')).toBeNull();
+      expect(container.querySelector('[data-slot-id="agent-2"]')).toBe(second);
+      expect(mocks.termDispose).toHaveBeenCalledTimes(1);
+      expect(mocks.socketDispose).toHaveBeenCalledTimes(1);
+      expect(mocks.socketCtor).toHaveBeenCalledTimes(2);
+      await act(async () => box.addSlot("agent-1"));
+      expect(mocks.socketCtor).toHaveBeenCalledTimes(3);
+      expect(container.querySelector('[data-slot-id="agent-1"]')).not.toBe(first);
+    },
+  );
+
   it("toggles 2/3-pane split layouts, commits col/row sash ratios per repo, and resets on dblclick", async () => {
     vi.spyOn(window, "innerWidth", "get").mockReturnValue(1440);
     const box: HarnessBox = {

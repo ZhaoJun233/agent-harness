@@ -1,10 +1,6 @@
 import type { ITheme } from "@xterm/xterm";
 import { useEffect, useState } from "react";
-import {
-  reconcileMountedTerminalKeys,
-  resolveMountedEntries,
-  sameTerminalKeyList,
-} from "../hooks/terminalKeepAlive";
+import { useTerminalResidents } from "../hooks/terminalKeepAlive";
 import { resolveRepoLayoutPrefs, SPLIT_RATIO_DEFAULT } from "../hooks/terminalSplitLayout";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
 import {
@@ -67,26 +63,11 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
     () => typeof window !== "undefined" && window.innerWidth < NARROW_WIDTH_BREAKPOINT,
   );
   const [closePromptAgentId, setClosePromptAgentId] = useState<string | null>(null);
-  const [mountedKeys, setMountedKeys] = useState<readonly string[]>(() =>
-    reconcileMountedTerminalKeys([], workspaceOrder, activeWorkspaceId, slots, workspacesById),
-  );
-
   useEffect(() => {
     const onResize = (): void => setIsNarrow(window.innerWidth < NARROW_WIDTH_BREAKPOINT);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-
-  const effectiveKeys = reconcileMountedTerminalKeys(
-    mountedKeys,
-    workspaceOrder,
-    activeWorkspaceId,
-    slots,
-    workspacesById,
-  );
-  useEffect(() => {
-    if (!sameTerminalKeyList(mountedKeys, effectiveKeys)) setMountedKeys(effectiveKeys);
-  }, [effectiveKeys, mountedKeys]);
 
   const activeRepoRoot =
     props.activeRepoRoot ??
@@ -141,7 +122,13 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
     hideSlotDirect(agentId);
   };
 
-  const entries = resolveMountedEntries(effectiveKeys, activeWorkspaceId, slots, workspacesById);
+  const { entries, release } = useTerminalResidents(
+    workspaceOrder,
+    activeWorkspaceId,
+    slots,
+    workspacesById,
+    prefs.terminalOpen,
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
@@ -218,6 +205,7 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
         }}
         onConfirmKillSlot={(id) => {
           setClosePromptAgentId(null);
+          release(id);
           if (props.onKillAndCloseSlot) props.onKillAndCloseSlot(id);
           else {
             props.onKill(id);
