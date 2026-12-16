@@ -1,7 +1,7 @@
 # ADE_UPGRADE_PLAN.md — Agent Harness 向轻量本地 ADE 演进架构方案与分阶段实施计划
 
-> **状态**：✅ 规划已定稿（2026-11-29 经 `/grill-me` 10 轮决策对齐；仅完成规划，尚未进入代码实施）
-> **基线**：基于现有 Tauri v2（零业务 Rust）+ React 19 + Python 3.12 FastAPI + SQLite WAL 架构（参考 [ARCHITECTURE.md](../specs/ARCHITECTURE.md)、[API.md](../specs/API.md)、[CLEAN_CODE.md](../specs/CLEAN_CODE.md)）
+> **状态**：✅ 规划已定稿（2026-11-29 经 `/grill-me` 10 轮决策对齐）。**当前已落地：多仓常驻、CodeMirror 6 编辑器、本机回环预览代理与按需 CDP 均已交付；基线中的 Python `backend/` 已随 Lockbay 迁移移除，现状见根 [README.md](../../README.md)**
+> **基线**：基于现有 Tauri v2（零业务 Rust）+ React 19 + Python 3.12 FastAPI + SQLite WAL 架构（参考 `ARCHITECTURE.md`、[API.md](../specs/API.md)、`CLEAN_CODE.md`）
 > **范围**：① 多仓库同屏常驻 · ② 内置 CodeMirror 6 代码编辑器 · ③ 内置浏览器与可视化改 UI（Design Mode：C1 本地透明反向代理注入，C2 按需叠加本机 Edge/Chrome CDP 截图与 Console 采集）
 > **明确不做**：远端 SSH / 移动端伴侣 / 多机分布式调度 / Redis / 后台常驻守护进程 / 文件树增删改名 / 内置 Dev Server 托管器
 
@@ -39,10 +39,10 @@
 4. **本地安全基线不降级**：除公开健康端点外全量校验 `X-Harness-Client` 与 `X-Harness-Parent-Pid`；WS 严检白名单 Origin；文件写操作严守沙箱与防覆盖；浏览器预览代理严禁 SSRF 访问非本机回环地址。
 
 ### 1.3 需随实施同步修订的现有契约（确认方案后按阶段执行）
-- **文档**：[ARCHITECTURE.md](../specs/ARCHITECTURE.md)（更新“范围外”条目）、[API.md](../specs/API.md)、[SPEC.md](../specs/SPEC.md)、[AGENTS.md](../../AGENTS.md)、[docs/README.md](../README.md)。
+- **文档**：`ARCHITECTURE.md`（更新“范围外”条目）、[API.md](../specs/API.md)、`SPEC.md`、`AGENTS.md`、[docs/README.md](../README.md)。
 - **依赖**：
   - Phase B（前端）：最小化引入 `@codemirror/*` 套件（无需 WebWorker）。
-  - Phase C1（后端）：将 [pyproject.toml](../../backend/pyproject.toml) 中已有的 `httpx` 从 `dev` 组提升至正式 `dependencies`（`websockets` 已随 `uvicorn[standard]` 安装）。
+  - Phase C1（后端）：将 `pyproject.toml` 中已有的 `httpx` 从 `dev` 组提升至正式 `dependencies`（`websockets` 已随 `uvicorn[standard]` 安装）。
 - **Tauri CSP**：Phase C1 在 [tauri.conf.json](../../src-tauri/tauri.conf.json) 中仅追加 `frame-src http://127.0.0.1:* http://localhost:*;`。
 
 ---
@@ -79,7 +79,7 @@ flowchart TB
 ### 3.1 核心数据模型与持久化
 - **`workspace_id` 生成规则**：对规范化真实仓库路径（Windows 统一大小写归一化）计算确定性短 ID：`ws-<sha256(norm_path)[:12]>`（完全符合 `SAFE_ID_PATTERN`），确保同一仓库跨重启拥有稳定 ID。
 - **按仓独立数据库不变**：每个常驻仓库仍独占 `<repo>/.harness/blackboard.db` 与 `<repo>/.harness/workspace.lock`，彻底避免跨仓表锁竞争与脏数据耦合。
-- **新增用户级常驻清单**：在 `%LOCALAPPDATA%\AgentHarness\`（POSIX `~/.agent-harness/`）新增 `open_workspaces.json`（复用 [recent_store.py](../../backend/core/recent_store.py) 的跨进程文件锁 + `os.replace` 原子写机制），记录 `{ open_roots: string[], active_root: string }`。
+- **新增用户级常驻清单**：在 `%LOCALAPPDATA%\AgentHarness\`（POSIX `~/.agent-harness/`）新增 `open_workspaces.json`（复用 `recent_store.py` 的跨进程文件锁 + `os.replace` 原子写机制），记录 `{ open_roots: string[], active_root: string }`。
 - **并发上限保护**：默认最多同时挂载 `MAX_OPEN_WORKSPACES = 8` 个常驻仓库，防止文件描述符与内存失控。
 
 ### 3.2 后端运行时容器升级（`WorkspaceRuntime` → `WorkspaceRegistry`）
@@ -89,9 +89,9 @@ flowchart TB
   - 共享全局 `EventBus`，由轻量包装器自动在发出事件前注入 `workspace_id`。
 - **为什么每仓独立 `TerminalHub` & `PolicyProxy` 优于全局单实例加复合键**：
   - 卸载某个仓库时，`AsyncExitStack.aclose()` 自动完整释放该仓全部终端历史缓冲（128KB×N）、待决审批 Future 与免问缓存，无残留泄漏风险；
-  - 现有 [terminal_hub.py](../../backend/core/terminal_hub.py) 与 [policy.py](../../backend/core/policy.py) 内部逻辑几乎零侵入。
+  - 现有 `terminal_hub.py` 与 `policy.py` 内部逻辑几乎零侵入。
 - **CLI Hook 多仓定位**：
-  - [presets.py](../../backend/core/presets.py) 向子进程新增注入 `HARNESS_WORKSPACE_ID=<workspace_id>`；
+  - `presets.py` 向子进程新增注入 `HARNESS_WORKSPACE_ID=<workspace_id>`；
   - `POST /api/policy/check` 请求体新增可选 `workspace_id: SafeIdStr | None = None`（缺省时回退匹配当前聚焦仓库，保持旧 Hook 脚本向后兼容）。
 
 ### 3.3 REST 与 WebSocket 契约演进

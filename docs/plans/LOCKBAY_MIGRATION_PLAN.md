@@ -1,6 +1,6 @@
 # LOCKBAY_MIGRATION_PLAN.md — Lockbay 架构迁移、规范文档同步与六层工程验证计划
 
-> 📋 **文档状态**：规划已定稿落盘（2026-12-09；整合上游《Lockbay 相关规范文档更新说明》、当前仓库基线对齐补充与六层工程验证体系；仅落盘计划文档，尚未进入代码实施；Phase 0 同步归档为 `docs/specs/DOC_MIGRATION_GUIDE.md`）
+> 📋 **文档状态**：规划已定稿落盘（2026-12-09；整合上游《Lockbay 相关规范文档更新说明》、当前仓库基线对齐补充与六层工程验证体系）。**当前已落地：迁移与 Agent OS Phase 1–4 均已完成（HEAD `cd42b1c6`），纯 Rust `lockbayd` / `lockbay` + Tauri v2 薄壳 + React 19 前端已全面接管，`backend/` 已删除；本文保留历史规划原文，现状见根 [README.md](../../README.md)**
 >
 > **基线（v1 `agent-harness` @ `a4b21e8`）**：基于 Tauri v2（零业务 Rust）+ React 19 + Python 3.12 FastAPI + SQLite WAL，已完成多仓同屏常驻 ADE、CodeMirror 6 受控代码编辑、本机回环预览代理 / 按需 CDP 捕获（见 [ADE_UPGRADE_PLAN.md](./ADE_UPGRADE_PLAN.md)）及 Hairline 自由工作台升级（见 [FRONTEND_UX_POLISH_PLAN.md](./FRONTEND_UX_POLISH_PLAN.md)）。
 >
@@ -50,15 +50,15 @@ flowchart TB
 
 | 文档 / 配置文件 | 当前状态（v1 `agent-harness`） | 更新摘要（v2 `Lockbay`） | 同步时机 | 优先级 |
 | :--- | :--- | :--- | :---: | :---: |
-| [docs/specs/BUSINESS.md](../specs/BUSINESS.md) | 仅覆盖多仓 Git 编码编排与终端预览 | 升级为 `GitWorkspace` + `PersonalWorkspace` 双空间模型；纳入原生 LLM、全局长期记忆、后台 Cron 与远程 IM 审批（**前置输入**：替换前须先备齐新版正文入库） | Phase 0（立即替换） | **P0** |
-| [docs/specs/ARCHITECTURE.md](../specs/ARCHITECTURE.md) | 约束「零业务 Rust + PyInstaller Sidecar」与 `backend/` 四层依赖 | 重写为 Cargo Workspace 四层单向依赖；补齐控制面鉴权与脱敏、进程树回收、成本熔断、记忆防污染与聚合 MCP 网关（**前置输入**：替换前须先备齐新版正文入库） | Phase 0（立即替换） | **P0** |
-| [docs/specs/CLEAN_CODE.md](../specs/CLEAN_CODE.md) | 仅约束 Python 与 TypeScript 代码红线 | 扩展至 Rust（`.rs <= 250` 行、参数 `<= 5`、公开方法 `<= 5`、`clippy -D warnings`）、精化类型/深模块约束及 `lockbay-core` 零 IO/框架依赖红线 | Phase 0（立即更新） | **P0** |
-| [AGENTS.md](../../AGENTS.md) | 根目录最高开发契约；硬编码「零业务 Rust 铁律」「Python Sidecar」与 `backend/` 规范 | **必须与 `ARCHITECTURE.md` 同批更新**（上游清单漏项）：废除全局零业务 Rust（仅对 `src-tauri/` 保留薄壳边界），切换为 `crates/` 四层依赖与 `lockbayd` / `xtask` 开发契约 | Phase 0（立即更新） | **P0** |
-| [docs/specs/SPEC.md](../specs/SPEC.md) & [docs/README.md](../README.md) | 全仓总规格索引与文档中心目录；且 [ci.yml](../../.github/workflows/ci.yml) 硬编码巡检核心文档链接 | 上游清单漏项：Phase 0 在 `docs/README.md` 登记 `DOC_MIGRATION_GUIDE.md` 并同步 `SPEC.md` 拓扑；Phase 1 在 CI 链接巡检清单补入新规范文档 | Phase 0 / 1 | **P0** |
+| `docs/specs/BUSINESS.md` | 仅覆盖多仓 Git 编码编排与终端预览 | 升级为 `GitWorkspace` + `PersonalWorkspace` 双空间模型；纳入原生 LLM、全局长期记忆、后台 Cron 与远程 IM 审批（**前置输入**：替换前须先备齐新版正文入库） | Phase 0（立即替换） | **P0** |
+| `docs/specs/ARCHITECTURE.md` | 约束「零业务 Rust + PyInstaller Sidecar」与 `backend/` 四层依赖 | 重写为 Cargo Workspace 四层单向依赖；补齐控制面鉴权与脱敏、进程树回收、成本熔断、记忆防污染与聚合 MCP 网关（**前置输入**：替换前须先备齐新版正文入库） | Phase 0（立即替换） | **P0** |
+| `docs/specs/CLEAN_CODE.md` | 仅约束 Python 与 TypeScript 代码红线 | 扩展至 Rust（`.rs <= 250` 行、参数 `<= 5`、公开方法 `<= 5`、`clippy -D warnings`）、精化类型/深模块约束及 `lockbay-core` 零 IO/框架依赖红线 | Phase 0（立即更新） | **P0** |
+| `AGENTS.md` | 根目录最高开发契约；硬编码「零业务 Rust 铁律」「Python Sidecar」与 `backend/` 规范 | **必须与 `ARCHITECTURE.md` 同批更新**（上游清单漏项）：废除全局零业务 Rust（仅对 `src-tauri/` 保留薄壳边界），切换为 `crates/` 四层依赖与 `lockbayd` / `xtask` 开发契约 | Phase 0（立即更新） | **P0** |
+| `docs/specs/SPEC.md` & [docs/README.md](../README.md) | 全仓总规格索引与文档中心目录；且 [ci.yml](../../.github/workflows/ci.yml) 硬编码巡检核心文档链接 | 上游清单漏项：Phase 0 在 `docs/README.md` 登记 `DOC_MIGRATION_GUIDE.md` 并同步 `SPEC.md` 拓扑；Phase 1 在 CI 链接巡检清单补入新规范文档 | Phase 0 / 1 | **P0** |
 | `docs/specs/DOC_MIGRATION_GUIDE.md` | 尚未归档入库 | 由本计划提炼迁移规范正式归档入库，作为跨阶段文档与命名对照基线 | Phase 0（归档入库） | **P0** |
-| [scripts/verify.py](../../scripts/verify.py) & [test_architecture_fe_rust.py](../../backend/tests/test_architecture_fe_rust.py) | 强依赖 `uv --project backend`，并将任何 Rust 业务代码判为违规 | Phase 0 将 `test_tauri_zero_business_rust()` 拆为「`src-tauri/` 薄壳守卫 + `crates/` 四层守卫」；逐步引入 `cargo xtask` 分层门禁并在删 `backend/` 后解除 `uv` 依赖 | Phase 0 / 1 | **P0** |
+| [scripts/verify.py](../../scripts/verify.py) & `test_architecture_fe_rust.py` | 强依赖 `uv --project backend`，并将任何 Rust 业务代码判为违规 | Phase 0 将 `test_tauri_zero_business_rust()` 拆为「`src-tauri/` 薄壳守卫 + `crates/` 四层守卫」；逐步引入 `cargo xtask` 分层门禁并在删 `backend/` 后解除 `uv` 依赖 | Phase 0 / 1 | **P0** |
 | [docs/specs/API.md](../specs/API.md) | 33 个 REST 端点 + 2 条 WS 契约（`X-Harness-Client` + `X-Harness-Parent-Pid` 鉴权） | Phase 1a 保持协议 100% 兼容；Phase 1b 补控制面 Bearer Token / WS 短时票据 / `Host`/`Origin` 规范；Phase 2–3 增量补充 Agent 探测、MCP、记忆与 Cron 接口 | Phase 1 补鉴权，Phase 2–3 增量扩展 | **P1** |
-| [docs/operations/OPERATIONS.md](../operations/OPERATIONS.md) & [docs/operations/README.md](../operations/README.md) | 真实运维与构建 Runbook（上游误写为 `docs/specs/DEV_WORKFLOW.md`） | **纠偏路径为 `OPERATIONS.md`**：Phase 0 补 Rust MSRV 与 [scripts/dev.py](../../scripts/dev.py) `--rust-backend` 调试说明；Phase 1 验收后删除 PyInstaller Sidecar 章节，切换 `lockbayd` / `lockbay` 构建与排障手册 | Phase 0 / 1 | **P1** |
+| `docs/operations/OPERATIONS.md` & `docs/operations/README.md` | 真实运维与构建 Runbook（上游误写为 `docs/specs/DEV_WORKFLOW.md`） | **纠偏路径为 `OPERATIONS.md`**：Phase 0 补 Rust MSRV 与 [scripts/dev.py](../../scripts/dev.py) `--rust-backend` 调试说明；Phase 1 验收后删除 PyInstaller Sidecar 章节，切换 `lockbayd` / `lockbay` 构建与排障手册 | Phase 0 / 1 | **P1** |
 | [README.md](../../README.md) | `agent-harness` 介绍、徽章与 Python 启动指引 | 更名为 Lockbay；更新架构定位图、双后端开发模式说明及 Rust Toolchain 构建指引 | Phase 1 验收后全量切换 | **P1** |
 | [ci.yml](../../.github/workflows/ci.yml) & [release.yml](../../.github/workflows/release.yml) | CI 仅缓存 `src-tauri -> target` 并执行 `verify.py`；Release 走 PyInstaller Sidecar | Phase 0 扩展 Rust 缓存至 Cargo Workspace 与 `xtask`；Phase 1 验收后 `release.yml` 切换原生 `lockbayd` + `lockbay` 二进制随 Tauri 打包 | Phase 0 / 1 | **P1** |
 | `docs/specs/SECURITY.md` | 散落在 `BUSINESS.md` 与 `API.md` 中 | 独立沉淀控制面 Token 权限（`0600` / Win32 ACL）、`keyring` 凭证托管、三级气闸与 Secret Redaction 规范（同步接入 `ci.yml` 链接校验） | Phase 1 末期 | **P2** |
@@ -111,7 +111,7 @@ flowchart TB
    - 库代码（`crates/` 非测试路径）通过 `[workspace.lints.clippy]` 禁用 `.unwrap()`、`.expect()`、`todo!`、`dbg!` 与裸 `println!`，统一使用 `thiserror` 领域错误与 `?` 向上传播；
    - `crates/lockbay-core/Cargo.toml` **严禁出现** `tokio`、`axum`、`sqlx`、`reqwest`、`rmcp` 等 IO / 传输 / 框架依赖，由门禁解析 `cargo metadata --no-deps` 自动强检。
 3. **重塑门禁测试与扫描器**：
-   - Phase 0 将 [test_architecture_fe_rust.py](../../backend/tests/test_architecture_fe_rust.py) 中的 `test_tauri_zero_business_rust()` 拆为两条独立门禁：**`src-tauri/` 薄壳守卫**（允许探活/拉起 `lockbayd` 与读凭证，仍禁写 SQL/PTY/业务路由）+ **`crates/` 四层单向依赖守卫**；
+   - Phase 0 将 `test_architecture_fe_rust.py` 中的 `test_tauri_zero_business_rust()` 拆为两条独立门禁：**`src-tauri/` 薄壳守卫**（允许探活/拉起 `lockbayd` 与读凭证，仍禁写 SQL/PTY/业务路由）+ **`crates/` 四层单向依赖守卫**；
    - 演进 [scripts/verify.py](../../scripts/verify.py) 接入轻量 `syn` / `cargo xtask` AST 扫描；在 Phase 1 末期删除 `backend/` 后，解除对 `uv --project backend` 的依赖。
 
 ### 4.3 化解 Phase 1「前端零改动」与「Bearer Token 鉴权」的直接冲突
@@ -237,9 +237,9 @@ v1 中桌面关闭会触发 `--parent-pid` 看门狗强杀整个后端与子进�
 
 - [ ] **Phase 0：契约归档、门禁重塑与底座就绪**
   - **前置输入**：取得已定稿的新版 Lockbay `BUSINESS.md` 与 `ARCHITECTURE.md` 正文。
-  - 替换 [docs/specs/BUSINESS.md](../specs/BUSINESS.md) 与 [docs/specs/ARCHITECTURE.md](../specs/ARCHITECTURE.md)，同步更新 [AGENTS.md](../../AGENTS.md)、[docs/specs/CLEAN_CODE.md](../specs/CLEAN_CODE.md)、[docs/specs/SPEC.md](../specs/SPEC.md)、[docs/README.md](../README.md) 与 [docs/operations/OPERATIONS.md](../operations/OPERATIONS.md)（补 Rust MSRV 与 `dev.py --rust-backend`）。
+  - 替换 `docs/specs/BUSINESS.md` 与 `docs/specs/ARCHITECTURE.md`，同步更新 `AGENTS.md`、`docs/specs/CLEAN_CODE.md`、`docs/specs/SPEC.md`、[docs/README.md](../README.md) 与 `docs/operations/OPERATIONS.md`（补 Rust MSRV 与 `dev.py --rust-backend`）。
   - 将本迁移方案提炼为 `docs/specs/DOC_MIGRATION_GUIDE.md` 归档入库。
-  - 搭建 Cargo Workspace 四层骨架、`[workspace.lints.clippy]`、`deny.toml` 与 `cargo xtask` Tier 1/2 检查，改造 [test_architecture_fe_rust.py](../../backend/tests/test_architecture_fe_rust.py)（区分 `src-tauri/` 薄壳与 `crates/` 四层边界），并同步更新 [ci.yml](../../.github/workflows/ci.yml) Cargo 缓存。
+  - 搭建 Cargo Workspace 四层骨架、`[workspace.lints.clippy]`、`deny.toml` 与 `cargo xtask` Tier 1/2 检查，改造 `test_architecture_fe_rust.py`（区分 `src-tauri/` 薄壳与 `crates/` 四层边界），并同步更新 [ci.yml](../../.github/workflows/ci.yml) Cargo 缓存。
 
 - [ ] **Phase 1a：`lockbayd` 协议 100% 对等实现与差分验收（前端真零改动）**
   - 在 `crates/` 中完整交付 33 个 REST 端点、2 条 WS 通道与 5 个高风险重型子系统（ConPTY/POSIX PTY、Worktree 六重拆解、乐观锁原子写、预览反向代理、按需 CDP）。
@@ -249,7 +249,7 @@ v1 中桌面关闭会触发 `--parent-pid` 看门狗强杀整个后端与子进�
 - [ ] **Phase 1b & Phase 1 退出门禁：控制面鉴权切换、删 `backend/` 与文档收口**
   - 按 4.3 节切入控制面 Bearer Token、WS 短时票据与 `HealthResponseSchema` 双指纹兼容；按 4.4 节完成 `lockbayd` 常驻生命周期与前端 `useCloseGuard` 语义升级，以及旧数据/布局键值迁移。
   - 在 [docs/specs/API.md](../specs/API.md) 补齐控制面鉴权与跨域规范，沉淀并登记 `docs/specs/SECURITY.md`（同步加入 [ci.yml](../../.github/workflows/ci.yml) 链接检查清单）。
-  - **硬退出条件**：黑盒集成/契约/差分测试 + Tier 2 门禁在 `lockbayd` 下全绿后，整目录删除 `backend/`（及解除 `verify.py` 对 `uv --project backend` 的依赖），并同步切换 [README.md](../../README.md)、[docs/operations/OPERATIONS.md](../operations/OPERATIONS.md) 与 [release.yml](../../.github/workflows/release.yml) 为纯 Rust `lockbayd` + `lockbay` 构建打包。
+  - **硬退出条件**：黑盒集成/契约/差分测试 + Tier 2 门禁在 `lockbayd` 下全绿后，整目录删除 `backend/`（及解除 `verify.py` 对 `uv --project backend` 的依赖），并同步切换 [README.md](../../README.md)、`docs/operations/OPERATIONS.md` 与 [release.yml](../../.github/workflows/release.yml) 为纯 Rust `lockbayd` + `lockbay` 构建打包。
 
 - [ ] **Phase 2–3：个人中枢能力扩展、遗留垫片清理与配置参考手册**
   - 使用 `ast-grep` 完成残余标识符收口；下线 `--compat-no-auth`、旧兼容路由别名与过渡期旧文档提示，运行 `cargo-machete` 与 `knip` 零死代码验收。

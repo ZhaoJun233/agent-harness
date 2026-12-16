@@ -14,7 +14,7 @@ CLI `--api-url` 优先于 `LOCKBAY_API_URL`、`HARNESS_API_URL`、`http://127.0.
 
 在最终数据目录按需创建以下 UTF-8 文件，重启生效。无环境变量或 CLI 覆盖这些字段。文件可省略，存在时 `version=1` 必填，每份最多 64 KiB。拒绝链接、重解析点、未知键、凭证字段、错误版本和重复 ID。每类最多 64 项。ID 为 1–64 位 ASCII 字母数字、下划线或连字符，首字符为字母数字，排除 Windows 保留设备名，忽略大小写判重。
 
-`config.toml`：`memory_enabled` 默认 false，下例显式开启。两个数组默认空，项内仅 `enabled` 可省略（默认 false）。MCP 只支持 `stdio` 声明。仅支持 `discover` 预览，UTC 每日 `M H * * *`，分钟 0–59、小时 0–23，十进制无前导零。
+`config.toml`：`memory_enabled` 默认 false，下例显式开启。两个数组默认空，项内仅 `enabled` 可省略（默认 false）。`mcp_servers` 仅支持 `stdio` 声明登记（`DECLARED`，不启动服务）；可运行托管定义见下文 `mcp.d`。仅支持 `discover` 预览，UTC 每日 `M H * * *`，分钟 0–59、小时 0–23，十进制无前导零。
 
 ```toml
 version = 1
@@ -41,6 +41,25 @@ memory_max_bytes = 1024
 ```toml
 version = 1
 preset_id = "codex"
+```
+
+## 共享 Skills 与 MCP Hub
+
+Agent OS 的共享能力位于数据目录与工作区局部目录，均拒绝符号链接 / 重解析点，单技能原始 UTF-8 整文件上限 32 KiB（含 front matter 或 TOML 包装）、每层最多 64 项。
+
+- **Skills 三层加载**（同名按 `Project > User > Builtin` 生效）：内置 `lockbay.kernel` / `lockbay.verify` / `lockbay.diff`；用户层 `~/.lockbay/skills.d/<id>.toml` 或 `~/.lockbay/skills.d/<id>/SKILL.md`；项目层 `<repo>/.lockbay/skills/<id>/SKILL.md`。TOML 技能要求 `version = 1` 且 `name / trigger_summary / body` 非空，Markdown 技能要求正文非空。Goal 启动时写入含 `version` 与 `skills`（条目含 `id / name / trigger_summary / scope`）的 JSON 索引 `.lockbay/runtime/<goal_id>/skills-index.json` 并通过 `LOCKBAY_SKILLS_INDEX` 注入轻量索引，按需读取正文：`GET /api/workspaces/{ws_id}/skills`、`GET /api/workspaces/{ws_id}/skills/{skill_id}`（HTTP 侧按请求重新加载注册表），或进程内 `lockbay kernel skill read <id>`。
+- **MCP Hub 托管定义**：在 `~/.lockbay/mcp.d/<id>.toml` 放置 `version = 1` 的 stdio 服务配置（单文件最多 64 KiB，最多 64 个服务）。字段：`version`（必填 1）、`enabled`（默认 `true`）、`command`、`args`、`read_only`（默认 `false`）、`read_only_tools`（显式列出已验证无副作用的工具名白名单）、`idle_timeout_secs`（1–3600，默认 300）、`call_timeout_secs`（1–300，默认 30）。同一 ID 的 `config.toml` 声明会被 `mcp.d` 定义覆盖。
+- **只读判定**：工具是否只读按 `read_only || read_only_tools.contains(tool_name)` 判定；`read_only = true` 会将整台服务的所有工具标为只读，无论其实际副作用如何，不能靠它阻止写入。仅对本机受信命令配置服务，保持 `read_only = false`，并把已核验无副作用的单个工具名放入 `read_only_tools`，`MCP_RO` 角色的调用据此放行。
+- **只读快照与显式探测**：`GET /api/mcp/hub/servers`、`GET /api/mcp/hub/servers/{id}/tools` 仅返回连接池与工具快照，不启动服务；`POST /api/mcp/hub/servers/{id}/probe` 才显式探测；进程内可调用 `lockbay kernel mcp list --server <id>` / `lockbay kernel mcp call --server <id> --tool <name>`。`config.toml` 中仅登记（未在 `mcp.d` 定义）的服务保持 `DECLARED`。
+
+```text
+version = 1
+command = "/opt/trusted-bin/example-mcp-server"  # 替换为本机受信可执行文件绝对路径
+args = []
+read_only = false
+read_only_tools = ["list_items", "get_item"]
+idle_timeout_secs = 300
+call_timeout_secs = 30
 ```
 
 ## 鉴权与使用

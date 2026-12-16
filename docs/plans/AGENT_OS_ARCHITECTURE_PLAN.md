@@ -1,6 +1,6 @@
 # AGENT_OS_ARCHITECTURE_PLAN.md — Lockbay Agent OS 架构定稿与 Backend-First 实施计划
 
-> **状态**：✅ 架构与前端视觉基线已终审定稿（经 6 轮深度 Grill-Me 决策一次定音；尚未进入代码实施）  
+> **状态**：✅ 架构与前端视觉基线已终审定稿（经 6 轮深度 Grill-Me 决策一次定音）；**当前已落地：Agent OS Phase 1–4 已交付并验证（HEAD `cd42b1c6`），本文保留原始定稿设计，实施现状见根 [README.md](../../README.md)**
 > **审计基线**：`E:/item/myAgent`（`HEAD = b6dccd9981bbdaeadadc73caf2c53cd61cc2e0b3`，纯 Rust `lockbay-{core,store,runtime,daemon,cli}` + Tauri v2 薄壳 + React 19 / TypeScript 前端；参见 [API.md](../specs/API.md)、[CONFIGURATION.md](../operations/CONFIGURATION.md)）  
 > **配套前端设计定稿**：[CHAT_DUALMODE_UI_SPEC.md](./agent-os-ui/CHAT_DUALMODE_UI_SPEC.md) · [ORCA_UI_REFERENCE_DIGEST.md](./agent-os-ui/ORCA_UI_REFERENCE_DIGEST.md) · 视觉稿 [浅色主画板](./agent-os-ui/v2_06_chat_page_light.png) / [暗色主画板](./agent-os-ui/v2_06_chat_page_dualmode.png) / [四态规范](./agent-os-ui/v2_07_chat_states_dualmode.png) / [组件总表](./agent-os-ui/v2_05_component_system.png) · 品牌图标 [暗色 SVG](./agent-os-ui/lockbay_icon_dark.svg) / [浅色 SVG](./agent-os-ui/lockbay_icon_light.svg)  
 > **核心理念**：**「多进程，而不是多工种（Agent OS 范式）」** · 前后端严格分离（低耦合、高内聚） · **Backend-First 优先推进后端内核**  

@@ -1,6 +1,6 @@
 # CHAT_DUALMODE_UI_SPEC.md — Lockbay 前端极简 Chat / CLI 双模式视觉与交互定稿规范
 
-> **状态**：✅ 视觉与交互基线已定稿（归属 Backend-First 路线 **Phase 3**，前端严格作为薄客户端消费 [AGENT_OS_ARCHITECTURE_PLAN.md](../AGENT_OS_ARCHITECTURE_PLAN.md) 定义的冻结 HTTP/WS 契约）  
+> **状态**：✅ 视觉与交互基线已定稿；**当前已落地：Phase 3 前端 Chat / CLI 双模式与 Phase 4 二级页均已实现并验证（HEAD `cd42b1c6`），现状见根 [README.md](../../../README.md)**（本文保留原始定稿规范）
 > **设计参考摘要**：[ORCA_UI_REFERENCE_DIGEST.md](./ORCA_UI_REFERENCE_DIGEST.md)  
 > **原创品牌图标**：[lockbay_icon_dark.svg](./lockbay_icon_dark.svg) · [lockbay_icon_light.svg](./lockbay_icon_light.svg)（左上角仅显示 `22×22` 图标，零冗余 `"Lockbay"` 字标）
 >

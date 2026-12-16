@@ -1,6 +1,6 @@
 # SECONDARY_PAGES_UI_SPEC.md — Lockbay 设置页与二级核心页面视觉、交互及契约规范
 
-- **文档状态**：定稿设计规范（已吸收 Astra 独立审核全部 2 P0 / 8 P1 / 2 P2 意见；纯设计规划，零业务代码修改）
+- **文档状态**：定稿设计规范（已吸收 Astra 独立审核全部 2 P0 / 8 P1 / 2 P2 意见）。**当前已落地：Phase 4 设置页与 B1–B5 二级核心页（Skills & MCP / 用量与预算 / Worktrees & 安全审计）、默认值设置与诊断接口均已交付并验证（HEAD `cd42b1c6`）；文中 `[拟增后端契约]` 已按实际路由实现，现状见根 [README.md](../../../README.md)**
 - **状态口径分层**：正文与 §5 严格区分 **`[已核实现状]`**（基于基线 `502c0af` 源码实测）、**`[拟增后端契约]`**（Phase 4 Backend-First 增量，尚未实现/冻结）与 **`[仅设计示意]`**（交互原型与视觉稿演示，不代表运行态落盘或零断连证据）
 - **上游总纲与主舞台规范**：[AGENT_OS_ARCHITECTURE_PLAN.md](../AGENT_OS_ARCHITECTURE_PLAN.md) · [CHAT_DUALMODE_UI_SPEC.md](./CHAT_DUALMODE_UI_SPEC.md) · [ORCA_UI_REFERENCE_DIGEST.md](./ORCA_UI_REFERENCE_DIGEST.md)
 - **原创品牌图标**：[lockbay_icon_dark.svg](./lockbay_icon_dark.svg) · [lockbay_icon_light.svg](./lockbay_icon_light.svg)（仅左上角 `22×22` 单图标，零冗余字标）
