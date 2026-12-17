@@ -1,5 +1,6 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -54,19 +55,30 @@ impl RegistryDisk {
     }
 
     pub fn load(&self, legacy_dir: Option<&Path>) -> Result<SavedRoots, StoreError> {
+        Ok(self.load_with_warnings(legacy_dir)?.0)
+    }
+
+    /// Load saved workspace history, isolating record-level corruption with warnings.
+    /// Real DB I/O or SQL errors still propagate explicitly.
+    pub fn load_with_warnings(
+        &self,
+        legacy_dir: Option<&Path>,
+    ) -> Result<(SavedRoots, Vec<String>), StoreError> {
+        let mut warnings = Vec::new();
         let row: Option<String> = self
             .connection
             .query_row("SELECT state FROM registry WHERE id=1", [], |r| r.get(0))
             .optional()?;
         if let Some(json) = row {
-            return Ok(serde_json::from_str(&json)?);
+            let roots = parse_saved_roots(&json, "registry.db", &mut warnings);
+            return Ok((roots, warnings));
         }
         let mut roots = SavedRoots::default();
         if let Some(dir) = legacy_dir {
-            roots = legacy_json(&dir.join("open_workspaces.json"))?;
-            roots.recent = legacy_json(&dir.join("recent_workspaces.json"))?;
+            roots = load_legacy(&dir.join("open_workspaces.json"), &mut warnings)?;
+            roots.recent = load_legacy_recent(&dir.join("recent_workspaces.json"), &mut warnings)?;
         }
-        Ok(roots)
+        Ok((roots, warnings))
     }
 
     pub fn save(&self, roots: &SavedRoots) -> Result<(), StoreError> {
@@ -75,10 +87,122 @@ impl RegistryDisk {
     }
 }
 
-fn legacy_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T, StoreError> {
+fn string_list(
+    value: Option<&Value>,
+    label: &str,
+    where_: &str,
+    warnings: &mut Vec<String>,
+) -> Vec<String> {
+    let Some(value) = value else {
+        return Vec::new();
+    };
+    let Some(items) = value.as_array() else {
+        warnings.push(format!("{where_}: {label} is not an array; ignored"));
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        match item.as_str() {
+            Some(text) => out.push(text.to_owned()),
+            None => warnings.push(format!("{where_}: non-string {label} entry ignored")),
+        }
+    }
+    out
+}
+
+fn parse_saved_roots(json: &str, where_: &str, warnings: &mut Vec<String>) -> SavedRoots {
+    if let Ok(roots) = serde_json::from_str::<SavedRoots>(json) {
+        return roots;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(json) else {
+        warnings.push(format!(
+            "{where_}: corrupted saved workspace JSON; starting empty"
+        ));
+        return SavedRoots::default();
+    };
+    let Some(map) = value.as_object() else {
+        warnings.push(format!(
+            "{where_}: saved workspace record is not an object; starting empty"
+        ));
+        return SavedRoots::default();
+    };
+    warnings.push(format!(
+        "{where_}: malformed saved workspace record; salvaged valid entries"
+    ));
+    let open_roots = string_list(map.get("open_roots"), "open_roots", where_, warnings);
+    let active_root = map
+        .get("active_root")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let recent = string_list(map.get("recent"), "recent", where_, warnings);
+    SavedRoots {
+        open_roots,
+        active_root,
+        recent,
+    }
+}
+
+fn read_legacy(path: &Path) -> Result<Option<Vec<u8>>, StoreError> {
     match fs::read(path) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err.into()),
+    }
+}
+
+fn load_legacy(path: &Path, warnings: &mut Vec<String>) -> Result<SavedRoots, StoreError> {
+    let where_ = path.display().to_string();
+    match read_legacy(path)? {
+        Some(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            Ok(parse_saved_roots(&text, &where_, warnings))
+        }
+        None => Ok(SavedRoots::default()),
+    }
+}
+
+fn load_legacy_recent(path: &Path, warnings: &mut Vec<String>) -> Result<Vec<String>, StoreError> {
+    let where_ = path.display().to_string();
+    match read_legacy(path)? {
+        Some(bytes) => match serde_json::from_slice::<Vec<String>>(&bytes) {
+            Ok(list) => Ok(list),
+            Err(_) => {
+                warnings.push(format!(
+                    "{where_}: corrupted recent workspace JSON; ignored"
+                ));
+                Ok(Vec::new())
+            }
+        },
+        None => Ok(Vec::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn salvages_valid_entries_from_corrupt_records() {
+        let mut warnings = Vec::new();
+        let ok = parse_saved_roots(
+            r#"{"open_roots":["/a","/b"],"active_root":"/b","recent":["/b"]}"#,
+            "test",
+            &mut warnings,
+        );
+        assert_eq!(ok.open_roots, vec!["/a", "/b"]);
+        assert_eq!(ok.active_root.as_deref(), Some("/b"));
+        assert!(warnings.is_empty());
+
+        let mixed = r#"{"open_roots":["/a", 7, {"bad":1},"/b"],"active_root":42,"recent":"nope"}"#;
+        let salvaged = parse_saved_roots(mixed, "test", &mut warnings);
+        assert_eq!(salvaged.open_roots, vec!["/a", "/b"]);
+        assert_eq!(salvaged.active_root, None);
+        assert!(salvaged.recent.is_empty());
+        assert!(!warnings.is_empty());
+
+        warnings.clear();
+        let corrupt = parse_saved_roots("{not json", "test", &mut warnings);
+        assert!(corrupt.open_roots.is_empty());
+        assert_eq!(warnings.len(), 1);
     }
 }

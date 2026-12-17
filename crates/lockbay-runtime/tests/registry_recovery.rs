@@ -66,3 +66,88 @@ fn fails_startup_when_initial_workspace_is_locked() -> Result<(), Box<dyn Error>
     assert!(matches!(err, RegistryError::Busy(_)));
     Ok(())
 }
+
+#[test]
+fn busy_saved_workspace_is_retained_and_restored_after_release() -> Result<(), Box<dyn Error>> {
+    let temp = tempdir()?;
+    let data = temp.path().join("data");
+    let primary = temp.path().join("primary");
+    let secondary = temp.path().join("secondary");
+    fs::create_dir_all(&primary)?;
+    fs::create_dir_all(&secondary)?;
+    {
+        let mut initial = Registry::start(
+            &primary,
+            Directory {
+                data: &data,
+                legacy: None,
+            },
+        )?;
+        initial.change(Change::Open(secondary.clone()))?;
+    }
+    let lease = WorkspaceLease::acquire(&secondary)?;
+    {
+        let busy = Registry::start_default(Directory {
+            data: &data,
+            legacy: None,
+        })?;
+        assert_eq!(
+            busy.snapshot().workspaces.len(),
+            1,
+            "busy secondary skipped"
+        );
+    }
+    drop(lease);
+    let restored = Registry::start_default(Directory {
+        data: &data,
+        legacy: None,
+    })?;
+    let snapshot = restored.snapshot();
+    assert_eq!(
+        snapshot.workspaces.len(),
+        2,
+        "temporarily busy workspace must be retried on next startup"
+    );
+    Ok(())
+}
+
+#[test]
+fn relative_and_corrupt_saved_registry_records_are_isolated() -> Result<(), Box<dyn Error>> {
+    let temp = tempdir()?;
+    let data = temp.path().join("data");
+    fs::create_dir_all(&data)?;
+    let conn = rusqlite::Connection::open(data.join("registry.db"))?;
+    conn.execute_batch(
+        "CREATE TABLE registry (id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL);",
+    )?;
+    conn.execute(
+        "INSERT INTO registry(id,state) VALUES(1,?1)",
+        ["{corrupt json"],
+    )?;
+    drop(conn);
+    let empty = Registry::start_default(Directory {
+        data: &data,
+        legacy: None,
+    })?;
+    assert!(
+        empty.snapshot().workspaces.is_empty(),
+        "corrupt record falls back to empty"
+    );
+    drop(empty);
+
+    let conn = rusqlite::Connection::open(data.join("registry.db"))?;
+    conn.execute(
+        "UPDATE registry SET state=?1 WHERE id=1",
+        [r#"{"open_roots":["."],"active_root":".","recent":["."]}"#],
+    )?;
+    drop(conn);
+    let relative = Registry::start_default(Directory {
+        data: &data,
+        legacy: None,
+    })?;
+    assert!(
+        relative.snapshot().workspaces.is_empty(),
+        "relative historical workspace must never lock process cwd"
+    );
+    Ok(())
+}

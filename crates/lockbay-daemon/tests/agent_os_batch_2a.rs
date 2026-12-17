@@ -1,6 +1,8 @@
 mod common;
 
-use common::{Daemon, TestResult, git, init_repo, raw_http, recv_event, ws_connect};
+use common::{
+    Daemon, TestResult, git, init_repo, raw_http, recv_event, trusted_scripts_env, ws_connect,
+};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::{
@@ -244,7 +246,13 @@ async fn phase2a_schemas_and_parallel_worker_probe_with_snapshot_and_cli_loop() 
         posix_path(&agent_script),
         posix_path(&log_path)
     );
-    let daemon = Daemon::start(&repo, &data).await?;
+    let trusted = trusted_scripts_env(&[&agent_script]);
+    let daemon = Daemon::start_with_env(
+        &repo,
+        &data,
+        &[("LOCKBAY_TRUSTED_CUSTOM_SCRIPTS", trusted.as_str())],
+    )
+    .await?;
 
     let created = daemon
         .req(
@@ -454,7 +462,13 @@ async fn fork_concurrency_limit_worker_forbidden_fork_and_non_git_worker_fail_cl
         posix_path(&agent_script),
         posix_path(&log_path)
     );
-    let daemon = Daemon::start(&repo, &data).await?;
+    let trusted = trusted_scripts_env(&[&agent_script]);
+    let daemon = Daemon::start_with_env(
+        &repo,
+        &data,
+        &[("LOCKBAY_TRUSTED_CUSTOM_SCRIPTS", trusted.as_str())],
+    )
+    .await?;
 
     let created = daemon
         .req(
@@ -574,7 +588,13 @@ async fn fork_concurrency_limit_worker_forbidden_fork_and_non_git_worker_fail_cl
     let non_git = tmp.path().join("plain_dir");
     let data2 = tmp.path().join("data2");
     fs::create_dir_all(&non_git)?;
-    let daemon2 = Daemon::start(&non_git, &data2).await?;
+    let trusted2 = trusted_scripts_env(&[&agent_script]);
+    let daemon2 = Daemon::start_with_env(
+        &non_git,
+        &data2,
+        &[("LOCKBAY_TRUSTED_CUSTOM_SCRIPTS", trusted2.as_str())],
+    )
+    .await?;
     let g2 = daemon2
         .req(
             "POST",
@@ -643,7 +663,13 @@ async fn bidirectional_ask_parent_root_reply_and_desktop_escalation_loop() -> Te
         posix_path(&agent_script),
         posix_path(&log_path)
     );
-    let daemon = Daemon::start(&repo, &data).await?;
+    let trusted = trusted_scripts_env(&[&agent_script]);
+    let daemon = Daemon::start_with_env(
+        &repo,
+        &data,
+        &[("LOCKBAY_TRUSTED_CUSTOM_SCRIPTS", trusted.as_str())],
+    )
+    .await?;
 
     let ev_ticket = daemon.ws_ticket().await?;
     let mut events_ws = ws_connect(
@@ -837,7 +863,13 @@ async fn single_process_micro_intervention_isolates_target_from_siblings_and_roo
         posix_path(&agent_script),
         posix_path(&log_path)
     );
-    let daemon = Daemon::start(&repo, &data).await?;
+    let trusted = trusted_scripts_env(&[&agent_script]);
+    let daemon = Daemon::start_with_env(
+        &repo,
+        &data,
+        &[("LOCKBAY_TRUSTED_CUSTOM_SCRIPTS", trusted.as_str())],
+    )
+    .await?;
 
     let created = daemon
         .req(

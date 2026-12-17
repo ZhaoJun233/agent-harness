@@ -61,9 +61,16 @@ fn allowed(key: &str) -> bool {
 }
 
 pub(crate) fn inherited() -> BTreeMap<OsString, OsString> {
-    std::env::vars_os()
+    let mut env: BTreeMap<OsString, OsString> = std::env::vars_os()
         .filter(|(k, _)| k.to_str().is_some_and(allowed))
-        .collect()
+        .collect();
+    // Windows: never search the current working directory before PATH.
+    #[cfg(windows)]
+    env.insert(
+        OsString::from("NoDefaultCurrentDirectoryInExePath"),
+        OsString::from("1"),
+    );
+    env
 }
 
 #[cfg(test)]

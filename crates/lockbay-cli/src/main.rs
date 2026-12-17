@@ -7,7 +7,11 @@ mod panic_hook;
 
 use clap::{Parser, Subcommand};
 use client::{http_agent, origin, resolve_data_dir, resolve_token, write_json};
-use std::{env, error::Error, path::PathBuf};
+use std::{
+    env,
+    error::Error,
+    path::{Path, PathBuf},
+};
 
 #[derive(Parser)]
 #[command(version, about = "Inspect the local Lockbay runtime")]
@@ -62,10 +66,20 @@ fn run(opts: Options) -> Result<(), Box<dyn Error>> {
         .or_else(|| env::var("HARNESS_API_URL").ok())
         .unwrap_or_else(|| "http://127.0.0.1:18420".into());
     let base = origin(&raw)?;
-    let token = resolve_token(opts.data_dir.as_deref());
-    let route = match opts.command {
-        Command::Goal(args) => return goal::run(&base, token.as_deref(), args),
-        Command::Kernel(args) => return kernel::run(&base, args),
+    let data_dir = opts.data_dir;
+    let command = opts.command;
+    // Kernel subcommands must dispatch before any desktop token resolution (both env and file).
+    match command {
+        Command::Kernel(args) => kernel::run(&base, args),
+        other => run_authed(&base, data_dir.as_deref(), other),
+    }
+}
+
+fn run_authed(base: &str, data_dir: Option<&Path>, command: Command) -> Result<(), Box<dyn Error>> {
+    let token = resolve_token(data_dir);
+    let route = match command {
+        Command::Goal(args) => return goal::run(base, token.as_deref(), args),
+        Command::Kernel(_) => unreachable!(),
         Command::Health => "health",
         Command::Workspaces => "workspaces",
         Command::Discover if token.is_none() => return Err("missing token".into()),

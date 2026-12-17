@@ -1,7 +1,7 @@
 use std::path::Path;
 
 pub(super) fn extract_path_token(raw: &str) -> &str {
-    let mut t = raw.trim_start_matches('@');
+    let mut t = raw.trim_start_matches(['@', '>', '<']);
     if let Some((_, val)) = t.split_once('=') {
         t = val.trim_start_matches('@');
     }
@@ -60,6 +60,12 @@ pub(super) fn is_mutating_command(words: &[String]) -> bool {
     let Some(first) = words.first() else {
         return false;
     };
+    if words
+        .iter()
+        .any(|w| w.contains('>') || w.starts_with("tee") || w == "<")
+    {
+        return true;
+    }
     let head = Path::new(first)
         .file_name()
         .and_then(|s| s.to_str())

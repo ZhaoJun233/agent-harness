@@ -543,7 +543,7 @@ async fn full_dual_track_stream_handoff_kernel_rpc_mcp_and_cancel_loop() -> Test
             &[],
         )
         .await?;
-    assert_eq!(msg_res.status, 200);
+    assert_eq!(msg_res.status, 200, "{}", msg_res.text);
     let rpc_ev = wait_transcript_match(&mut tr_ws, |v| {
         v["kind"] == "status" && v["payload"]["kernel_rpc_ok"] == true
     })

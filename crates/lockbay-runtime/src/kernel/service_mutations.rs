@@ -1,18 +1,15 @@
 use super::{
     gc_worktree::cleanup_goal_worktrees,
-    handoff::perform_handoff,
-    model::resolve_reasoning_effort,
+    handoff::perform_handoff_locked,
     rpc_wire::KernelNotice,
     service::AgentOsKernel,
-    wire::{GoalMessageRequest, GoalView, ProcessView, UpdatePermissionRequest},
+    wire::{GoalMessageRequest, GoalView, ProcessView},
 };
 use crate::{
     artifacts::{ArtifactError as E, Result},
     tasks::{logs::db_path, map_board_err},
 };
-use lockbay_core::{
-    GoalId, GoalState, IsolationMode, PermissionMode, ProcessState, TranscriptKind,
-};
+use lockbay_core::{GoalId, GoalState, ProcessState, TranscriptKind};
 use lockbay_store::{Blackboard, NewTranscriptEvent, ProcessStatePatch};
 use serde_json::json;
 use std::path::Path;
@@ -28,6 +25,8 @@ impl AgentOsKernel {
         if content.is_empty() {
             return Err(E::Invalid("message content must be non-empty".into()));
         }
+        let lock = self.inner.coord.goal_lock(goal_id);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let db = db_path(repo_root)?;
         let board = Blackboard::new(&db).map_err(map_board_err)?;
         let goal = board
@@ -49,7 +48,7 @@ impl AgentOsKernel {
             })
         };
         if let Some(old_pid) = needs_handoff {
-            perform_handoff(&self.inner, goal_id, &old_pid, "turn_limit")?;
+            perform_handoff_locked(&self.inner, goal_id, &old_pid, "turn_limit")?;
         }
         let live_arc = {
             let roots = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
@@ -60,6 +59,19 @@ impl AgentOsKernel {
         };
         let (proc_id, stdin_open) = {
             let live = live_arc.lock().unwrap_or_else(|e| e.into_inner());
+            if live.config.preset_id == "shell"
+                && !matches!(
+                    live.config
+                        .policy_gate
+                        .evaluate_command(content, &live.config.repo_root),
+                    super::policy_gate::GateDecision::Allow
+                )
+            {
+                return Err(E::Forbidden(
+                    "shell command blocked by policy (approval required or read-only reference)"
+                        .into(),
+                ));
+            }
             (live.process_id.clone(), live.stdin.is_some())
         };
         if !stdin_open {
@@ -86,54 +98,6 @@ impl AgentOsKernel {
             .map_err(map_board_err)?
             .ok_or_else(|| E::Missing(format!("Goal not found: {goal_id}")))?;
         Ok(GoalView::from_record(updated, Some(proc_id.to_string())))
-    }
-
-    pub fn update_goal_permission(
-        &self,
-        repo_root: &Path,
-        goal_id: &GoalId,
-        req: UpdatePermissionRequest,
-    ) -> Result<GoalView> {
-        let mode: PermissionMode = req
-            .permission_mode
-            .parse()
-            .map_err(|err: lockbay_core::InvalidAgentOsValue| E::Invalid(err.to_string()))?;
-        let effort = match req.reasoning_effort.as_deref() {
-            Some(raw) => resolve_reasoning_effort("custom", Some(raw))?,
-            None => None,
-        };
-        let db = db_path(repo_root)?;
-        let mut board = Blackboard::new(&db).map_err(map_board_err)?;
-        let existing = board
-            .get_goal(goal_id)
-            .map_err(map_board_err)?
-            .ok_or_else(|| E::Missing(format!("Goal not found: {goal_id}")))?;
-        if mode == PermissionMode::FullAccess && existing.isolation_mode != IsolationMode::Worktree
-        {
-            return Err(E::Invalid("full_access requires worktree isolation".into()));
-        }
-        let mut updated = board
-            .update_goal_permission(goal_id, mode)
-            .map_err(map_board_err)?;
-        if let Some(eff) = effort.as_deref() {
-            updated = board
-                .update_goal_reasoning_effort(goal_id, Some(eff))
-                .map_err(map_board_err)?;
-        }
-        let root_pid = self
-            .inner
-            .roots
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(goal_id)
-            .and_then(|r| r.lock().ok().map(|l| l.process_id.to_string()));
-        let ws = updated.workspace_id.clone();
-        let view = GoalView::from_record(updated, root_pid);
-        self.inner.emit(KernelNotice::GoalUpdated {
-            workspace_id: ws,
-            payload: view.clone(),
-        });
-        Ok(view)
     }
 
     pub fn cancel_goal(&self, repo_root: &Path, goal_id: &GoalId) -> Result<GoalView> {

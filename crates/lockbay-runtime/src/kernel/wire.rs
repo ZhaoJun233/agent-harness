@@ -118,15 +118,19 @@ impl GoalView {
         Self {
             goal_id: rec.goal_id.to_string(),
             workspace_id: rec.workspace_id,
-            title: rec.title,
-            prompt: rec.prompt,
+            title: super::redaction::redact_text(&rec.title),
+            prompt: super::redaction::redact_text(&rec.prompt),
             state: rec.state.as_str().into(),
             permission_mode: rec.permission_mode.as_str().into(),
             isolation_mode: rec.isolation_mode.as_str().into(),
             generation: rec.generation,
             model_name: rec.model_name,
             reasoning_effort: rec.reasoning_effort,
-            reference_dirs: rec.reference_dirs,
+            reference_dirs: rec
+                .reference_dirs
+                .into_iter()
+                .map(|d| super::redaction::redact_text(&d))
+                .collect(),
             usage_limits: LimitsDto::from(&rec.usage_limits),
             root_process_id,
             created_at: rec.created_at,
@@ -175,7 +179,7 @@ impl From<ProcessRecord> for ProcessView {
             reasoning_effort: rec.reasoning_effort,
             worktree_path: rec.worktree_path,
             snapshot_commit: rec.snapshot_commit,
-            exit_summary: rec.exit_summary,
+            exit_summary: rec.exit_summary.map(|s| super::redaction::redact_text(&s)),
             created_at: rec.created_at,
             updated_at: rec.updated_at,
         }
@@ -191,6 +195,7 @@ pub struct AgentOsPresetView {
     pub resolved_path: Option<String>,
     pub model_name: Option<String>,
     pub reasoning_effort: Option<String>,
+    pub default_cli_model: Option<String>,
     pub supported_reasoning_efforts: Vec<String>,
 }
 
@@ -201,12 +206,9 @@ impl AgentOsPresetView {
             .map(|p| {
                 let (model_name, reasoning_effort) =
                     super::model::default_preset_model(p.preset_id);
-                let supported = match p.preset_id {
-                    "claude" | "codex" | "gemini" => {
-                        vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()]
-                    }
-                    _ => Vec::new(),
-                };
+                let default_cli_model =
+                    super::model::default_cli_model(p.preset_id).map(str::to_owned);
+                let supported = super::provider::supported_efforts(p.preset_id);
                 Self {
                     preset_id: p.preset_id.to_owned(),
                     label: p.label.to_owned(),
@@ -215,6 +217,7 @@ impl AgentOsPresetView {
                     resolved_path: p.resolved_path,
                     model_name,
                     reasoning_effort,
+                    default_cli_model,
                     supported_reasoning_efforts: supported,
                 }
             })

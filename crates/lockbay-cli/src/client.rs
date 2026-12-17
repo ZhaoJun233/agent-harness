@@ -46,12 +46,54 @@ pub(crate) fn resolve_data_dir(explicit: Option<&Path>) -> Option<PathBuf> {
         .or_else(|| env::home_dir().map(|h| h.join(".lockbay")))
 }
 
+fn in_process_context() -> bool {
+    const PREFIXES: &[&str] = &[
+        "LOCKBAY_PROC_",
+        "LOCKBAY_PARENT_",
+        "LOCKBAY_GOAL_",
+        "LOCKBAY_SKILLS_",
+        "LOCKBAY_TARGET_",
+        "LOCKBAY_SNAPSHOT_",
+        "HARNESS_PROC_",
+        "HARNESS_PARENT_",
+        "HARNESS_GOAL_",
+        "HARNESS_SKILLS_",
+    ];
+    const MARKERS: &[&str] = &[
+        "LOCKBAY_PROC_TOKEN",
+        "LOCKBAY_PROCESS_ID",
+        "LOCKBAY_PROCESS_KIND",
+        "LOCKBAY_WORKSPACE_ID",
+        "HARNESS_WORKSPACE_ID",
+        "LOCKBAY_CONTEXT_MODE",
+        "LOCKBAY_MODEL_NAME",
+        "LOCKBAY_REASONING_EFFORT",
+    ];
+    let env_marker = env::vars_os().any(|(key, _)| {
+        let Some(key) = key.to_str() else {
+            return false;
+        };
+        let upper = key.to_ascii_uppercase();
+        MARKERS.contains(&upper.as_str()) || PREFIXES.iter().any(|p| upper.starts_with(p))
+    });
+    env_marker
+        || ["LOCKBAY_CLIENT_HEADER", "HARNESS_CLIENT_HEADER"]
+            .iter()
+            .any(|key| {
+                env::var(key).is_ok_and(|value| value.trim().eq_ignore_ascii_case("agent-kernel"))
+            })
+}
+
 pub(crate) fn resolve_token(explicit_data_dir: Option<&Path>) -> Option<String> {
     if let Ok(token) = env::var("LOCKBAY_TOKEN") {
         let trimmed = token.trim().to_owned();
         if !trimmed.is_empty() {
             return Some(trimmed);
         }
+    }
+    // Process-context invocations never auto-fallback to the desktop daemon.token file.
+    if in_process_context() {
+        return None;
     }
     let dir = resolve_data_dir(explicit_data_dir)?;
     let raw = fs::read_to_string(dir.join("daemon.token")).ok()?;

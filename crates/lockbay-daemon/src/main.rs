@@ -136,23 +136,23 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     }
     let _host = resolve_host(opts.host)?;
     let port = resolve_port(opts.port)?;
-    let workspace = opts
+    let explicit_workspace = opts
         .workspace
-        .or_else(|| env_prefer("LOCKBAY_WORKSPACE", "HARNESS_WORKSPACE").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."));
+        .or_else(|| env_prefer("LOCKBAY_WORKSPACE", "HARNESS_WORKSPACE").map(PathBuf::from));
     let parent = opts.ephemeral_parent_pid.map(NonZeroU32::get);
     let watch = watchdog::Parent::open(parent)?;
     let (data, legacy) = directories(opts.data_dir)?;
     let _observability = observability::init_daemon(&data)?;
     // 先由 lockbay-store 抢占 <data_dir>/daemon.lock 单实例锁，再轮换落盘 daemon.token，
     // 最后绑定监听端口，确保端口就绪时磁盘令牌必然已是本实例最新令牌。
-    let registry = Registry::start(
-        &workspace,
-        Directory {
-            data: &data,
-            legacy: legacy.as_deref(),
-        },
-    )
+    let directory = Directory {
+        data: &data,
+        legacy: legacy.as_deref(),
+    };
+    let registry = match explicit_workspace.as_deref() {
+        Some(workspace) => Registry::start(workspace, directory),
+        None => Registry::start_default(directory),
+    }
     .map_err(|err| io::Error::other(err.to_string()))?;
     let personal = lockbay_runtime::personal::Personal::open(&data)?;
     let auth =

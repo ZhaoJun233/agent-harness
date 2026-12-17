@@ -598,3 +598,94 @@ fn kernel_p2b_cli_review_verdict_merge_wire_contract() -> Result<(), Box<dyn Err
     assert_eq!(stdout_json["worktree_removed"], true);
     Ok(())
 }
+
+#[test]
+fn process_context_never_falls_back_to_daemon_token_file() -> TestResult {
+    let dir = std::env::temp_dir().join(format!("lockbay-cli-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("daemon.token"), "file-desktop-secret\n")?;
+    let dir_arg = dir.to_string_lossy().into_owned();
+    let out = Command::new(env!("CARGO_BIN_EXE_lockbay"))
+        .args([
+            "--api-url",
+            "http://127.0.0.1:1",
+            "--data-dir",
+            &dir_arg,
+            "goal",
+            "list",
+            "--workspace",
+            "ws-1",
+        ])
+        .env_remove("LOCKBAY_TOKEN")
+        .env_remove("HARNESS_API_URL")
+        .env_remove("LOCKBAY_API_URL")
+        .env("LOCKBAY_PROCESS_ID", "proc-child")
+        .env("LOCKBAY_PROC_TOKEN", "lbp_child")
+        .output()?;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("missing desktop daemon token"),
+        "process context must not read daemon.token: {stderr}"
+    );
+    assert!(!stderr.contains("file-desktop-secret"));
+    Ok(())
+}
+
+#[test]
+fn residual_process_markers_and_blank_token_never_read_desktop_file() -> TestResult {
+    let dir = std::env::temp_dir().join(format!("lockbay-cli-residual-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("daemon.token"), "residual-desktop-secret\n")?;
+    let dir_arg = dir.to_string_lossy().into_owned();
+    let variants: Vec<Vec<(&str, &str)>> = vec![
+        vec![("LOCKBAY_PARENT_PROCESS_ID", "proc-parent")],
+        vec![("LOCKBAY_GOAL_ID", "goal-fixture")],
+        vec![("LOCKBAY_SKILLS_INDEX", "/tmp/skills.json")],
+        vec![("LOCKBAY_PROC_TOKEN", "")],
+        vec![("LOCKBAY_CLIENT_HEADER", "  agent-kernel  ")],
+        vec![("HARNESS_CLIENT_HEADER", "AgEnT-KeRnEl")],
+        vec![("LOCKBAY_WORKSPACE_ID", "ws-process")],
+    ];
+    for envs in variants {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_lockbay"));
+        cmd.args([
+            "--api-url",
+            "http://127.0.0.1:1",
+            "--data-dir",
+            &dir_arg,
+            "goal",
+            "list",
+            "--workspace",
+            "ws-1",
+        ])
+        .env_remove("LOCKBAY_TOKEN")
+        .env_remove("LOCKBAY_API_URL")
+        .env_remove("HARNESS_API_URL")
+        .env_remove("LOCKBAY_PROC_TOKEN")
+        .env_remove("LOCKBAY_PROCESS_ID")
+        .env_remove("LOCKBAY_PROCESS_KIND")
+        .env_remove("LOCKBAY_PARENT_PROCESS_ID")
+        .env_remove("LOCKBAY_GOAL_ID")
+        .env_remove("LOCKBAY_SKILLS_INDEX")
+        .env_remove("LOCKBAY_WORKSPACE_ID")
+        .env_remove("LOCKBAY_CLIENT_HEADER")
+        .env_remove("HARNESS_CLIENT_HEADER");
+        for (k, v) in &envs {
+            cmd.env(k, v);
+        }
+        let out = cmd.output()?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{envs:?} unexpectedly succeeded");
+        assert!(
+            stderr.contains("missing desktop daemon token"),
+            "{envs:?} must not fall back to daemon.token: {stderr}"
+        );
+        assert!(!stderr.contains("residual-desktop-secret"), "{envs:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

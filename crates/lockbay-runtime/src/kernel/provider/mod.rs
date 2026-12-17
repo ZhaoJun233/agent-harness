@@ -1,0 +1,23 @@
+mod authorize;
+mod batch;
+mod capability;
+mod claude;
+mod codex;
+mod env_path;
+mod gemini;
+mod launch;
+mod slug;
+mod spec;
+mod trust;
+mod version;
+mod win_cmd;
+
+pub(crate) use authorize::{RootPolicy, authorize_root, authorize_spawn};
+pub(crate) use env_path::{
+    apply_extra_env, inject_same_package_path, is_same_package_cli_available, validate_extra_env,
+};
+pub(crate) use launch::{
+    LaunchRequest, default_cli_model, normalized_effort, resolve_launch_command, supported_efforts,
+    validate_model_name,
+};
+pub(crate) use win_cmd::LaunchSpec;

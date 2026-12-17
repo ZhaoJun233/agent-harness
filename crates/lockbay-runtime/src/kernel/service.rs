@@ -40,6 +40,7 @@ pub(super) struct KernelInner {
     pub transcripts: Mutex<HashMap<GoalId, broadcast::Sender<TranscriptEventView>>>,
     pub transcript_io: Mutex<()>,
     pub notify: Mutex<Option<KernelNotify>>,
+    pub coord: super::coordination::GoalCoordinator,
 }
 
 impl KernelInner {
@@ -67,7 +68,13 @@ impl KernelInner {
     ) -> Result<TranscriptEventView> {
         let _guard = self.transcript_io.lock().unwrap_or_else(|e| e.into_inner());
         let mut board = Blackboard::new(db_path).map_err(map_board_err)?;
-        let stored = board.append_transcript(ev).map_err(map_board_err)?;
+        let safe = NewTranscriptEvent {
+            goal_id: ev.goal_id.clone(),
+            process_id: ev.process_id.clone(),
+            kind: ev.kind,
+            payload_json: super::redaction::project_payload_json(ev.kind, &ev.payload_json),
+        };
+        let stored = board.append_transcript(&safe).map_err(map_board_err)?;
         let view = TranscriptEventView::from(stored);
         let _ = self.transcript_tx(&ev.goal_id).send(view.clone());
         Ok(view)
@@ -106,6 +113,7 @@ impl AgentOsKernel {
                 transcripts: Mutex::new(HashMap::new()),
                 transcript_io: Mutex::new(()),
                 notify: Mutex::new(notify),
+                coord: Default::default(),
             }),
         }
     }
@@ -117,13 +125,14 @@ impl AgentOsKernel {
         terminals: Terminals,
         req: CreateGoalRequest,
     ) -> Result<GoalView> {
-        let (permission_mode, isolation_mode, ref_strings) = validate_goal_policy(repo_root, &req)?;
+        let (permission_mode, isolation_mode, ref_strings, policy_gate) =
+            validate_goal_policy(repo_root, &req)?;
 
         let model_name = resolve_model_name(
             &req.preset_id,
             req.model_name.as_deref(),
             req.custom_cmd.as_deref(),
-        );
+        )?;
         let reasoning_effort =
             resolve_reasoning_effort(&req.preset_id, req.reasoning_effort.as_deref())?;
         let goal_id: GoalId = format!("goal-{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
@@ -159,7 +168,11 @@ impl AgentOsKernel {
             .join(".lockbay/runtime")
             .join(goal_id.as_str())
             .join("skills-index.json");
-        write_index_file(&skills.index(), &skills_index_path)
+        let mut skills_index = skills.index();
+        if !super::provider::is_same_package_cli_available() {
+            skills_index.skills.retain(|s| s.id != "lockbay.kernel");
+        }
+        write_index_file(&skills_index, &skills_index_path)
             .map_err(|err| E::Invalid(err.to_string()))?;
 
         let cfg = RootConfig {
@@ -173,13 +186,15 @@ impl AgentOsKernel {
             reasoning_effort,
             custom_cmd: req.custom_cmd,
             isolation_mode,
+            permission_mode,
             skills_index_path,
             max_turns: req.max_turns.unwrap_or(32).max(1),
             context_threshold_pct: req.context_threshold_pct.unwrap_or(80).clamp(10, 100),
             terminals,
+            policy_gate,
         };
         let goal_max_exec = req.max_exec_ms;
-        let spawned = spawn_root(&self.inner, cfg, 1, &req.prompt);
+        let spawned = spawn_root(&self.inner, cfg, 1, &req.prompt, None);
         let (_live, root_proc) = match spawned {
             Ok(pair) => pair,
             Err(err) => {
@@ -206,14 +221,27 @@ impl AgentOsKernel {
             return Ok(Vec::new());
         }
         let board = Blackboard::new(&db).map_err(map_board_err)?;
-        let goals = board
+        // 锁外只枚举 Goal ID；锁内重读完整记录与 live_pid，避免跨代混合视图。
+        let listed = board
             .list_goals(Some(workspace_id))
             .map_err(map_board_err)?;
-        let roots = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
-        let mut out = Vec::with_capacity(goals.len());
-        for rec in goals {
-            let live_pid = roots
-                .get(&rec.goal_id)
+        let goal_ids: Vec<GoalId> = listed.into_iter().map(|rec| rec.goal_id).collect();
+        let mut out = Vec::with_capacity(goal_ids.len());
+        for goal_id in goal_ids {
+            let lock = self.inner.coord.goal_lock(&goal_id);
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(rec) = board.get_goal(&goal_id).map_err(map_board_err)? else {
+                continue;
+            };
+            if rec.workspace_id != workspace_id {
+                continue;
+            }
+            let live_pid = self
+                .inner
+                .roots
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&goal_id)
                 .and_then(|r| r.lock().ok().map(|l| l.process_id.to_string()));
             out.push(GoalView::from_record(rec, live_pid));
         }

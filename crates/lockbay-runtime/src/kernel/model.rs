@@ -1,12 +1,13 @@
 use crate::{
     artifacts::{ArtifactError as E, Result},
-    discovery::{cli_presets, find_executable},
     worktrees::Worktree,
 };
 use lockbay_core::{IsolationMode, ProcessId};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-const ALLOWED_EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max"];
+pub fn default_cli_model(preset_id: &str) -> Option<&'static str> {
+    super::provider::default_cli_model(preset_id)
+}
 
 pub fn default_preset_model(preset_id: &str) -> (Option<String>, Option<String>) {
     match preset_id {
@@ -18,21 +19,22 @@ pub fn default_preset_model(preset_id: &str) -> (Option<String>, Option<String>)
 }
 
 /// 解析生效模型名：显式参数 > `custom_cmd` 内 `--model`/`-m` > 预设默认模型名。
+/// 原始值先校验再采用，超长或含非法字符显式报错，绝不静默截断。
 pub fn resolve_model_name(
     preset_id: &str,
     explicit: Option<&str>,
     custom_cmd: Option<&str>,
-) -> Option<String> {
+) -> Result<Option<String>> {
     if let Some(name) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
-        return Some(name.chars().take(128).collect());
+        return super::provider::validate_model_name(preset_id, explicit.unwrap_or(name)).map(Some);
     }
     if let Some(raw) = custom_cmd
         && let Ok(words) = split_command(raw)
         && let Some(found) = extract_flag(&words, &["--model", "-m"])
     {
-        return Some(found);
+        return super::provider::validate_model_name(preset_id, &found).map(Some);
     }
-    default_preset_model(preset_id).0
+    Ok(default_preset_model(preset_id).0)
 }
 
 /// 解析并校验推理强度档位（如 `low / medium / high / xhigh`），显式非法值硬拒绝。
@@ -40,13 +42,12 @@ pub fn resolve_reasoning_effort(preset_id: &str, explicit: Option<&str>) -> Resu
     match explicit {
         None => Ok(default_preset_model(preset_id).1),
         Some(raw) => {
-            let norm = raw.trim().to_ascii_lowercase();
-            if norm.is_empty() || !ALLOWED_EFFORTS.contains(&norm.as_str()) {
+            if raw.trim().is_empty() {
                 return Err(E::Invalid(format!(
                     "Unsupported reasoning_effort '{raw}'; expected one of minimal/low/medium/high/xhigh/max"
                 )));
             }
-            Ok(Some(norm))
+            super::provider::normalized_effort(raw).map(Some)
         }
     }
 }
@@ -118,50 +119,6 @@ pub(crate) fn split_command(raw: &str) -> Result<Vec<String>> {
     }
 }
 
-pub(super) fn resolve_launch_command(
-    repo_root: &Path,
-    preset_id: &str,
-    model_name: Option<&str>,
-    custom_cmd: Option<&str>,
-) -> Result<(PathBuf, Vec<String>)> {
-    if let Some(raw) = custom_cmd.filter(|s| !s.trim().is_empty()) {
-        let words = split_command(raw)?;
-        let (first, rest) = words
-            .split_first()
-            .ok_or_else(|| E::Invalid("custom_cmd is empty".into()))?;
-        let candidate = Path::new(first);
-        let exe = if candidate.is_absolute() || candidate.components().count() > 1 {
-            Some(repo_root.join(candidate)).filter(|p| p.is_file())
-        } else {
-            find_executable(first)
-        }
-        .ok_or_else(|| E::Invalid(format!("Executable not found: {first}")))?;
-        return Ok((exe, rest.to_vec()));
-    }
-    let preset = cli_presets()
-        .into_iter()
-        .find(|p| p.preset_id == preset_id)
-        .and_then(|p| p.resolved_path)
-        .ok_or_else(|| E::Invalid(format!("CLI preset '{preset_id}' is not installed")))?;
-    let mut args: Vec<String> = match preset_id {
-        "claude" => vec![
-            "--output-format".into(),
-            "stream-json".into(),
-            "--verbose".into(),
-        ],
-        "codex" => vec!["exec".into(), "--json".into()],
-        "gemini" => vec!["--output-format".into(), "stream-json".into()],
-        _ => Vec::new(),
-    };
-    if let Some(model) = model_name
-        && matches!(preset_id, "claude" | "codex" | "gemini")
-    {
-        args.push("--model".into());
-        args.push(model.to_owned());
-    }
-    Ok((PathBuf::from(preset), args))
-}
-
 pub(super) fn build_root_env(
     token: &lockbay_core::RedactedSecret<String>,
     api_port: u16,
@@ -188,6 +145,9 @@ pub(super) fn build_root_env(
     if let Some(e) = &cfg.reasoning_effort {
         env.insert("LOCKBAY_REASONING_EFFORT".into(), e.into());
     }
+    if !super::provider::inject_same_package_path(&mut env) {
+        env.insert("LOCKBAY_KERNEL_CLI".into(), "disabled".into());
+    }
     env
 }
 
@@ -208,4 +168,33 @@ pub(super) fn prepare_cwd(
         return Ok((path.clone(), Some(path.display().to_string()), Some(wt)));
     }
     Ok((cfg.repo_root.clone(), None, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_names_validate_raw_values_before_use() {
+        assert_eq!(
+            resolve_model_name("claude", Some("Claude Opus 4.6"), None)
+                .ok()
+                .flatten()
+                .as_deref(),
+            Some("Claude Opus 4.6")
+        );
+        let over = format!("{}!", "a".repeat(128));
+        assert!(resolve_model_name("claude", Some(&over), None).is_err());
+        assert!(resolve_model_name("claude", Some("bad model"), None).is_err());
+        assert!(resolve_model_name("claude", Some("-rf"), None).is_err());
+        assert_eq!(
+            resolve_model_name("codex", None, Some("codex -m gpt-5.3-codex -c x=1"))
+                .ok()
+                .flatten()
+                .as_deref(),
+            Some("gpt-5.3-codex")
+        );
+        assert!(resolve_reasoning_effort("claude", Some("MINIMAL")).is_ok());
+        assert!(resolve_reasoning_effort("claude", Some("turbo")).is_err());
+    }
 }

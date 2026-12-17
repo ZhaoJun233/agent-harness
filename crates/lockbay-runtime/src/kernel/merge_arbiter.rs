@@ -41,6 +41,18 @@ impl AgentOsKernel {
             .get_process(&worker_id)
             .map_err(map_board_err)?
             .ok_or_else(|| E::Missing(format!("Worker process not found: {worker_id}")))?;
+        let goal = board
+            .get_goal(&claims.goal_id)
+            .map_err(map_board_err)?
+            .ok_or_else(|| E::Missing(format!("Goal not found: {}", claims.goal_id)))?;
+        if goal.permission_mode == lockbay_core::PermissionMode::Ask {
+            return Err(E::Forbidden(
+                "merge requires approval in ask mode; direct merge refused".into(),
+            ));
+        }
+        if goal.state.is_terminal() {
+            return Err(E::Conflict(format!("Goal {} is terminal", claims.goal_id)));
+        }
         if worker.goal_id != claims.goal_id {
             return Err(E::Forbidden("Worker does not belong to this goal".into()));
         }

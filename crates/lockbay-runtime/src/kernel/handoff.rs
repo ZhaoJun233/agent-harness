@@ -1,5 +1,6 @@
 use super::{
-    gc_worktree::{cleanup_goal_worktrees, cleanup_process_worktree},
+    finalize::terminate_exhausted_goal,
+    redaction::redact_text,
     root_guard::{RootConfig, spawn_root},
     rpc_wire::KernelNotice,
     service::KernelInner,
@@ -9,12 +10,16 @@ use crate::{
     artifacts::{ArtifactError as E, Result},
     tasks::map_board_err,
 };
-use lockbay_core::{GoalId, GoalState, ProcessId, ProcessState, TranscriptKind};
+use lockbay_core::{GoalId, ProcessId, ProcessState, TranscriptKind};
 use lockbay_store::{Blackboard, NewGoalHandoff, NewTranscriptEvent, ProcessStatePatch};
 use serde_json::json;
-use std::sync::{Arc, atomic::Ordering};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering},
+};
 
 pub(super) const MAX_AUTO_HANDOFFS: u32 = 5;
+pub(super) const PERMISSION_HANDOFF_REASON: &str = "permission_changed";
 
 pub(super) fn state_only(next_state: ProcessState) -> ProcessStatePatch {
     ProcessStatePatch {
@@ -60,7 +65,7 @@ pub(super) fn reap_in_db(
                 next_state,
                 worktree_path: None,
                 snapshot_commit: None,
-                exit_summary: Some(summary),
+                exit_summary: Some(redact_text(&summary)),
             },
         );
         if let Ok(reaped) = board.update_process_state(proc_id, &state_only(ProcessState::Reaped)) {
@@ -73,27 +78,31 @@ pub(super) fn reap_in_db(
     Ok(())
 }
 
-/// Root 耗尽最大交接代数后，先强杀全量活跃子进程并吊销整 Goal 令牌，再拆解 Worktree 与置 Goal 终态。
-fn terminate_exhausted_goal(inner: &Arc<KernelInner>, cfg: &RootConfig, goal_id: &GoalId) {
-    inner.children.cancel_goal_children(inner, goal_id);
-    inner.tokens.revoke_goal(goal_id);
-    let _ = cleanup_goal_worktrees(&cfg.repo_root, goal_id);
-    if let Ok(mut board) = Blackboard::new(&cfg.db_path)
-        && let Ok(Some(cur)) = board.get_goal(goal_id)
-        && !cur.state.is_terminal()
-        && let Ok(failed_goal) = board.update_goal_state(goal_id, GoalState::Failed)
-    {
-        inner.emit(KernelNotice::GoalUpdated {
-            workspace_id: cfg.workspace_id.clone(),
-            payload: GoalView::from_record(failed_goal, None),
-        });
-    }
-    inner.budgets.clear_goal(goal_id);
-    inner.prune_transcript_if_idle(goal_id);
+/// 原子执行 Root 接力交接：同时严格按 Goal 串行化，避免与权限变更或派生并发竞争。
+pub(super) fn perform_handoff(
+    inner: &Arc<KernelInner>,
+    goal_id: &GoalId,
+    expected_proc: &ProcessId,
+    reason: &str,
+) -> Result<Option<ProcessView>> {
+    let lock = inner.coord.goal_lock(goal_id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    perform_handoff_locked(inner, goal_id, expected_proc, reason)
 }
 
-/// 原子执行 Root 接力交接（`generation -> generation + 1`）：回收旧进程与令牌、写交接快照、拉起新 Root 并保持同一 `goal_id` 对话流连续。
-pub(super) fn perform_handoff(
+pub(super) fn preserve_worktree_path(cfg: &RootConfig, proc_id: &ProcessId) -> Option<PathBuf> {
+    if cfg.isolation_mode != lockbay_core::IsolationMode::Worktree {
+        return None;
+    }
+    let from_db = Blackboard::new(&cfg.db_path)
+        .ok()
+        .and_then(|b| b.get_process(proc_id).ok().flatten())
+        .and_then(|p| p.worktree_path)
+        .map(PathBuf::from);
+    from_db.filter(|p| p.is_dir())
+}
+
+pub(super) fn perform_handoff_locked(
     inner: &Arc<KernelInner>,
     goal_id: &GoalId,
     expected_proc: &ProcessId,
@@ -123,10 +132,16 @@ pub(super) fn perform_handoff(
     };
     inner.budgets.add_retired_ms(goal_id, elapsed_ms);
     inner.tokens.revoke_process(expected_proc);
-    let _ = cleanup_process_worktree(&cfg.repo_root, expected_proc);
+    let preserved_wt = preserve_worktree_path(&cfg, expected_proc);
 
     let mut board = Blackboard::new(&cfg.db_path).map_err(map_board_err)?;
-    let exhausted = old_gen >= MAX_AUTO_HANDOFFS;
+    let auto_count = board
+        .list_goal_handoffs(goal_id)
+        .map_err(map_board_err)?
+        .into_iter()
+        .filter(|h| h.reason != PERMISSION_HANDOFF_REASON)
+        .count() as u32;
+    let exhausted = reason != PERMISSION_HANDOFF_REASON && auto_count >= MAX_AUTO_HANDOFFS - 1;
     let finished_state = if reason == "unexpected_exit" || exhausted {
         ProcessState::Failed
     } else {
@@ -137,7 +152,6 @@ pub(super) fn perform_handoff(
     } else {
         format!("Handed off generation {old_gen} ({reason})")
     };
-    // 无论 Goal 是否已终态或达到最大交接代数，均先将已击杀进程收敛至 Reaped。
     reap_in_db(
         inner,
         &mut board,
@@ -158,7 +172,7 @@ pub(super) fn perform_handoff(
         return Ok(None);
     }
 
-    let snapshot = json!({
+    let snapshot_raw = json!({
         "goal_prompt": cfg.prompt,
         "previous_process_id": expected_proc.as_str(),
         "from_generation": old_gen,
@@ -167,6 +181,7 @@ pub(super) fn perform_handoff(
         "turns_completed": turns,
     })
     .to_string();
+    let snapshot = super::redaction::project_payload_json(TranscriptKind::Handoff, &snapshot_raw);
     let handoff = board
         .record_goal_handoff(&NewGoalHandoff {
             handoff_id: format!("ho-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]),
@@ -182,8 +197,13 @@ pub(super) fn perform_handoff(
     drop(board);
 
     let handoff_prompt = format!("[HANDOFF gen={}] {snapshot}", handoff.to_generation);
-    let (_new_arc, new_proc) =
-        spawn_root(inner, cfg.clone(), handoff.to_generation, &handoff_prompt)?;
+    let (_new_arc, new_proc) = spawn_root(
+        inner,
+        cfg.clone(),
+        handoff.to_generation,
+        &handoff_prompt,
+        preserved_wt.as_deref().map(Path::new),
+    )?;
     if let Ok(new_pid) = new_proc.process_id.parse::<ProcessId>() {
         let _ = inner.append_and_publish_transcript(
             &cfg.db_path,
@@ -200,46 +220,4 @@ pub(super) fn perform_handoff(
         payload: GoalView::from_record(updated_goal, Some(new_proc.process_id.clone())),
     });
     Ok(Some(new_proc))
-}
-
-pub(super) fn finalize_failed_root(
-    inner: &Arc<KernelInner>,
-    cfg: &RootConfig,
-    proc_id: &ProcessId,
-) -> Result<()> {
-    let removed = {
-        let mut guard = inner.roots.lock().unwrap_or_else(|e| e.into_inner());
-        let matches = guard
-            .get(&cfg.goal_id)
-            .is_some_and(|arc| arc.lock().is_ok_and(|r| r.process_id == *proc_id));
-        if matches {
-            guard.remove(&cfg.goal_id)
-        } else {
-            None
-        }
-    };
-    if let Some(arc) = removed {
-        let elapsed_ms = {
-            let mut r = arc.lock().unwrap_or_else(|e| e.into_inner());
-            let ms = r.clock.elapsed_ms();
-            r.kill_tree();
-            ms
-        };
-        inner.budgets.add_retired_ms(&cfg.goal_id, elapsed_ms);
-    }
-    inner.tokens.revoke_process(proc_id);
-    let mut board = Blackboard::new(&cfg.db_path).map_err(map_board_err)?;
-    reap_in_db(
-        inner,
-        &mut board,
-        &cfg.workspace_id,
-        proc_id,
-        (
-            ProcessState::Failed,
-            "Exceeded maximum automatic handoff generations".into(),
-        ),
-    )?;
-    drop(board);
-    terminate_exhausted_goal(inner, cfg, &cfg.goal_id);
-    Ok(())
 }

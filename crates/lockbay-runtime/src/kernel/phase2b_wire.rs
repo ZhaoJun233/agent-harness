@@ -83,12 +83,16 @@ impl From<ProcessVerdictRecord> for VerdictView {
             reviewer_process_id: rec.reviewer_process_id.to_string(),
             target_process_id: rec.target_process_id.map(|id| id.to_string()),
             status: rec.verdict.status.as_str().into(),
-            summary: rec.verdict.summary,
+            summary: super::redaction::redact_text(&rec.verdict.summary),
             findings: rec
                 .verdict
                 .findings
                 .into_iter()
-                .map(ReviewFindingDto::from)
+                .map(|finding| ReviewFindingDto {
+                    severity: finding.severity,
+                    location: finding.location.map(|l| super::redaction::redact_text(&l)),
+                    message: super::redaction::redact_text(&finding.message),
+                })
                 .collect(),
             snapshot_commit: rec.snapshot_commit,
             created_at: rec.created_at,

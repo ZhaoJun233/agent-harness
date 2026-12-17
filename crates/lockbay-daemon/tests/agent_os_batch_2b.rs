@@ -1,6 +1,8 @@
 mod common;
 
-use common::{Daemon, TestResult, git, init_repo, raw_http, recv_event, ws_connect};
+use common::{
+    Daemon, TestResult, git, init_repo, raw_http, recv_event, trusted_scripts_env, ws_connect,
+};
 use lockbay_core::{CapMask, IsolationMode, PermissionMode, ProcessKind};
 use lockbay_runtime::kernel::{
     CanonicalReadOnlyPath, GateDecision, PathScope, PolicyContext, PolicyGate,
@@ -230,7 +232,13 @@ for raw in sys.stdin:
 "#,
     )?;
 
-    let daemon = Daemon::start(&repo, &data).await?;
+    let trusted = trusted_scripts_env(&[&root_script]);
+    let daemon = Daemon::start_with_env(
+        &repo,
+        &data,
+        &[("LOCKBAY_TRUSTED_CUSTOM_SCRIPTS", trusted.as_str())],
+    )
+    .await?;
     let create_path = format!("/api/workspaces/{}/goals", daemon.ws_id);
     let cmd_a = format!(
         "{py} -u \"{}\" \"{}\" handoff",
@@ -498,7 +506,21 @@ for _ in sys.stdin:
 "#,
     )?;
 
-    let daemon = Daemon::start_with_env(&repo, &data, &[("LOCKBAY_BUDGET_TICK_MS", "60")]).await?;
+    let trusted = trusted_scripts_env(&[
+        &root_script,
+        &worker_script,
+        &probe_script,
+        &reviewer_script,
+    ]);
+    let daemon = Daemon::start_with_env(
+        &repo,
+        &data,
+        &[
+            ("LOCKBAY_BUDGET_TICK_MS", "60"),
+            ("LOCKBAY_TRUSTED_CUSTOM_SCRIPTS", trusted.as_str()),
+        ],
+    )
+    .await?;
     let ticket = daemon.ws_ticket().await?;
     let mut ev_ws = ws_connect(
         &daemon.ws_url(&format!(
@@ -1005,6 +1027,7 @@ for _ in sys.stdin:
     )?;
 
     // Part 5A & 5B：顺序 merge（成功即时拆解 Worktree；冲突安全回退保留 Worktree；短 TTL 自动回收）。
+    let trusted = trusted_scripts_env(&[&root_script, &write_worker, &budget_worker]);
     let daemon = Daemon::start_with_env(
         &repo,
         &data,
@@ -1012,6 +1035,7 @@ for _ in sys.stdin:
             ("LOCKBAY_BUDGET_TICK_MS", "80"),
             ("LOCKBAY_GC_TICK_MS", "150"),
             ("LOCKBAY_WORKTREE_TTL_MS", "1200"),
+            ("LOCKBAY_TRUSTED_CUSTOM_SCRIPTS", trusted.as_str()),
         ],
     )
     .await?;
@@ -1271,7 +1295,12 @@ for _ in sys.stdin:
     sleep(Duration::from_millis(200)).await;
 
     // 启动新 daemon -> 自动执行 sweep_orphans_on_startup。
-    let restarted = Daemon::start(&repo, &data).await?;
+    let restarted = Daemon::start_with_env(
+        &repo,
+        &data,
+        &[("LOCKBAY_TRUSTED_CUSTOM_SCRIPTS", trusted.as_str())],
+    )
+    .await?;
     let g3_after = wait_goal_state(&restarted, &g3_id, "FAILED").await?;
     assert_eq!(g3_after["state"], "FAILED");
     assert!(g3_after["root_process_id"].is_null());
@@ -1367,7 +1396,13 @@ for _ in sys.stdin:
 "#,
     )?;
 
-    let daemon = Daemon::start(&repo, &data).await?;
+    let trusted = trusted_scripts_env(&[&root_script, &worker_script]);
+    let daemon = Daemon::start_with_env(
+        &repo,
+        &data,
+        &[("LOCKBAY_TRUSTED_CUSTOM_SCRIPTS", trusted.as_str())],
+    )
+    .await?;
     let goal = daemon
         .req(
             "POST",

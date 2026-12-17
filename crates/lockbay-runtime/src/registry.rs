@@ -1,12 +1,13 @@
 mod inspection;
 mod shutdown;
-use crate::{Directory, session::Mount, wire::*, workspace};
+mod startup;
+use crate::{session::Mount, wire::*, workspace};
 use inspection::Prepared;
 use lockbay_core::SafeId;
 use lockbay_store::{RegistryDisk, SavedRoots, StoreError, WorkspaceRoot};
 use std::{
     io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
 };
 
@@ -128,35 +129,6 @@ fn error_kind(err: &RegistryError) -> &'static str {
 }
 
 impl Registry {
-    pub fn start(initial: &Path, dir: Directory<'_>) -> Result<Self, RegistryError> {
-        let initial = workspace::resolve(initial)?;
-        let disk = RegistryDisk::open(dir.data)?;
-        let saved = disk.load(dir.legacy)?;
-        let mut state = Sessions {
-            audit: crate::audit::Audit::open(dir.data),
-            mounts: Vec::new(),
-            active: None,
-            recent: saved.recent,
-            revision: 1,
-            instance: uuid::Uuid::new_v4().simple().to_string(),
-            next_mount: 1,
-            shutdown: Arc::new(AtomicBool::new(false)),
-        };
-        for path in saved.open_roots.iter().take(LIMIT) {
-            let has_initial = state.mounts.iter().any(|m| m.root.id() == initial.id());
-            if let Ok(root) = workspace::resolve(Path::new(path))
-                && (state.mounts.len() < LIMIT - 1 || root.id() == initial.id() || has_initial)
-                && let Err(err) = state.mount(root)
-            {
-                tracing::warn!(reason = error_kind(&err), "skipping saved workspace");
-            }
-        }
-        let id = state.mount(initial)?;
-        state.select(id)?;
-        disk.save(&state.saved())?;
-        Ok(Self { state, disk })
-    }
-
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             workspaces: self

@@ -76,7 +76,7 @@ impl AgentOsKernel {
             .unwrap_or_default();
         Ok(ProcessLogView {
             process_id: process_id.to_string(),
-            content,
+            content: super::redaction::redact_text(&content),
             truncated,
         })
     }
@@ -98,9 +98,9 @@ impl AgentOsKernel {
             .unwrap_or_default();
         Ok(ProcessReviewView {
             process_id: process_id.to_string(),
-            content,
+            content: super::redaction::redact_text(&content),
             truncated,
-            exit_summary: proc.exit_summary,
+            exit_summary: proc.exit_summary.map(|s| super::redaction::redact_text(&s)),
         })
     }
 
@@ -162,6 +162,7 @@ impl AgentOsKernel {
             r.kill_tree();
         }
         self.inner.tokens.revoke_process(process_id);
+        self.inner.coord.forget_process(process_id);
         let _ = board.cancel_open_asks(process_id);
         self.inner.children.notify_changed();
 
@@ -182,6 +183,7 @@ impl AgentOsKernel {
                     snapshot_commit: None,
                     exit_summary: req
                         .exit_summary
+                        .map(|s| super::redaction::redact_text(&s))
                         .or_else(|| Some("Reaped via kernel".into())),
                 },
             );

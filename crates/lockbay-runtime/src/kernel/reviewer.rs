@@ -1,8 +1,11 @@
 use super::{
-    child_spawn::{ChildSpawnInput, spawn_child},
+    child_spawn::{
+        ChildSpawnInput, PreauthRequest, precheck_child_spawn_locked, spawn_child_locked,
+    },
     gc_worktree::cleanup_process_worktree,
     handoff::reap_in_db,
     phase2b_wire::{SpawnReviewRequest, SubmitVerdictRequest, VerdictView},
+    redaction::redact_text,
     review_bundle::{
         build_review_bundle, read_review_bundle, remove_review_bundle, write_review_bundle,
     },
@@ -34,6 +37,14 @@ fn parse_verdict_status(raw: &str) -> Result<ReviewVerdictStatus> {
     }
 }
 
+fn sanitize_verdict(verdict: &mut ReviewVerdict) {
+    verdict.summary = redact_text(&verdict.summary);
+    for finding in &mut verdict.findings {
+        finding.message = redact_text(&finding.message);
+        finding.location = finding.location.take().map(|l| redact_text(&l));
+    }
+}
+
 impl AgentOsKernel {
     pub fn spawn_review(
         &self,
@@ -45,6 +56,18 @@ impl AgentOsKernel {
         if !claims.cap_mask.contains(CapMask::REVIEW) {
             return Err(E::Forbidden("process lacks REVIEW capability".into()));
         }
+        let lock = self.inner.coord.goal_lock(&claims.goal_id);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        // Capability pre-authorization must precede bundle building and any verify_cmd execution.
+        precheck_child_spawn_locked(
+            claims,
+            repo_root,
+            PreauthRequest {
+                kind: ProcessKind::Reviewer,
+                preset_id: req.preset_id.as_deref(),
+                custom_cmd: req.custom_cmd.as_deref(),
+            },
+        )?;
         let db = db_path(repo_root)?;
         let board = Blackboard::new(&db).map_err(map_board_err)?;
         let goal = board
@@ -85,7 +108,7 @@ impl AgentOsKernel {
         if let Some(sha) = bundle.snapshot_commit.as_ref() {
             extra_env.push(("LOCKBAY_SNAPSHOT_COMMIT".into(), sha.clone()));
         }
-        let view = spawn_child(
+        let view = spawn_child_locked(
             &self.inner,
             claims,
             repo_root,
@@ -120,7 +143,7 @@ impl AgentOsKernel {
             return Err(E::Forbidden("process lacks VERDICT capability".into()));
         }
         let status = parse_verdict_status(&req.status)?;
-        let verdict = ReviewVerdict {
+        let mut verdict = ReviewVerdict {
             status,
             summary: req.summary.trim().to_owned(),
             findings: req.findings.into_iter().map(Into::into).collect(),
@@ -130,6 +153,7 @@ impl AgentOsKernel {
                 "Verdict requires non-empty summary and at least one finding for NEEDS_FIX".into(),
             ));
         }
+        sanitize_verdict(&mut verdict);
         let bundle = read_review_bundle(repo_root, &claims.goal_id, &claims.process_id);
         let target_raw = req
             .target_process_id

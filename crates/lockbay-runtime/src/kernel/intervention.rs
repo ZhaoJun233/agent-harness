@@ -1,7 +1,5 @@
 use super::{
-    gc_worktree::cleanup_process_worktree,
-    handoff::{reap_in_db, record_status_event, state_only},
-    review_bundle::remove_review_bundle,
+    handoff::{record_status_event, state_only},
     rpc_wire::KernelNotice,
     service::AgentOsKernel,
     wire::ProcessView,
@@ -10,7 +8,7 @@ use crate::{
     artifacts::{ArtifactError as E, Result},
     tasks::{logs::db_path, map_board_err},
 };
-use lockbay_core::{GoalId, ProcessId, ProcessKind, ProcessState};
+use lockbay_core::{GoalId, ProcessId, ProcessState};
 use lockbay_store::Blackboard;
 use serde_json::json;
 use std::path::Path;
@@ -52,12 +50,27 @@ impl AgentOsKernel {
         pause: bool,
     ) -> Result<ProcessView> {
         let db = db_path(repo_root)?;
+        let goal_id = {
+            let board = Blackboard::new(&db).map_err(map_board_err)?;
+            board
+                .get_process(proc_id)
+                .map_err(map_board_err)?
+                .ok_or_else(|| E::Missing(format!("Process not found: {proc_id}")))?
+                .goal_id
+        };
+        let lock = self.inner.coord.goal_lock(&goal_id);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut board = Blackboard::new(&db).map_err(map_board_err)?;
         let existing = board
             .get_process(proc_id)
             .map_err(map_board_err)?
             .ok_or_else(|| E::Missing(format!("Process not found: {proc_id}")))?;
         if !pause {
+            if !self.inner.coord.process_valid(proc_id, &existing.goal_id) {
+                return Err(E::Forbidden(
+                    "Process permission epoch is stale; resume rejected".into(),
+                ));
+            }
             if existing.state != ProcessState::Paused {
                 return Err(E::Conflict(format!(
                     "Process {proc_id} is not paused (state={})",
@@ -129,6 +142,16 @@ impl AgentOsKernel {
             return Err(E::Invalid("message content must be non-empty".into()));
         }
         let db = db_path(repo_root)?;
+        let goal_id = {
+            let board = Blackboard::new(&db).map_err(map_board_err)?;
+            board
+                .get_process(proc_id)
+                .map_err(map_board_err)?
+                .ok_or_else(|| E::Missing(format!("Process not found: {proc_id}")))?
+                .goal_id
+        };
+        let lock = self.inner.coord.goal_lock(&goal_id);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let board = Blackboard::new(&db).map_err(map_board_err)?;
         let existing = board
             .get_process(proc_id)
@@ -136,6 +159,11 @@ impl AgentOsKernel {
             .ok_or_else(|| E::Missing(format!("Process not found: {proc_id}")))?;
         if !existing.state.is_live() {
             return Err(E::Conflict(format!("Process {proc_id} is not live")));
+        }
+        if !self.inner.coord.process_valid(proc_id, &existing.goal_id) {
+            return Err(E::Forbidden(
+                "Process permission epoch is stale; message rejected".into(),
+            ));
         }
         drop(board);
 
@@ -156,6 +184,22 @@ impl AgentOsKernel {
                 "No active handle for process {proc_id}"
             )));
         }
+        if let Some(arc) = &root_arc {
+            let live = arc.lock().unwrap_or_else(|e| e.into_inner());
+            if live.config.preset_id == "shell"
+                && !matches!(
+                    live.config
+                        .policy_gate
+                        .evaluate_command(text, &live.config.repo_root),
+                    super::policy_gate::GateDecision::Allow
+                )
+            {
+                return Err(E::Forbidden(
+                    "shell command blocked by policy (approval required or read-only reference)"
+                        .into(),
+                ));
+            }
+        }
         // 先串行落盘并广播单进程纠偏消息，再投递至该进程 stdin，绝不干扰兄弟进程。
         record_status_event(
             &self.inner,
@@ -175,71 +219,12 @@ impl AgentOsKernel {
         }
         Ok(ProcessView::from(existing))
     }
-
-    pub fn cancel_process(&self, repo_root: &Path, proc_id: &ProcessId) -> Result<ProcessView> {
-        let db = db_path(repo_root)?;
-        let mut board = Blackboard::new(&db).map_err(map_board_err)?;
-        let existing = board
-            .get_process(proc_id)
-            .map_err(map_board_err)?
-            .ok_or_else(|| E::Missing(format!("Process not found: {proc_id}")))?;
-        let ws = board
-            .get_goal(&existing.goal_id)
-            .map_err(map_board_err)?
-            .map(|g| g.workspace_id)
-            .unwrap_or_default();
-
-        if let Some(child_arc) = self.inner.children.remove(proc_id) {
-            let mut c = child_arc.lock().unwrap_or_else(|e| e.into_inner());
-            self.inner
-                .budgets
-                .add_retired_ms(&existing.goal_id, c.clock.elapsed_ms());
-            c.kill_tree();
-        } else {
-            let root_arc = {
-                let mut roots = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
-                let matches = roots
-                    .get(&existing.goal_id)
-                    .is_some_and(|arc| arc.lock().is_ok_and(|r| r.process_id == *proc_id));
-                if matches {
-                    roots.remove(&existing.goal_id)
-                } else {
-                    None
-                }
-            };
-            if let Some(arc) = root_arc {
-                arc.lock().unwrap_or_else(|e| e.into_inner()).kill_tree();
-            }
-        }
-        self.inner.tokens.revoke_process(proc_id);
-        let _ = board.cancel_open_asks(proc_id);
-        reap_in_db(
-            &self.inner,
-            &mut board,
-            &ws,
-            proc_id,
-            (
-                ProcessState::Cancelled,
-                "Cancelled via single-process intervention".into(),
-            ),
-        )?;
-        if existing.kind == ProcessKind::Reviewer {
-            remove_review_bundle(repo_root, &existing.goal_id, proc_id);
-            let _ = cleanup_process_worktree(repo_root, proc_id);
-        }
-        self.inner.children.notify_changed();
-        let updated = board
-            .get_process(proc_id)
-            .map_err(map_board_err)?
-            .ok_or_else(|| E::Missing(format!("Process not found: {proc_id}")))?;
-        Ok(ProcessView::from(updated))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lockbay_core::{CapMask, ContextMode, IsolationMode, PermissionMode};
+    use lockbay_core::{CapMask, ContextMode, IsolationMode, PermissionMode, ProcessKind};
     use lockbay_store::{NewGoal, NewProcess, NewProcessAsk, usage::Limits};
     use tempfile::tempdir;
 

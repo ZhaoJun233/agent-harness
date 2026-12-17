@@ -161,17 +161,18 @@ pub(super) fn build_review_bundle(
             (None, None, None, false)
         };
 
+    let redact = super::redaction::redact_text;
     Ok(ReviewBundle {
         goal_id: goal.goal_id.to_string(),
-        goal_prompt: goal.prompt.clone(),
+        goal_prompt: redact(&goal.prompt),
         target_process_id: target.map(|t| t.process_id.to_string()),
         snapshot_commit,
         base_commit,
-        diff,
+        diff: redact(&diff),
         diff_truncated,
         verify_cmd: verify_cmd_clean,
         verify_exit_code,
-        verify_output,
+        verify_output: verify_output.as_deref().map(redact),
         verify_truncated,
     })
 }

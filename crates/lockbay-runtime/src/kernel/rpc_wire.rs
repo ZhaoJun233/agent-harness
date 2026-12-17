@@ -21,10 +21,8 @@ pub struct TranscriptEventView {
 
 impl From<TranscriptEvent> for TranscriptEventView {
     fn from(ev: TranscriptEvent) -> Self {
-        let payload = match serde_json::from_str(&ev.payload_json) {
-            Ok(val) => val,
-            Err(_) => Value::String(ev.payload_json),
-        };
+        let safe = super::redaction::project_payload_json(ev.kind, &ev.payload_json);
+        let payload = serde_json::from_str::<Value>(&safe).unwrap_or(Value::Null);
         Self {
             goal_id: ev.goal_id.to_string(),
             seq: ev.seq,
@@ -128,4 +126,38 @@ pub enum KernelNotice {
         workspace_id: String,
         payload: VerdictView,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lockbay_core::{GoalId, ProcessId, TranscriptKind};
+
+    #[test]
+    fn legacy_transcript_events_are_projected_on_read() {
+        let goal_id: GoalId = "goal-legacy1".parse().unwrap_or_else(|_| unreachable!());
+        let process_id: ProcessId = "proc-legacy1".parse().unwrap_or_else(|_| unreachable!());
+        let raw = r#"{"type":"status","event":"old","session_id":"SESSION_A","thread_id":"THREAD_A","cwd":"/home/x/KEY_A","unlisted":true,"secret_tokens":"SUFFIX_A","note":"Bearer SECRET_A","usage":{"tokens":5}}"#;
+        let view = TranscriptEventView::from(TranscriptEvent {
+            goal_id,
+            seq: 1,
+            process_id,
+            kind: TranscriptKind::Status,
+            payload_json: raw.to_owned(),
+            created_at: "t".into(),
+        });
+        let text = serde_json::to_string(&view).unwrap_or_default();
+        for forbidden in [
+            "SESSION_A",
+            "THREAD_A",
+            "KEY_A",
+            "SUFFIX_A",
+            "SECRET_A",
+            "unlisted",
+        ] {
+            assert!(!text.contains(forbidden), "leaked {forbidden}: {text}");
+        }
+        assert!(text.contains("[REDACTED]"), "{text}");
+        assert!(text.contains("\"tokens\":5"), "{text}");
+    }
 }

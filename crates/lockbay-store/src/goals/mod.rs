@@ -1,4 +1,5 @@
 mod handoffs;
+mod permission;
 mod record;
 mod schema;
 

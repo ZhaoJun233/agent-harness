@@ -1,6 +1,7 @@
 use super::{
     handoff::{record_status_event, state_only},
     phase2_wire::{AskParentRequest, ProcessAskView, ReplyAskRequest},
+    redaction::redact_text,
     rpc_wire::KernelNotice,
     service::{AgentOsKernel, KernelInner},
     token::ProcessClaims,
@@ -26,9 +27,20 @@ fn deliver_answer(
     if trimmed.is_empty() {
         return Err(E::Invalid("answer must be non-empty".into()));
     }
+    let lock = inner.coord.goal_lock(&ask.goal_id);
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if !inner
+        .coord
+        .process_valid(&ask.from_process_id, &ask.goal_id)
+    {
+        return Err(E::Forbidden(
+            "Process permission epoch is stale; answer rejected".into(),
+        ));
+    }
+    let safe_answer = redact_text(trimmed);
     let mut board = Blackboard::new(db).map_err(map_board_err)?;
     let answered = board
-        .reply_ask(&ask.ask_id, trimmed)
+        .reply_ask(&ask.ask_id, &safe_answer)
         .map_err(map_board_err)?;
     if let Some(rec) = board
         .get_process(&ask.from_process_id)
@@ -50,12 +62,12 @@ fn deliver_answer(
         db,
         &ask.goal_id,
         &ask.from_process_id,
-        json!({ "event": "ask_answered", "ask_id": ask.ask_id, "from_process_id": ask.from_process_id.as_str(), "answer": trimmed }),
+        json!({ "event": "ask_answered", "ask_id": ask.ask_id, "from_process_id": ask.from_process_id.as_str(), "answer": safe_answer }),
     );
     if let Some(child_arc) = inner.children.get(&ask.from_process_id) {
         let mut child = child_arc.lock().unwrap_or_else(|e| e.into_inner());
         child.clock.resume();
-        let _ = child.send_line(&format!("[ANSWER ask_id={}] {trimmed}", ask.ask_id));
+        let _ = child.send_line(&format!("[ANSWER ask_id={}] {safe_answer}", ask.ask_id));
     }
     Ok(ProcessAskView::from(answered))
 }
@@ -93,7 +105,7 @@ impl AgentOsKernel {
                 goal_id: claims.goal_id.clone(),
                 from_process_id: claims.process_id.clone(),
                 to_process_id: proc_rec.parent_id,
-                question: question.to_owned(),
+                question: redact_text(question),
             })
             .map_err(map_board_err)?;
         if req.escalate_to_user {

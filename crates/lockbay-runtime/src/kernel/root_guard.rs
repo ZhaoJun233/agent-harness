@@ -1,5 +1,8 @@
+pub(super) use super::exec_handle::LiveRoot;
 use super::{
-    model::{build_root_env, prepare_cwd, resolve_launch_command},
+    model::{build_root_env, prepare_cwd},
+    policy_gate::PolicyGate,
+    provider::{self, RootPolicy},
     root_monitor::{MonitorTarget, spawn_io_monitors},
     rpc_wire::KernelNotice,
     service::KernelInner,
@@ -14,17 +17,14 @@ use crate::{
     worktrees::Worktree,
 };
 use lockbay_core::{
-    CapMask, ContextMode, GoalId, IsolationMode, ProcessId, ProcessKind, ProcessState,
+    CapMask, ContextMode, GoalId, IsolationMode, PermissionMode, ProcessId, ProcessKind,
+    ProcessState,
 };
 use lockbay_store::{Blackboard, NewProcess, ProcessStatePatch};
 use std::{
-    io::Write,
-    path::PathBuf,
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{Arc, Mutex, atomic::AtomicBool},
 };
 
 #[derive(Clone)]
@@ -39,47 +39,12 @@ pub(super) struct RootConfig {
     pub reasoning_effort: Option<String>,
     pub custom_cmd: Option<String>,
     pub isolation_mode: IsolationMode,
+    pub permission_mode: PermissionMode,
     pub skills_index_path: PathBuf,
     pub max_turns: u32,
     pub context_threshold_pct: u8,
     pub terminals: Terminals,
-}
-
-pub(super) struct LiveRoot {
-    pub process_id: ProcessId,
-    pub generation: u32,
-    pub turns: u32,
-    pub config: RootConfig,
-    pub cancel: Arc<AtomicBool>,
-    pub clock: super::child_proc::ExecClock,
-    pub stdin: Option<ChildStdin>,
-    pub child: Child,
-    pub guard: tree::Guard,
-}
-
-impl LiveRoot {
-    pub(super) fn send_line(&mut self, text: &str) -> Result<()> {
-        let Some(stdin) = self.stdin.as_mut() else {
-            return Err(E::Conflict("Root process stdin closed".into()));
-        };
-        stdin.write_all(text.as_bytes())?;
-        stdin.write_all(b"\n")?;
-        stdin.flush()?;
-        Ok(())
-    }
-
-    pub(super) fn kill_tree(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-        self.clock.pause();
-        self.stdin.take();
-        tree::kill(&mut self.child, &mut self.guard);
-    }
-}
-
-impl Drop for LiveRoot {
-    fn drop(&mut self) {
-        self.kill_tree();
-    }
+    pub policy_gate: PolicyGate,
 }
 
 fn rollback_failed_spawn(
@@ -109,6 +74,7 @@ pub(super) fn spawn_root(
     cfg: RootConfig,
     generation: u32,
     initial_input: &str,
+    preserved_worktree: Option<&Path>,
 ) -> Result<(Arc<Mutex<LiveRoot>>, ProcessView)> {
     let proc_id: ProcessId = format!("proc-{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
         .parse()
@@ -116,13 +82,36 @@ pub(super) fn spawn_root(
     let _spawn_guard = inner
         .spawning
         .reserve_root(proc_id.clone(), cfg.goal_id.clone());
-    let (exe, args) = resolve_launch_command(
-        &cfg.repo_root,
-        &cfg.preset_id,
-        cfg.model_name.as_deref(),
-        cfg.custom_cmd.as_deref(),
-    )?;
-    let (cwd, worktree_path, created_wt) = prepare_cwd(&cfg, &proc_id)?;
+    provider::authorize_root(&RootPolicy {
+        provider: &cfg.preset_id,
+        role: ProcessKind::Root,
+        isolation: cfg.isolation_mode,
+        permission: cfg.permission_mode,
+        custom_script: cfg
+            .custom_cmd
+            .as_deref()
+            .is_some_and(|cmd| !cmd.trim().is_empty()),
+        trusted_custom_script: true,
+        has_reference_dirs: !cfg.policy_gate.context().scope.reference_dirs().is_empty(),
+    })?;
+    let spec = provider::resolve_launch_command(provider::LaunchRequest {
+        repo_root: &cfg.repo_root,
+        preset_id: &cfg.preset_id,
+        model_name: cfg.model_name.as_deref(),
+        reasoning_effort: cfg.reasoning_effort.as_deref(),
+        custom_cmd: cfg.custom_cmd.as_deref(),
+        permission: cfg.permission_mode,
+    })?;
+    let (cwd, worktree_path, created_wt) =
+        if let Some(existing) = preserved_worktree.filter(|p| p.is_dir()) {
+            (
+                existing.to_path_buf(),
+                Some(existing.display().to_string()),
+                None,
+            )
+        } else {
+            prepare_cwd(&cfg, &proc_id)?
+        };
     let token = inner
         .tokens
         .issue(NewTokenClaims {
@@ -139,6 +128,7 @@ pub(super) fn spawn_root(
             }
             E::Invalid(err.to_string())
         })?;
+    inner.coord.register_process(&proc_id, &cfg.goal_id);
 
     let mut board = Blackboard::new(&cfg.db_path).map_err(map_board_err)?;
     board
@@ -177,9 +167,9 @@ pub(super) fn spawn_root(
     }
     let env = build_root_env(&token, inner.api_port, &cfg, &proc_id);
 
-    let mut cmd = Command::new(&exe);
-    cmd.args(&args)
-        .current_dir(&cwd)
+    let mut cmd = Command::new(&spec.program);
+    spec.apply_to(&mut cmd);
+    cmd.current_dir(&cwd)
         .env_clear()
         .envs(env)
         .stdin(Stdio::piped())
@@ -216,7 +206,11 @@ pub(super) fn spawn_root(
         child,
         guard,
     };
-    let _ = live.send_line(initial_input);
+    if let Err(err) = live.send_line(initial_input) {
+        live.kill_tree();
+        rollback_failed_spawn(inner, &cfg, &proc_id, created_wt.as_ref(), &err.to_string());
+        return Err(err);
+    }
     let live_arc = Arc::new(Mutex::new(live));
     {
         let mut roots = inner.roots.lock().unwrap_or_else(|e| e.into_inner());
@@ -230,8 +224,8 @@ pub(super) fn spawn_root(
             generation,
             cancel,
             stdout,
-            stderr,
         },
+        stderr,
     );
     let view = ProcessView::from(running);
     inner.emit(KernelNotice::ProcessUpdated {

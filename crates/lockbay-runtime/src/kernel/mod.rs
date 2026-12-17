@@ -3,23 +3,35 @@ mod audit_page;
 pub use audit_page::{AuditPage, AuditQuery, AuditReadError};
 mod budget_tracker;
 mod budget_tree;
+mod child_finish;
 mod child_monitor;
+mod child_pool;
+mod child_preauth;
 mod child_prep;
 mod child_proc;
+mod child_setup;
 mod child_spawn;
 mod command_inspect;
+mod coordination;
+mod exec_handle;
+mod finalize;
 mod fork;
 mod gc;
 mod gc_worktree;
 mod handoff;
 mod intervention;
+mod intervention_cancel;
 mod ipc;
 mod merge_arbiter;
 pub mod model;
+mod monitor_io;
 pub mod paths;
+mod permission;
 pub mod phase2_wire;
 pub mod phase2b_wire;
 pub mod policy_gate;
+mod provider;
+pub(crate) mod redaction;
 mod review_bundle;
 mod reviewer;
 mod root_guard;
@@ -42,7 +54,9 @@ pub use worktree_ledger::WorktreeLedger;
 
 pub use fork::{MAX_CONCURRENT_CHILDREN_PER_GOAL, MAX_PROCESS_DEPTH};
 pub use gc::DEFAULT_WORKTREE_TTL_SECS;
-pub use model::{default_preset_model, resolve_model_name, resolve_reasoning_effort};
+pub use model::{
+    default_cli_model, default_preset_model, resolve_model_name, resolve_reasoning_effort,
+};
 pub use paths::{CanonicalReadOnlyPath, PathPolicyError, PathScope};
 pub use phase2_wire::{
     AskParentRequest, AwaitProcessesRequest, AwaitProcessesResponse, DesktopReplyAskRequest,

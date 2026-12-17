@@ -159,6 +159,14 @@ impl Daemon {
     }
 }
 
+/// Explicit trusted test-fixture contract: canonical script paths for derived custom scripts.
+pub(crate) fn trusted_scripts_env(scripts: &[&Path]) -> String {
+    let joined = std::env::join_paths(scripts.iter().map(|p| p.as_os_str().to_os_string()));
+    joined
+        .map(|os| os.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 pub(crate) async fn raw_http(
     method: &str,
     url: &str,

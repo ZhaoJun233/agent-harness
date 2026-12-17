@@ -20,6 +20,7 @@ impl Terminals {
         if text.is_empty() {
             return;
         }
+        let text = crate::kernel::redaction::redact_text(&text);
         let mut state = self.state();
         if self.is_closed() {
             return;
