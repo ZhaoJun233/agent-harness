@@ -35,4 +35,4 @@
 
 - 设计系统与原子组件规范总表：[v2_05_component_system.png](./v2_05_component_system.png)
 - 定稿前端 Chat/CLI 双模式规范与 Agent OS 契约映射：[CHAT_DUALMODE_UI_SPEC.md](./CHAT_DUALMODE_UI_SPEC.md)
-- 上级总架构与 Backend-First 三阶段计划：[AGENT_OS_ARCHITECTURE_PLAN.md](../AGENT_OS_ARCHITECTURE_PLAN.md)
+- 当前活跃 Phase 5 运行时与桌面端计划：[PHASE5_RUNTIME_DESKTOP_PLAN.md](../PHASE5_RUNTIME_DESKTOP_PLAN.md)

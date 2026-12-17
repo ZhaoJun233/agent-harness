@@ -272,17 +272,14 @@ cargo xtask tier2      # 调用 scripts/verify.py
 
 ## 文档导航
 
-完整文档索引与历史规划状态见 [docs/README.md](./docs/README.md)。
+完整文档索引见 [docs/README.md](./docs/README.md)。
 
 | 文档 | 内容 |
 | :--- | :--- |
-| [AGENT_OS_ARCHITECTURE_PLAN.md](./docs/plans/AGENT_OS_ARCHITECTURE_PLAN.md) | Lockbay Agent OS 架构定稿与原始 Phase 1–3 实施路线（交付现状见根 README，Phase 4 二级页规范见 [SECONDARY_PAGES_UI_SPEC.md](./docs/plans/agent-os-ui/SECONDARY_PAGES_UI_SPEC.md)） |
+| [PHASE5_RUNTIME_DESKTOP_PLAN.md](./docs/plans/PHASE5_RUNTIME_DESKTOP_PLAN.md) | 当前活跃计划：Phase 5 多 Provider 运行时、Tauri v2 桌面端闭环与交互收口（Batch 5A / 5B / 5C） |
 | [CHAT_DUALMODE_UI_SPEC.md](./docs/plans/agent-os-ui/CHAT_DUALMODE_UI_SPEC.md) | 主工作台 Chat / CLI 双模式与视觉基线规范 |
 | [SECONDARY_PAGES_UI_SPEC.md](./docs/plans/agent-os-ui/SECONDARY_PAGES_UI_SPEC.md) | 设置页与二级核心页视觉、交互及契约规范 |
 | [ORCA_UI_REFERENCE_DIGEST.md](./docs/plans/agent-os-ui/ORCA_UI_REFERENCE_DIGEST.md) | UI 空间比例与组件原语参考摘要（零第三方代码 / 运行时耦合） |
-| [LOCKBAY_MIGRATION_PLAN.md](./docs/plans/LOCKBAY_MIGRATION_PLAN.md) | 从旧版 FastAPI 原型迁移到纯 Rust `lockbayd` 的历史规划与阶段检查点 |
-| [ADE_UPGRADE_PLAN.md](./docs/plans/ADE_UPGRADE_PLAN.md) | 多仓常驻 ADE、编辑器与预览代理的历史演进规划 |
-| [FRONTEND_UX_POLISH_PLAN.md](./docs/plans/FRONTEND_UX_POLISH_PLAN.md) | 自由工作台、拖拽分屏与视觉体感升级记录 |
 | [API.md](./docs/specs/API.md) | 个人中枢 REST 增量契约、终端 / 回看与用量网关契约 |
 | [CONFIGURATION.md](./docs/operations/CONFIGURATION.md) | 本地配置、TOML v1、Skills / MCP、鉴权、备份恢复与排障手册 |
 | [models/CONTRACTS.md](./models/CONTRACTS.md) | 形式化模型（WorkspaceRegistry / TaskDag / PolicyProxy）与可执行契约映射 |

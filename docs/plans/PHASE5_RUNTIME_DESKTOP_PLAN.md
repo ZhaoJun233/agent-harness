@@ -2,7 +2,7 @@
 
 > **状态**：✅ Phase 5 定稿方案（已 100% 吸收 `pi Astra(high)` 独立审核全部 **6 P0 / 10 P1 / 4 P2** 与 4 项锁定默认架构裁决；待按 5A → 5B → 5C 顺序开工实施）
 > **基线**：`E:/item/myAgent`（分支 `main`，洁净 `HEAD 590c86b9aaf01dffc7ae67dcc716dfed130d3919`，Rust `1.100.0`、Tauri `2.12.7` / `tauri-plugin-shell 2.6.0`、React `19` / TypeScript `5.8+`）
-> **上游总纲**：[README.md](../../README.md) · [AGENT_OS_ARCHITECTURE_PLAN.md](./AGENT_OS_ARCHITECTURE_PLAN.md) · [CHAT_DUALMODE_UI_SPEC.md](./agent-os-ui/CHAT_DUALMODE_UI_SPEC.md) · [SECONDARY_PAGES_UI_SPEC.md](./agent-os-ui/SECONDARY_PAGES_UI_SPEC.md) · [API.md](../specs/API.md) · [CONFIGURATION.md](../operations/CONFIGURATION.md)
+> **上游总纲**：[README.md](../../README.md) · [CHAT_DUALMODE_UI_SPEC.md](./agent-os-ui/CHAT_DUALMODE_UI_SPEC.md) · [SECONDARY_PAGES_UI_SPEC.md](./agent-os-ui/SECONDARY_PAGES_UI_SPEC.md) · [API.md](../specs/API.md) · [CONFIGURATION.md](../operations/CONFIGURATION.md)
 > **北极星与硬红线**：单入口多进程 Agent OS（多进程而非多工种）、前后端严格分离（低耦合高内聚）、**Backend-First**、个人独立项目；Rust 依赖方向 `store -> core`、`runtime -> core/store`、`daemon/cli -> core/runtime`（二者禁止直读 `store`），`src-tauri` 独立于 workspace 且保持薄壳白名单；前端四层单向依赖 `components -> hooks -> services -> types`；生产文件 ≤ 250 行（`src-tauri/src/*.rs` 含单测总物理行 ≤ 250）、每函数 ≤ 5 参数（Rust 含 `self`）、每模块/impl 公开函数 ≤ 5、前端认知复杂度 ≤ 12、零显式 `any`、`knip = 0`；全量通过 `cargo xtask arch` 与 `python scripts/verify.py`。
 
 ---
