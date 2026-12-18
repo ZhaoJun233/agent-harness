@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, type LockbayApiClient } from "../services/apiClient";
 import {
+  clearRuntimeAuthCredentials,
   type InitialDaemonState,
   isAwaitingShellAuthToken,
   readExpectedParentPid,
@@ -56,6 +57,7 @@ export function useHealthBootstrap(
   onInactiveRef.current = onInactive;
 
   const failOwnership = useCallback((reason: string): void => {
+    clearRuntimeAuthCredentials();
     onInactiveRef.current?.();
     setBootPhase("daemon_failed");
     setBootMessage(reason);
@@ -114,6 +116,7 @@ export function useHealthBootstrap(
     const handleProbeError = (err: unknown): void => {
       if (cancelled) return;
       if (err instanceof ApiError && err.code === "PORT_CONFLICT") {
+        clearRuntimeAuthCredentials();
         onInactiveRef.current?.();
         setBootPhase("port_conflict");
         setBootMessage(err.message);
@@ -159,10 +162,12 @@ export function useHealthBootstrap(
 
     const onAuthReady = (): void => setProbeNonce((prev) => prev + 1);
     window.addEventListener("lockbay-auth-ready", onAuthReady);
+    window.addEventListener("lockbay:auth-updated", onAuthReady);
     void probe();
     return () => {
       cancelled = true;
       window.removeEventListener("lockbay-auth-ready", onAuthReady);
+      window.removeEventListener("lockbay:auth-updated", onAuthReady);
       activeController?.abort();
       if (timer !== null) window.clearTimeout(timer);
     };

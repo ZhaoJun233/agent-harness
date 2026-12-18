@@ -65,11 +65,8 @@ fn authorize_cfg(cfg: &RootConfig) -> Result<()> {
     })
 }
 
-fn cleanup_worktree(wt: Option<&Worktree>) {
-    if let Some(wt) = wt {
-        let _ = wt.remove_for_retry();
-    }
-}
+#[rustfmt::skip]
+fn cleanup_worktree(wt: Option<&Worktree>) { if let Some(wt) = wt { let _ = wt.remove_for_retry(); } }
 
 fn rollback_failed_spawn(
     inner: &Arc<KernelInner>,
@@ -97,7 +94,9 @@ fn rollback_failed_spawn(
 fn running_hook(inner: &Arc<KernelInner>) -> Arc<RunningHook> {
     let weak = Arc::downgrade(inner);
     Arc::new(move |cfg, proc_id| {
-        if let Some(inner) = weak.upgrade() {
+        if let Some(inner) = weak.upgrade()
+            && !inner.is_shutting_down()
+        {
             update_running_state(&inner, cfg, proc_id);
         }
     })
@@ -112,7 +111,7 @@ fn turn_launcher(inner: &Arc<KernelInner>) -> Arc<TurnLauncher> {
         authorize_cfg(req.cfg)?;
         let reservation = inner
             .spawning
-            .reserve_root(req.proc_id.clone(), req.cfg.goal_id.clone());
+            .reserve_root(req.proc_id.clone(), req.cfg.goal_id.clone())?;
         let started = spawn_exec_child(&ExecBlueprint {
             inner: &inner,
             cfg: req.cfg,
@@ -135,6 +134,7 @@ fn turn_launcher(inner: &Arc<KernelInner>) -> Arc<TurnLauncher> {
     })
 }
 
+#[rustfmt::skip]
 pub(super) fn spawn_root(
     inner: &Arc<KernelInner>,
     cfg: RootConfig,
@@ -142,12 +142,13 @@ pub(super) fn spawn_root(
     initial_input: &str,
     preserved_worktree: Option<&Path>,
 ) -> Result<(Arc<Mutex<LiveRoot>>, ProcessView)> {
+    if inner.is_shutting_down() { return Err(E::Conflict("Daemon is shutting down".into())); }
     let proc_id: ProcessId = format!("proc-{}", &uuid::Uuid::new_v4().simple().to_string()[..12])
         .parse()
         .map_err(|_| E::Invalid("failed to allocate process_id".into()))?;
     let _spawn_guard = inner
         .spawning
-        .reserve_root(proc_id.clone(), cfg.goal_id.clone());
+        .reserve_root(proc_id.clone(), cfg.goal_id.clone())?;
     authorize_cfg(&cfg)?;
     let (cwd, worktree_path, created_wt) =
         if let Some(existing) = preserved_worktree.filter(|p| p.is_dir()) {

@@ -5,6 +5,7 @@ import {
   classifyHealthFailure,
   fetchOrNetworkError,
   hasLockbayFingerprint,
+  isAuthBarrierActive,
   parseErrorResponse,
   readExpectedParentPid,
   readJsonBodyOrThrow,
@@ -42,6 +43,9 @@ export async function requestJson<T>(
   schema: z.ZodType<T>,
   timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<T> {
+  if (isAuthBarrierActive()) {
+    throw new ApiError(401, "UNAUTHORIZED", "等待桌面壳完成归属校验并注入控制面令牌");
+  }
   const headers = buildControlPlaneHeaders(init.headers);
   if (init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");

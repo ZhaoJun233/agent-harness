@@ -6,7 +6,11 @@ use std::{collections::BTreeSet, fs, path::Path};
 use walkdir::WalkDir;
 
 const ALLOWED_RUST_FILES: &[&str] = &["lib.rs", "main.rs", "daemon_bootstrap.rs"];
-const ALLOWED_DEPS: &[&str] = &["tauri", "tauri-plugin-shell"];
+const ALLOWED_DEPS: &[&str] = &[
+    "tauri",
+    "tauri-plugin-shell",
+    "tauri-plugin-single-instance",
+];
 const ALLOWED_BUILD_DEPS: &[&str] = &["tauri-build"];
 const REQUIRED_PERMS: &[&str] = &[
     "core:default",
@@ -15,6 +19,13 @@ const REQUIRED_PERMS: &[&str] = &[
 ];
 const REQUIRED_EXTERNAL_BINS: &[&str] = &["binaries/lockbayd", "binaries/lockbay"];
 const MAX_LINES: usize = 250;
+
+fn allowed_dep(name: &str, kind: DependencyKind) -> bool {
+    match kind {
+        DependencyKind::Build => ALLOWED_BUILD_DEPS.contains(&name),
+        _ => ALLOWED_DEPS.contains(&name),
+    }
+}
 
 fn check_cargo_deps(tauri_dir: &Path) -> Result {
     let manifest = tauri_dir.join("Cargo.toml");
@@ -27,11 +38,7 @@ fn check_cargo_deps(tauri_dir: &Path) -> Result {
         .root_package()
         .ok_or("src-tauri/Cargo.toml: missing root package")?;
     for dep in &pkg.dependencies {
-        let allowed = match dep.kind {
-            DependencyKind::Build => ALLOWED_BUILD_DEPS,
-            _ => ALLOWED_DEPS,
-        };
-        if !allowed.contains(&dep.name.as_str()) {
+        if !allowed_dep(&dep.name, dep.kind) {
             return Err(format!(
                 "src-tauri/Cargo.toml: disallowed dependency `{}` ({:?})",
                 dep.name, dep.kind
@@ -259,5 +266,35 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn allows_single_instance_plugin_and_rejects_any_other_dependency() {
+        assert!(allowed_dep(
+            "tauri-plugin-single-instance",
+            DependencyKind::Normal
+        ));
+        assert!(allowed_dep("tauri", DependencyKind::Normal));
+        assert!(allowed_dep("tauri-plugin-shell", DependencyKind::Normal));
+        for rejected in [
+            "tauri-plugin-store",
+            "tauri-plugin-deep-link",
+            "reqwest",
+            "serde",
+            "serde_json",
+            "tokio",
+            "windows-sys",
+            "tokio-tungstenite",
+            "single-instance",
+            "zbus",
+        ] {
+            assert!(
+                !allowed_dep(rejected, DependencyKind::Normal),
+                "unexpected allowed dependency `{rejected}`"
+            );
+        }
+        assert!(allowed_dep("tauri-build", DependencyKind::Build));
+        assert!(!allowed_dep("reqwest", DependencyKind::Build));
+        assert!(!allowed_dep("tauri", DependencyKind::Build));
     }
 }

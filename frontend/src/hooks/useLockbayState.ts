@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, createApiClient } from "../services/apiClient";
-import { isInstanceMismatchError } from "../services/apiErrors";
+import { clearRuntimeAuthCredentials, isInstanceMismatchError } from "../services/apiErrors";
 import { createEventsSocket, type WsConnectionState } from "../services/wsClient";
 import { isAgentOsWsEvent } from "../types/agentOsPayloads";
 import type {
@@ -17,6 +17,7 @@ import type {
   WorkspaceSlice,
 } from "../types/workspaces";
 import { emitAgentOsEvent } from "./agentOsEventBus";
+import { requestShutdownActive } from "./shutdownCoordinator";
 import { createWorkspaceSyncRegistry } from "./snapshotSync";
 import {
   type CloseGuardState,
@@ -26,11 +27,7 @@ import {
 import { useDaemonDiagnostics } from "./useDaemonDiagnostics";
 import { type BootPhase, useHealthBootstrap } from "./useHealthBootstrap";
 import { useLockbaySync } from "./useLockbaySync";
-import {
-  collectWorkspacesNeedingHydrate,
-  selectActiveWorkspacesSummary,
-  useMultiWorkspaceState,
-} from "./useMultiWorkspaceState";
+import { collectWorkspacesNeedingHydrate, useMultiWorkspaceState } from "./useMultiWorkspaceState";
 import { isSlotBusy } from "./useWorkbenchLayout";
 import type { FocusProjection, FocusUpdate } from "./workspaceFocusOrder";
 
@@ -97,18 +94,22 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
     clearAll,
   );
   const { failOwnership } = bootstrap;
+  const handleOwnershipConflict = useCallback((): void => {
+    clearRuntimeAuthCredentials();
+    clearAll();
+    failOwnership(OWNERSHIP_CONFLICT_MSG);
+  }, [clearAll, failOwnership]);
   const reportError = useCallback(
     (err: unknown): void => {
       if (isInstanceMismatchError(err)) {
-        clearAll();
-        failOwnership(OWNERSHIP_CONFLICT_MSG);
+        handleOwnershipConflict();
         return;
       }
       setBannerError(
         err instanceof ApiError ? err.message : err instanceof Error ? err.message : "发生未知错误",
       );
     },
-    [clearAll, failOwnership],
+    [handleOwnershipConflict],
   );
   const dismissError = useCallback((): void => setBannerError(null), []);
 
@@ -183,13 +184,10 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
       onEvent: applyEvent,
       onStatusChange: setWsStatus,
       onReconnect: () => void refreshAll(),
-      onOwnershipConflict: () => {
-        clearAll();
-        failOwnership(OWNERSHIP_CONFLICT_MSG);
-      },
+      onOwnershipConflict: handleOwnershipConflict,
     });
     return () => handle.dispose();
-  }, [api.baseUrl, applyEvent, bootstrap.bootPhase, clearAll, failOwnership, refreshAll]);
+  }, [api.baseUrl, applyEvent, bootstrap.bootPhase, handleOwnershipConflict, refreshAll]);
 
   const effectiveActiveWorkspaces = computeEffectiveActiveWorkspaces(
     bootstrap.bootPhase,
@@ -200,25 +198,22 @@ export function useLockbayState(focusOrder?: FocusProjection): LockbayStateResul
   const offline =
     bootstrap.bootPhase === "daemon_failed" || bootstrap.bootPhase === "port_conflict";
   const hasActiveWork = !offline && multi.activeWorkspaceHasWork;
-  const forceStopAll = useCallback(async (): Promise<void> => {
+  const shutdownActive = useCallback(async () => {
     registry.advanceAllAgentSeq();
-    if (offline) {
-      clearAll();
-      return;
+    if (offline || bootstrap.bootPhase !== "ready") {
+      throw new ApiError(409, "CONFLICT", bootstrap.bootMessage || OWNERSHIP_CONFLICT_MSG);
     }
-    const activeList = selectActiveWorkspacesSummary(storeRef.current);
-    const targets = activeList.map((item) => item.workspaceId);
-    if (targets.length === 0) return;
-    await Promise.allSettled(targets.map((wsId) => api.stopOrchestrator(wsId, 5000)));
-    await refreshAll();
-  }, [api, offline, clearAll, refreshAll, registry, storeRef]);
-  const pending = { dirtyTabCount, diagnostics };
+    const result = await requestShutdownActive(api.baseUrl);
+    if (!result.can_exit || !result.all_stopped || result.failed.length > 0 || result.remaining > 0)
+      void refreshAll();
+    return result;
+  }, [api.baseUrl, bootstrap.bootMessage, bootstrap.bootPhase, offline, refreshAll, registry]);
   const closeGuard = useCloseGuard(
     totalActiveWork,
-    forceStopAll,
+    async () => {},
     reportError,
     effectiveActiveWorkspaces,
-    pending,
+    { dirtyTabCount, diagnostics, shutdownActive },
   );
 
   return {

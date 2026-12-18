@@ -89,7 +89,11 @@ impl Worker {
         };
         self.hub.with_board(|| {
             let mut s = self.hub.state();
-            if self.stopping.load(Ordering::Acquire) || s.draining || self.hub.is_closed() {
+            if self.stopping.load(Ordering::Acquire)
+                || s.draining
+                || self.hub.is_closed()
+                || crate::kernel::shutdown_blocked()
+            {
                 return Ok(None);
             }
             let Some(task) = self.queue.claim(&self.agent, skip)? else {
@@ -136,6 +140,9 @@ impl Terminals {
     pub fn schedule(&self, config: ScheduleConfig, ctx: StartContext) -> Result<ScheduleState> {
         config.validate()?;
         let mut s = self.state();
+        if crate::kernel::shutdown_blocked() {
+            return Err(E::Conflict("Daemon is shutting down".into()));
+        }
         if self.is_closed() || s.draining || s.pool.is_some() || !s.runs.is_empty() {
             return Err(E::Conflict(
                 "Workspace closing or active session running".into(),

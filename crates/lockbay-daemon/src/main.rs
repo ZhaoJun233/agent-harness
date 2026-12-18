@@ -22,6 +22,7 @@ mod scheduler;
 mod schemas;
 mod secondary;
 mod security;
+mod shutdown;
 mod skills;
 mod task_request;
 mod tasks;
@@ -158,6 +159,8 @@ async fn serve() -> Result<(), Box<dyn Error>> {
     let personal = lockbay_runtime::personal::Personal::open(&data)?;
     let auth =
         auth::AuthState::init(&data)?.meter_key(opts.meter_key_stdin, opts.managed_gateway)?;
+    let ownership = shutdown::Ownership::init(&data, parent)?;
+    let (managed_tx, mut managed_rx) = tokio::sync::watch::channel(false);
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let address = listener.local_addr()?;
     writeln!(
@@ -175,15 +178,20 @@ async fn serve() -> Result<(), Box<dyn Error>> {
             allow_dev_origin: opts.allow_dev_origin,
         },
     );
+    let router = router.merge(shutdown::routes(app.clone(), ownership.clone(), managed_tx));
     kernel_maint::sweep_open_workspaces(&app).await;
     let (budget_watch, cleanup) = kernel_maint::spawn_monitors(app.clone());
     axum::serve(listener, router)
         .with_graceful_shutdown(async move {
-            watch.shutdown().await;
+            tokio::select! {
+                () = watch.shutdown() => {}
+                _ = managed_rx.wait_for(|done| *done) => {}
+            }
             budget_watch.abort();
             cleanup.abort();
             app.shutdown().await;
         })
         .await?;
+    ownership.cleanup();
     Ok(())
 }

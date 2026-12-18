@@ -5,11 +5,14 @@ import {
   WsEventSchema,
 } from "../types/protocol";
 import { DEFAULT_API_BASE_URL } from "./apiClient";
+import { isAuthBarrierActive } from "./apiErrors";
 import {
   closeSocketSafely,
+  handleManagedDisconnect,
   handlePolicyClose,
   nextBackoffMs,
   openAuthenticatedSocket,
+  subscribeAuthRecovery,
 } from "./wsTicket";
 
 export type { WsConnectionState };
@@ -32,6 +35,7 @@ export function createEventsSocket(options: EventsSocketOptions): { readonly dis
   let attempt = 0;
   let hasOpenedOnce = false;
   let connectSeq = 0;
+  let authBlocked = false;
 
   const scheduleReconnect = (): void => {
     if (timer !== null) window.clearTimeout(timer);
@@ -64,7 +68,9 @@ export function createEventsSocket(options: EventsSocketOptions): { readonly dis
     };
     ws.onclose = (event) => {
       if (disposed || socket !== ws) return;
+      socket = null;
       if (handlePolicyClose(event, options)) return;
+      if (handleManagedDisconnect()) authBlocked = true;
       options.onStatusChange?.("reconnecting");
       scheduleReconnect();
     };
@@ -75,6 +81,7 @@ export function createEventsSocket(options: EventsSocketOptions): { readonly dis
 
   const connect = (): void => {
     if (disposed) return;
+    authBlocked = isAuthBarrierActive();
     const seq = ++connectSeq;
     options.onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting");
     openAuthenticatedSocket(
@@ -89,11 +96,21 @@ export function createEventsSocket(options: EventsSocketOptions): { readonly dis
     );
   };
 
+  const unsubscribeAuth = subscribeAuthRecovery(() => {
+    if (disposed || socket !== null || (!authBlocked && timer === null)) return;
+    if (timer !== null) window.clearTimeout(timer);
+    timer = null;
+    authBlocked = false;
+    attempt = 0;
+    connect();
+  });
+
   connect();
 
   return {
     dispose: () => {
       disposed = true;
+      unsubscribeAuth();
       if (timer !== null) window.clearTimeout(timer);
       timer = null;
       closeSocketSafely(socket);
@@ -128,10 +145,13 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
   let attempt = 0;
   let hasOpenedOnce = false;
   let connectSeq = 0;
+  let authBlocked = false;
+  let unsubscribeAuth = (): void => {};
 
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    unsubscribeAuth();
     if (timer !== null) window.clearTimeout(timer);
     timer = null;
     closeSocketSafely(socket);
@@ -152,6 +172,19 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
     timer = window.setTimeout(connect, delay);
   };
 
+  const handleClose = (ws: WebSocket, event: CloseEvent): void => {
+    if (disposed || socket !== ws) return;
+    socket = null;
+    if (event.code === 1000 && event.reason === "Workspace closed") {
+      dispose();
+      return;
+    }
+    if (handlePolicyClose(event, options)) return;
+    if (handleManagedDisconnect()) authBlocked = true;
+    options.onStatusChange?.("reconnecting");
+    scheduleReconnect();
+  };
+
   const bindSocket = (ws: WebSocket): void => {
     socket = ws;
     ws.onopen = () => {
@@ -168,17 +201,7 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
     ws.onmessage = (msg) => {
       if (!disposed && socket === ws && typeof msg.data === "string") options.onData(msg.data);
     };
-    ws.onclose = (event) => {
-      if (disposed || socket !== ws) return;
-      socket = null;
-      if (event.code === 1000 && event.reason === "Workspace closed") {
-        dispose();
-        return;
-      }
-      if (handlePolicyClose(event, options)) return;
-      options.onStatusChange?.("reconnecting");
-      scheduleReconnect();
-    };
+    ws.onclose = (event) => handleClose(ws, event);
     ws.onerror = () => {
       if (!disposed && socket === ws && ws.readyState === WebSocket.OPEN) ws.close();
     };
@@ -186,6 +209,7 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
 
   const connect = (): void => {
     if (disposed) return;
+    authBlocked = isAuthBarrierActive();
     const seq = ++connectSeq;
     options.onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting");
     openAuthenticatedSocket(
@@ -199,6 +223,15 @@ export function createTerminalSocket(options: TerminalSocketOptions): TerminalSo
       },
     );
   };
+
+  unsubscribeAuth = subscribeAuthRecovery(() => {
+    if (disposed || socket !== null || (!authBlocked && timer === null)) return;
+    if (timer !== null) window.clearTimeout(timer);
+    timer = null;
+    authBlocked = false;
+    attempt = 0;
+    connect();
+  });
 
   connect();
 

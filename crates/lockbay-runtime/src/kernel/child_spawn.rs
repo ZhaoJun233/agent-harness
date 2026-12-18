@@ -51,10 +51,9 @@ pub(super) fn spawn_child_locked(
     terminals: Terminals,
     input: ChildSpawnInput,
 ) -> Result<ProcessView> {
+    if inner.is_shutting_down() { return Err(E::Conflict("Daemon is shutting down".into())); }
     let prompt = input.prompt.trim().to_owned();
-    if prompt.is_empty() {
-        return Err(E::Invalid("child prompt must be non-empty".into()));
-    }
+    if prompt.is_empty() { return Err(E::Invalid("child prompt must be non-empty".into())); }
     provider::validate_extra_env(&input.extra_env)?;
     let live_ids = inner.children.live_ids_for_goal(&claims.goal_id);
     let next_depth = validate_fork_limits(claims.depth, live_ids.len())?;

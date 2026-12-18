@@ -165,6 +165,7 @@ fn plan_limits_explicit(plan: &SourcePlan, req: &ResumeGoalRequest) -> Result<(O
 #[rustfmt::skip]
 impl AgentOsKernel {
     pub fn resume_goal(&self, repo_root: &Path, terminals: Terminals, source_goal_id: &GoalId, req: ResumeGoalRequest) -> Result<GoalView> {
+        if self.inner.is_shutting_down() { return Err(E::Conflict("Daemon is shutting down".into())); }
         let key = validate_key(req.idempotency_key.as_deref())?;
         let db = db_path(repo_root)?;
         if !db.exists() { return Err(E::Missing(format!("Goal not found: {source_goal_id}"))); }

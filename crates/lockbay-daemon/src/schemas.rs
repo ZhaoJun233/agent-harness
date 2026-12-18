@@ -115,6 +115,18 @@ pub(super) fn print() -> Result<(), Box<dyn Error>> {
     put_ser::<kernel::MergeWorkerResponse>(&mut map, &generator, "merge_worker_response")?;
     put_ser::<kernel::GcReport>(&mut map, &generator, "gc_report")?;
     put_ser::<kernel::KernelNotice>(&mut map, &generator, "kernel_notice")?;
+    put_ser::<kernel::ShutdownActiveResponse>(&mut map, &generator, "shutdown_active")?;
+    put_ser::<crate::shutdown::OwnershipChallengeResponse>(
+        &mut map,
+        &generator,
+        "ownership_challenge",
+    )?;
+    put_de::<crate::shutdown::ManagedShutdownRequest>(&mut map, "managed_shutdown")?;
+    put_ser::<crate::shutdown::ManagedShutdownResponse>(
+        &mut map,
+        &generator,
+        "managed_shutdown_response",
+    )?;
     serde_json::to_writer_pretty(io::stdout().lock(), &Value::Object(map))?;
     Ok(())
 }
@@ -122,6 +134,70 @@ pub(super) fn print() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shutdown_and_ownership_schemas_match_frozen_contract() -> Result<(), Box<dyn Error>> {
+        let mut schemas = Map::new();
+        let generator = schemars::generate::SchemaSettings::draft2020_12()
+            .for_serialize()
+            .into_generator();
+        put_ser::<kernel::ShutdownActiveResponse>(&mut schemas, &generator, "shutdown_active")?;
+        put_ser::<crate::shutdown::OwnershipChallengeResponse>(
+            &mut schemas,
+            &generator,
+            "ownership_challenge",
+        )?;
+        put_de::<crate::shutdown::ManagedShutdownRequest>(&mut schemas, "managed_shutdown")?;
+        put_ser::<crate::shutdown::ManagedShutdownResponse>(
+            &mut schemas,
+            &generator,
+            "managed_shutdown_response",
+        )?;
+        let required = |schema: &Value| -> Vec<String> {
+            schema["required"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let active = &schemas["shutdown_active"];
+        let fields = required(active);
+        for key in [
+            "can_exit",
+            "all_stopped",
+            "stopped_goals",
+            "stopped_slots",
+            "failed",
+            "remaining",
+            "workspaces",
+        ] {
+            assert!(fields.iter().any(|f| f == key), "missing {key}");
+        }
+        assert_eq!(active["properties"]["all_stopped"]["type"], "boolean");
+        assert_eq!(active["properties"]["workspaces"]["type"], "array");
+        let failure = &active["$defs"]["ShutdownFailure"];
+        let failure_fields = required(failure);
+        for key in ["workspace_id", "target_id", "reason"] {
+            assert!(failure_fields.iter().any(|f| f == key), "missing {key}");
+        }
+        let challenge = &schemas["ownership_challenge"];
+        assert!(challenge["properties"].get("shutdown_secret").is_none());
+        assert!(challenge["properties"].get("challenge").is_some());
+        let managed = &schemas["managed_shutdown"];
+        assert_eq!(managed["additionalProperties"], false);
+        let managed_fields = required(managed);
+        for key in ["parent_pid", "instance_id", "shutdown_secret"] {
+            assert!(managed_fields.iter().any(|f| f == key), "missing {key}");
+        }
+        let receipt = required(&schemas["managed_shutdown_response"]);
+        for key in ["accepted", "pid", "instance_id"] {
+            assert!(receipt.iter().any(|f| f == key), "missing {key}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn usage_coverage_and_nullable_preset_patch_are_in_schema() -> Result<(), Box<dyn Error>> {

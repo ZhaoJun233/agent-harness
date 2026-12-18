@@ -3,6 +3,8 @@ name = "lockbay-desktop"
 version = "0.1.0"
 description = "Lockbay Desktop Shell"
 edition = "2021"
+# tests/bootstrap.rs 仅经由 lib.rs 的 #[path] 单元测试模块编译，不作为独立集成测试目标。
+autotests = false
 
 [lib]
 name = "lockbay_desktop_lib"
@@ -14,3 +16,4 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-shell = "2"
+tauri-plugin-single-instance = "2"

@@ -2,14 +2,29 @@ use crate::artifacts::{ArtifactError as E, Result};
 use lockbay_core::{GoalId, ProcessId};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 type SpawnMap = HashMap<ProcessId, (GoalId, bool)>;
 
 /// 原子追踪在途派生进程 `(ProcessId -> (GoalId, is_child))`，同时杜绝并发超额与 GC 误删。
-#[derive(Default)]
-pub(super) struct SpawningSet(Arc<Mutex<SpawnMap>>);
+/// 停机封锁标志与预留共用同一互斥锁，确保“检查停机”与“占用预留”之间无竞态窗口。
+pub(super) struct SpawningSet {
+    map: Arc<Mutex<SpawnMap>>,
+    blocked: Arc<AtomicBool>,
+}
+
+impl Default for SpawningSet {
+    fn default() -> Self {
+        Self {
+            map: Arc::default(),
+            blocked: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
 
 pub(super) struct SpawnReservation {
     set: Arc<Mutex<SpawnMap>>,
@@ -25,16 +40,35 @@ impl Drop for SpawnReservation {
     }
 }
 
+fn shutdown_error() -> E {
+    E::Conflict("Daemon is shutting down".into())
+}
+
 impl SpawningSet {
-    pub(super) fn reserve_root(&self, proc_id: ProcessId, goal_id: GoalId) -> SpawnReservation {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(proc_id.clone(), (goal_id, false));
-        SpawnReservation {
-            set: Arc::clone(&self.0),
-            proc_id,
+    /// 在预留互斥锁内置位停机封锁；此后任何预留都原子拒绝。
+    pub(super) fn block(&self) {
+        let _guard = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        self.blocked.store(true, Ordering::Release);
+    }
+
+    pub(super) fn is_blocked(&self) -> bool {
+        self.blocked.load(Ordering::Acquire)
+    }
+
+    pub(super) fn reserve_root(
+        &self,
+        proc_id: ProcessId,
+        goal_id: GoalId,
+    ) -> Result<SpawnReservation> {
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        if self.blocked.load(Ordering::Acquire) {
+            return Err(shutdown_error());
         }
+        map.insert(proc_id.clone(), (goal_id, false));
+        Ok(SpawnReservation {
+            set: Arc::clone(&self.map),
+            proc_id,
+        })
     }
 
     pub(super) fn try_reserve_child(
@@ -44,7 +78,10 @@ impl SpawningSet {
         live_children: &HashSet<ProcessId>,
         max_children: usize,
     ) -> Result<SpawnReservation> {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        if self.blocked.load(Ordering::Acquire) {
+            return Err(shutdown_error());
+        }
         let in_flight = map
             .iter()
             .filter(|(pid, (gid, is_child))| {
@@ -58,13 +95,13 @@ impl SpawningSet {
         }
         map.insert(proc_id.clone(), (goal_id, true));
         Ok(SpawnReservation {
-            set: Arc::clone(&self.0),
+            set: Arc::clone(&self.map),
             proc_id,
         })
     }
 
     pub(super) fn reservations(&self) -> Vec<(ProcessId, GoalId)> {
-        self.0
+        self.map
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
@@ -72,7 +109,7 @@ impl SpawningSet {
             .collect()
     }
     pub(super) fn snapshot(&self) -> Vec<ProcessId> {
-        self.0
+        self.map
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .keys()
@@ -130,5 +167,19 @@ mod tests {
             2,
         );
         assert!(r4.is_ok());
+    }
+
+    #[test]
+    fn blocked_spawning_set_rejects_root_and_child_reservations() {
+        let set = SpawningSet::default();
+        let gid: GoalId = "goal-block1".parse().unwrap_or_else(|_| unreachable!());
+        let pid: ProcessId = "proc-b1".parse().unwrap_or_else(|_| unreachable!());
+        let child: ProcessId = "proc-b2".parse().unwrap_or_else(|_| unreachable!());
+        set.block();
+        let root = set.reserve_root(pid, gid.clone());
+        assert!(matches!(root, Err(E::Conflict(_))));
+        let kid = set.try_reserve_child(child, gid, &HashSet::new(), 4);
+        assert!(matches!(kid, Err(E::Conflict(_))));
+        assert!(set.reservations().is_empty());
     }
 }

@@ -1,3 +1,4 @@
+import type { ShutdownFailureState } from "../hooks/shutdownCoordinator";
 import type { useDaemonDiagnostics } from "../hooks/useDaemonDiagnostics";
 import type { ActiveWorkspaceWorkSummary } from "../types/workspaces";
 
@@ -7,9 +8,42 @@ interface CloseConfirmModalProps {
   readonly diagnostics?: ReturnType<typeof useDaemonDiagnostics>;
   readonly activeWorkspaces?: readonly ActiveWorkspaceWorkSummary[];
   readonly dirtyTabCount?: number;
+  readonly shutdownFailure?: ShutdownFailureState | null;
   readonly onCancel: () => void;
   readonly onCloseWindowOnly?: () => Promise<void>;
   readonly onConfirmForceClose: () => Promise<void>;
+  readonly onConfirmExplicitForceExit?: () => Promise<void>;
+}
+
+function ShutdownFailurePanel({ failure }: { readonly failure: ShutdownFailureState }) {
+  return (
+    <div
+      role="alert"
+      data-close-shutdown-failure="true"
+      className="mt-3 space-y-1.5 rounded-xl border border-rose-500/45 bg-rose-500/10 p-2.5 text-2xs text-[var(--state-danger)]"
+    >
+      <div className="flex items-center justify-between gap-2 font-medium">
+        <span>{failure.message}</span>
+        {failure.remaining !== null && (
+          <span className="shrink-0 font-mono tabular-nums">剩余：{failure.remaining}</span>
+        )}
+      </div>
+      {failure.failures.length > 0 && (
+        <ul className="max-h-32 space-y-1 overflow-y-auto text-[var(--text-secondary)]">
+          {failure.failures.map((item, idx) => (
+            <li
+              key={`${item.workspaceId ?? "global"}-${item.targetId ?? idx}-${item.reason}`}
+              className="rounded bg-[var(--bg-elevated)] px-2 py-1 font-mono text-3xs"
+            >
+              {item.workspaceId ? `[${item.workspaceId}] ` : ""}
+              {item.targetId ? `${item.targetId}: ` : ""}
+              {item.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 function resolveCloseModalCopy(hasActiveWork: boolean, dirtyTabCount: number) {
@@ -39,32 +73,56 @@ function resolveCloseModalCopy(hasActiveWork: boolean, dirtyTabCount: number) {
   };
 }
 
+function resolvePrimaryButtonLabel(
+  busy: boolean,
+  hasFailure: boolean,
+  confirmLabel: string,
+): string {
+  if (busy) return "正在清理...";
+  return hasFailure ? "重试停止" : confirmLabel;
+}
+
+function resolveModalHeader(
+  diagnostics: ReturnType<typeof useDaemonDiagnostics> | undefined,
+  hasActiveWork: boolean,
+  dirtyTabCount: number,
+) {
+  if (!diagnostics?.active && !diagnostics?.uncertain) {
+    return resolveCloseModalCopy(hasActiveWork, dirtyTabCount);
+  }
+  return {
+    heading: "关闭前请确认跨工作区任务",
+    description: diagnostics.uncertain
+      ? "无法确认当前活跃任务。退出可能会中断其他工作区的任务。"
+      : `所有工作区共有 ${diagnostics.snapshot?.active_goals_count} 个活跃 Goal、${diagnostics.snapshot?.active_processes_count} 个活跃进程。退出可能会中断任务。`,
+    windowOnlyLabel: "仅关闭桌面窗口（后台运行）",
+    confirmLabel: "确认退出",
+  };
+}
+
 export function CloseConfirmModal({
   open,
   busy,
   diagnostics,
   activeWorkspaces = [],
   dirtyTabCount = 0,
+  shutdownFailure = null,
   onCancel,
   onCloseWindowOnly,
   onConfirmForceClose,
+  onConfirmExplicitForceExit,
 }: CloseConfirmModalProps) {
   if (!open) return null;
 
   const totalAgents = activeWorkspaces.reduce((sum, item) => sum + item.activeAgents, 0);
   const hasActiveWork = activeWorkspaces.length > 0;
   const hasDirtyTabs = dirtyTabCount > 0;
-  const kernel = diagnostics?.active || diagnostics?.uncertain;
-  const { heading, description, windowOnlyLabel, confirmLabel } = kernel
-    ? {
-        heading: "关闭前请确认跨工作区任务",
-        description: diagnostics.uncertain
-          ? "无法确认当前活跃任务。退出可能会中断其他工作区的任务。"
-          : `所有工作区共有 ${diagnostics.snapshot?.active_goals_count} 个活跃 Goal、${diagnostics.snapshot?.active_processes_count} 个活跃进程。退出可能会中断任务。`,
-        windowOnlyLabel: "仅关闭桌面窗口（后台运行）",
-        confirmLabel: "确认退出",
-      }
-    : resolveCloseModalCopy(hasActiveWork, dirtyTabCount);
+  const { heading, description, windowOnlyLabel, confirmLabel } = resolveModalHeader(
+    diagnostics,
+    hasActiveWork,
+    dirtyTabCount,
+  );
+  const primaryLabel = resolvePrimaryButtonLabel(busy, shutdownFailure !== null, confirmLabel);
 
   return (
     <div
@@ -120,6 +178,8 @@ export function CloseConfirmModal({
           </div>
         )}
 
+        {shutdownFailure && <ShutdownFailurePanel failure={shutdownFailure} />}
+
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button
             type="button"
@@ -147,8 +207,19 @@ export function CloseConfirmModal({
             onClick={() => void onConfirmForceClose()}
             className="rounded-lg bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
           >
-            {busy ? "正在清理..." : confirmLabel}
+            {primaryLabel}
           </button>
+          {shutdownFailure && onConfirmExplicitForceExit && (
+            <button
+              type="button"
+              data-close-explicit-force-exit="true"
+              disabled={busy}
+              onClick={() => void onConfirmExplicitForceExit()}
+              className="rounded-lg border border-rose-500/50 bg-[var(--cta-danger-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--state-danger)] transition hover:bg-rose-500/20 disabled:opacity-50"
+            >
+              强制退出
+            </button>
+          )}
         </div>
       </div>
     </div>

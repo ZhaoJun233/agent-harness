@@ -1,11 +1,14 @@
 import { type TranscriptEvent, TranscriptEventSchema } from "../types/agentOs";
 import type { WsConnectionState } from "../types/protocol";
+import { isAuthBarrierActive } from "./apiErrors";
 import { DEFAULT_API_BASE_URL } from "./apiTransport";
 import {
   closeSocketSafely,
+  handleManagedDisconnect,
   handlePolicyClose,
   nextBackoffMs,
   openAuthenticatedSocket,
+  subscribeAuthRecovery,
 } from "./wsTicket";
 
 export interface TranscriptSocketOptions {
@@ -72,10 +75,13 @@ export function createTranscriptSocket(options: TranscriptSocketOptions): Transc
   let disposed = false;
   let attempt = 0;
   let connectSeq = 0;
+  let authBlocked = false;
+  let unsubscribeAuth = (): void => {};
 
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    unsubscribeAuth();
     if (timer !== null) window.clearTimeout(timer);
     timer = null;
     closeSocketSafely(socket);
@@ -103,6 +109,19 @@ export function createTranscriptSocket(options: TranscriptSocketOptions): Transc
     }
   };
 
+  const handleClose = (ws: WebSocket, event: CloseEvent): void => {
+    if (disposed || socket !== ws) return;
+    socket = null;
+    if (event.code === 1000 && event.reason === "Workspace closed") {
+      dispose();
+      return;
+    }
+    if (handlePolicyClose(event, options)) return;
+    if (handleManagedDisconnect()) authBlocked = true;
+    options.onStatusChange?.("reconnecting");
+    scheduleReconnect();
+  };
+
   const bindSocket = (ws: WebSocket): void => {
     socket = ws;
     ws.onopen = () => {
@@ -116,17 +135,7 @@ export function createTranscriptSocket(options: TranscriptSocketOptions): Transc
     ws.onmessage = (msg) => {
       if (!disposed && socket === ws) handleMessage(msg.data);
     };
-    ws.onclose = (event) => {
-      if (disposed || socket !== ws) return;
-      socket = null;
-      if (event.code === 1000 && event.reason === "Workspace closed") {
-        dispose();
-        return;
-      }
-      if (handlePolicyClose(event, options)) return;
-      options.onStatusChange?.("reconnecting");
-      scheduleReconnect();
-    };
+    ws.onclose = (event) => handleClose(ws, event);
     ws.onerror = () => {
       if (!disposed && socket === ws && ws.readyState === WebSocket.OPEN) ws.close();
     };
@@ -134,6 +143,7 @@ export function createTranscriptSocket(options: TranscriptSocketOptions): Transc
 
   const connect = (): void => {
     if (disposed) return;
+    authBlocked = isAuthBarrierActive();
     const seq = ++connectSeq;
     options.onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting");
     const wsPath = `${wsPathBase}?after_seq=${cursor.contiguousSeq}`;
@@ -148,6 +158,15 @@ export function createTranscriptSocket(options: TranscriptSocketOptions): Transc
       },
     );
   };
+
+  unsubscribeAuth = subscribeAuthRecovery(() => {
+    if (disposed || socket !== null || (!authBlocked && timer === null)) return;
+    if (timer !== null) window.clearTimeout(timer);
+    timer = null;
+    authBlocked = false;
+    attempt = 0;
+    connect();
+  });
 
   connect();
 

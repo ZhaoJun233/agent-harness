@@ -153,6 +153,7 @@ impl AgentOsKernel {
     #[rustfmt::skip]
     pub(super) fn create_goal_seeded(&self, call: CreateGoalCall<'_>) -> Result<GoalView> {
         let CreateGoalCall { workspace_id, repo_root, terminals, req, seed } = call;
+        if self.inner.is_shutting_down() { return Err(E::Conflict("Daemon is shutting down".into())); }
         let (permission_mode, isolation_mode, ref_strings, policy_gate) = validate_goal_policy(repo_root, &req)?;
         let model_name = resolve_model_name(&req.preset_id, req.model_name.as_deref(), req.custom_cmd.as_deref())?;
         let reasoning_effort = resolve_reasoning_effort(&req.preset_id, req.reasoning_effort.as_deref())?;

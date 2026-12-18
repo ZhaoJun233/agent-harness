@@ -101,12 +101,14 @@ pub(super) fn preserve_worktree_path(cfg: &RootConfig, proc_id: &ProcessId) -> O
     from_db.filter(|p| p.is_dir())
 }
 
+#[rustfmt::skip]
 pub(super) fn perform_handoff_locked(
     inner: &Arc<KernelInner>,
     goal_id: &GoalId,
     expected_proc: &ProcessId,
     reason: &str,
 ) -> Result<Option<ProcessView>> {
+    if inner.is_shutting_down() { return Err(E::Conflict("Daemon is shutting down".into())); }
     let existing = inner
         .roots
         .lock()

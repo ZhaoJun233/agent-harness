@@ -78,6 +78,9 @@ impl Terminals {
             ctx.root.clone()
         };
         let mut s = self.state();
+        if crate::kernel::shutdown_blocked() {
+            return Err(E::Conflict("Daemon is shutting down".into()));
+        }
         if self.is_closed() || s.slots.orchestrator_running || s.draining {
             return Err(E::Conflict(
                 "Stop orchestrator before starting manual agents".into(),

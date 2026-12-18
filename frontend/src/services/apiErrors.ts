@@ -20,16 +20,7 @@ async function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal | nul
   return await new Promise<T>((resolve, reject) => {
     const onAbort = (): void => reject(new DOMException("Aborted", "AbortError"));
     signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (val) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(val);
-      },
-      (err: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      },
-    );
+    promise.finally(() => signal.removeEventListener("abort", onAbort)).then(resolve, reject);
   });
 }
 
@@ -54,9 +45,7 @@ export async function readJsonBodyOrThrow(
   try {
     return await awaitWithSignal(response.json(), signal);
   } catch {
-    if (signal?.aborted) {
-      throw new ApiError(0, "NETWORK_ERROR", "读取后端响应超时或已取消");
-    }
+    if (signal?.aborted) throw new ApiError(0, "NETWORK_ERROR", "读取后端响应超时或已取消");
     throw new ApiError(response.status, nonJsonCode, nonJsonMsg);
   }
 }
@@ -67,12 +56,9 @@ async function readApiErrorBody(
 ): Promise<ApiError | null> {
   try {
     const parsed = ErrorResponseSchema.safeParse(await awaitWithSignal(response.json(), signal));
-    if (parsed.success) {
-      return new ApiError(response.status, parsed.data.code, parsed.data.message);
-    }
+    if (parsed.success) return new ApiError(response.status, parsed.data.code, parsed.data.message);
   } catch (err) {
     if (signal?.aborted) throw err;
-    // 非 JSON 响应继续按状态码分流
   }
   return null;
 }
@@ -93,18 +79,12 @@ export async function classifyHealthFailure(
 ): Promise<ApiError> {
   const bodyError = await readApiErrorBody(response, signal);
   if (bodyError) return bodyError;
-  if (response.status >= 500) {
-    return new ApiError(
-      response.status,
-      "INTERNAL_ERROR",
-      `本地后端返回临时错误（HTTP ${response.status}）`,
-    );
-  }
-  return new ApiError(
-    response.status,
-    "PORT_CONFLICT",
-    `端口已被其他服务占用（HTTP ${response.status}）`,
-  );
+  const isServer = response.status >= 500;
+  const code = isServer ? "INTERNAL_ERROR" : "PORT_CONFLICT";
+  const msg = isServer
+    ? `本地后端返回临时错误（HTTP ${response.status}）`
+    : `端口已被其他服务占用（HTTP ${response.status}）`;
+  return new ApiError(response.status, code, msg);
 }
 
 export async function throwClassifiedResponseError(
@@ -122,9 +102,9 @@ export async function throwClassifiedResponseError(
 }
 
 export function hasLockbayFingerprint(raw: unknown): boolean {
-  if (typeof raw !== "object" || raw === null || !("app" in raw)) return false;
-  const app = (raw as { readonly app?: unknown }).app;
-  return app === "lockbay";
+  return (
+    typeof raw === "object" && raw !== null && (raw as { readonly app?: unknown }).app === "lockbay"
+  );
 }
 
 export function withTimeoutSignal(
@@ -150,24 +130,21 @@ interface LockbayAuthGlobal {
   readonly token?: string;
   readonly managedByShell?: boolean;
 }
-
 interface TauriBootGlobals {
-  readonly __LOCKBAY_EXPECTED_PARENT_PID__?: number;
+  __LOCKBAY_EXPECTED_PARENT_PID__?: number;
   readonly __LOCKBAY_DAEMON_ERROR__?: string;
   readonly __LOCKBAY_DAEMON_TERMINATED__?: boolean;
-  readonly __LOCKBAY_AUTH__?: LockbayAuthGlobal;
+  __LOCKBAY_AUTH__?: LockbayAuthGlobal;
 }
 
 // 仅驻留进程内存的运行时令牌容器，严禁写入 localStorage 或 sessionStorage。
 const runtimeAuthState: { token: string | null } = { token: null };
+const bootGlobals = (): TauriBootGlobals => globalThis as unknown as TauriBootGlobals;
 
-/**
- * 在浏览器开发态一次性消费 URL hash 中的引导令牌并立即清理地址栏，避免历史记录泄露。
- */
+/** 开发态一次性消费 URL hash 引导令牌并立即清理地址栏，避免历史记录泄露。 */
 export function consumeDevBootstrapToken(): string | null {
   if (typeof window === "undefined" || !window.location?.hash) return null;
-  const rawHash = window.location.hash.replace(/^#/, "");
-  const params = new URLSearchParams(rawHash);
+  const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
   const token = params.get("lockbay_token")?.trim() ?? "";
   if (!token) return null;
   runtimeAuthState.token = token;
@@ -176,9 +153,7 @@ export function consumeDevBootstrapToken(): string | null {
   const nextUrl = `${window.location.pathname}${window.location.search}${nextHash ? `#${nextHash}` : ""}`;
   try {
     window.history.replaceState(null, "", nextUrl);
-  } catch {
-    // 忽略受限历史 API 环境异常
-  }
+  } catch {}
   return token;
 }
 
@@ -187,16 +162,42 @@ export function setRuntimeAuthToken(token: string | null): void {
   runtimeAuthState.token = cleaned.length > 0 ? cleaned : null;
 }
 
+export function isManagedByShell(): boolean {
+  return bootGlobals().__LOCKBAY_AUTH__?.managedByShell === true;
+}
+
+/** 终止、归属冲突或失联时同步清除前端缓存的旧令牌与父 PID 归属。 */
+export function clearRuntimeAuthCredentials(): void {
+  runtimeAuthState.token = null;
+  const g = bootGlobals();
+  try {
+    Reflect.deleteProperty(g, "__LOCKBAY_EXPECTED_PARENT_PID__");
+  } catch {}
+  try {
+    if (g.__LOCKBAY_AUTH__?.managedByShell === true) {
+      g.__LOCKBAY_AUTH__ = Object.freeze({ managedByShell: true });
+    } else {
+      Reflect.deleteProperty(g, "__LOCKBAY_AUTH__");
+    }
+  } catch {}
+}
+
 export function readRuntimeAuthToken(): string | null {
-  if (runtimeAuthState.token) return runtimeAuthState.token;
-  const fromHash = consumeDevBootstrapToken();
-  if (fromHash) return fromHash;
-  const injected = (globalThis as unknown as TauriBootGlobals).__LOCKBAY_AUTH__?.token;
-  if (typeof injected === "string") {
-    const trimmed = injected.trim();
-    if (trimmed.length > 0) return trimmed;
+  const g = bootGlobals();
+  if (g.__LOCKBAY_DAEMON_TERMINATED__ === true) {
+    runtimeAuthState.token = null;
+    return null;
   }
-  return null;
+  const injected =
+    typeof g.__LOCKBAY_AUTH__?.token === "string" ? g.__LOCKBAY_AUTH__.token.trim() : "";
+  if (g.__LOCKBAY_AUTH__?.managedByShell === true) {
+    if (injected.length > 0) return injected;
+    runtimeAuthState.token = null;
+    return null;
+  }
+  return (
+    runtimeAuthState.token ?? consumeDevBootstrapToken() ?? (injected.length > 0 ? injected : null)
+  );
 }
 
 export interface InitialDaemonState {
@@ -205,26 +206,29 @@ export interface InitialDaemonState {
 }
 
 export function readExpectedParentPid(): number | null {
-  const pid = (globalThis as unknown as TauriBootGlobals).__LOCKBAY_EXPECTED_PARENT_PID__;
+  const g = bootGlobals();
+  if (g.__LOCKBAY_DAEMON_TERMINATED__ === true) return null;
+  if (g.__LOCKBAY_AUTH__?.managedByShell === true && readRuntimeAuthToken() === null) return null;
+  const pid = g.__LOCKBAY_EXPECTED_PARENT_PID__;
   return typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : null;
 }
 
-function readInitialDaemonError(): string | undefined {
-  const err = (globalThis as unknown as TauriBootGlobals).__LOCKBAY_DAEMON_ERROR__;
-  return typeof err === "string" && err.length > 0 ? err : undefined;
-}
-
 export function readInitialDaemonState(): InitialDaemonState | null {
-  const msg = readInitialDaemonError();
-  if (!msg) return null;
-  const term = (globalThis as unknown as TauriBootGlobals).__LOCKBAY_DAEMON_TERMINATED__;
-  return { message: msg, terminated: term !== false };
+  const g = bootGlobals();
+  const msg = typeof g.__LOCKBAY_DAEMON_ERROR__ === "string" ? g.__LOCKBAY_DAEMON_ERROR__ : "";
+  return msg.length > 0
+    ? { message: msg, terminated: g.__LOCKBAY_DAEMON_TERMINATED__ !== false }
+    : null;
 }
 
 /** 桌面壳托管拉起 lockbayd 期间，等待新轮换的控制面令牌注入内存后再发起业务请求。 */
 export function isAwaitingShellAuthToken(): boolean {
-  const auth = (globalThis as unknown as TauriBootGlobals).__LOCKBAY_AUTH__;
-  return auth?.managedByShell === true && readRuntimeAuthToken() === null;
+  return isManagedByShell() && readRuntimeAuthToken() === null;
+}
+
+/** 托管态未取得有效令牌或守护进程已终止时，阻断业务与 ws-ticket 请求继续携带旧凭据。 */
+export function isAuthBarrierActive(): boolean {
+  return bootGlobals().__LOCKBAY_DAEMON_TERMINATED__ === true || isAwaitingShellAuthToken();
 }
 
 export function isInstanceMismatchError(err: unknown): boolean {

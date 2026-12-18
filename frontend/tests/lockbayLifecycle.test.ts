@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type LockbayStateResult, useLockbayState } from "../src/hooks/useLockbayState";
+import { readExpectedParentPid, readRuntimeAuthToken } from "../src/services/apiErrors";
 import type { WsEvent } from "../src/types/protocol";
 import { idleDiagnostics } from "./diagnosticsFixture";
 
@@ -71,7 +72,27 @@ function Probe() {
 beforeEach(async () => {
   vi.resetAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("fetch", async () => Response.json(idleDiagnostics));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/api/agent-os/shutdown-active")) {
+      try {
+        await mocks.stop();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "stop failed";
+        return Response.json({ code: "INTERNAL_ERROR", message }, { status: 500 });
+      }
+      return Response.json({
+        can_exit: true,
+        all_stopped: true,
+        stopped_goals: 0,
+        stopped_slots: 1,
+        failed: [],
+        remaining: 0,
+        workspaces: [],
+      });
+    }
+    return Response.json(idleDiagnostics);
+  });
   Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {}, configurable: true });
   mocks.tasks.mockResolvedValue([]);
   mocks.socket.mockReturnValue({ dispose: () => {} });
@@ -82,6 +103,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+  Reflect.deleteProperty(globalThis, "__LOCKBAY_AUTH__");
+  Reflect.deleteProperty(globalThis, "__LOCKBAY_EXPECTED_PARENT_PID__");
+  Reflect.deleteProperty(globalThis, "__LOCKBAY_DAEMON_TERMINATED__");
   vi.unstubAllGlobals();
 });
 
@@ -119,8 +143,55 @@ it("asks again after both stop and window destruction fail", async () => {
   await act(async () => state.closeGuard.exitApp());
   await act(async () => state.closeGuard.confirmForceClose());
   expect(state.closeGuard.forceClosing).toBe(false);
+  expect(state.closeGuard.closeConfirmOpen).toBe(true);
+  expect(state.closeGuard.shutdownFailure?.message).toContain("stop timeout");
+  expect(mocks.destroy).toHaveBeenCalledTimes(0);
+
+  await act(async () => state.closeGuard.confirmExplicitForceExit());
+  expect(state.closeGuard.forceClosing).toBe(false);
+  expect(mocks.destroy).toHaveBeenCalledTimes(1);
+
   await act(async () => state.closeGuard.cancelClose());
   await act(async () => state.closeGuard.exitApp());
   expect(state.closeGuard.closeConfirmOpen).toBe(true);
+});
+
+it("never destroys window on retry after 409 ownership conflict until explicit force exit", async () => {
+  const g = globalThis as Record<string, unknown>;
+  g.__LOCKBAY_AUTH__ = Object.freeze({ token: "old-window-token", managedByShell: true });
+  g.__LOCKBAY_EXPECTED_PARENT_PID__ = 7331;
+  let shutdownCalls = 0;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    if (String(input).endsWith("/api/agent-os/shutdown-active")) {
+      shutdownCalls += 1;
+      return Response.json(
+        { code: "CONFLICT", message: "Backend instance belongs to a different desktop window" },
+        { status: 409 },
+      );
+    }
+    return Response.json(idleDiagnostics);
+  });
+  mocks.destroy.mockResolvedValue(undefined);
+
+  await act(async () => state.closeGuard.exitApp());
+  expect(state.closeGuard.closeConfirmOpen).toBe(true);
+
+  await act(async () => state.closeGuard.confirmForceClose());
+  expect(state.bootPhase).toBe("daemon_failed");
+  expect(state.closeGuard.closeConfirmOpen).toBe(true);
+  expect(state.closeGuard.shutdownFailure).not.toBeNull();
+  expect(mocks.destroy).toHaveBeenCalledTimes(0);
+  expect(readRuntimeAuthToken()).toBeNull();
+  expect(readExpectedParentPid()).toBeNull();
+
+  // 点击主按钮“重试停止”绝不可将 offline/归属冲突当作成功放行销毁窗口。
+  await act(async () => state.closeGuard.confirmForceClose());
+  expect(shutdownCalls).toBe(1);
+  expect(state.closeGuard.closeConfirmOpen).toBe(true);
+  expect(state.closeGuard.shutdownFailure).not.toBeNull();
+  expect(mocks.destroy).toHaveBeenCalledTimes(0);
+
+  // 仅显式点击独立“强制退出”按钮才允许销毁窗口。
+  await act(async () => state.closeGuard.confirmExplicitForceExit());
   expect(mocks.destroy).toHaveBeenCalledTimes(1);
 });

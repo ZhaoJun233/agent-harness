@@ -58,7 +58,9 @@ impl AgentOsKernel {
         }
         let lock = self.inner.coord.goal_lock(&claims.goal_id);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        // Capability pre-authorization must precede bundle building and any verify_cmd execution.
+        if self.inner.is_shutting_down() {
+            return Err(E::Conflict("Daemon is shutting down".into()));
+        }
         precheck_child_spawn_locked(
             claims,
             repo_root,
@@ -97,7 +99,6 @@ impl AgentOsKernel {
             None => None,
         };
         drop(board);
-
         let bundle =
             build_review_bundle(repo_root, &goal, target.as_ref(), req.verify_cmd.as_deref())?;
         let bundle_json = serde_json::to_string(&bundle).unwrap_or_default();
@@ -132,7 +133,6 @@ impl AgentOsKernel {
         }
         Ok(view)
     }
-
     pub fn submit_verdict(
         &self,
         claims: &ProcessClaims,

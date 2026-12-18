@@ -48,6 +48,7 @@ mod service_mutations;
 mod service_ops;
 mod service_phase5;
 mod session_meta;
+mod shutdown;
 mod spawning;
 pub mod token;
 pub mod transcript;
@@ -84,6 +85,10 @@ pub use rpc_wire::{
     ReapRequest, TranscriptEventView,
 };
 pub use service::{AgentOsKernel, KernelNotify};
+pub use shutdown::{
+    ShutdownActiveResponse, ShutdownFailure, ShutdownTarget, WorkspaceShutdownReport,
+    ownership_proof, shutdown_blocked,
+};
 pub use token::{
     NewTokenClaims, PROC_TOKEN_ENV, ProcessClaims, ProcessTokenRegistry, TokenError,
     child_process_env,

@@ -18,15 +18,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[rustfmt::skip]
 impl AgentOsKernel {
     fn root_arc(&self, goal_id: &GoalId) -> Result<Arc<Mutex<LiveRoot>>> {
-        self.inner
-            .roots
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(goal_id)
-            .cloned()
-            .ok_or_else(|| E::Conflict(format!("No active Root process for goal {goal_id}")))
+        self.inner.roots.lock().unwrap_or_else(|e| e.into_inner()).get(goal_id).cloned().ok_or_else(|| E::Conflict(format!("No active Root process for goal {goal_id}")))
     }
 
     pub fn send_goal_message(
@@ -35,6 +30,7 @@ impl AgentOsKernel {
         goal_id: &GoalId,
         req: GoalMessageRequest,
     ) -> Result<GoalView> {
+        if self.inner.is_shutting_down() { return Err(E::Conflict("Daemon is shutting down".into())); }
         let content = req.content.trim();
         if content.is_empty() {
             return Err(E::Invalid("message content must be non-empty".into()));

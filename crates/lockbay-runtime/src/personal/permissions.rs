@@ -78,16 +78,20 @@ pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
     protect(path, true)
 }
 
-/// 将控制面 Bearer Token 原子安全落盘：同目录创建随机临时文件并收紧权限（Unix 0600 / Windows 仅当前用户 ACL），
-/// 落盘 sync 后再原子重命名替换 `daemon.token`，防止并发读取半截令牌或跟随符号链接。
+/// 将控制面 Bearer Token 原子安全落盘到 `daemon.token`。
 pub fn write_restricted_token(data_dir: &Path, token: &str) -> io::Result<()> {
+    write_restricted_file(data_dir, "daemon.token", token)
+}
+
+/// 原子安全落盘当前用户独占文件（Unix 0600 / Windows 仅当前用户 ACL）：同目录随机临时文件落盘 sync 后原子重命名。
+pub fn write_restricted_file(data_dir: &Path, name: &str, content: &str) -> io::Result<()> {
+    if name.is_empty() || name.contains(['/', '\\']) {
+        return Err(io::Error::other("invalid restricted file name"));
+    }
     fs::create_dir_all(data_dir)?;
-    let target = data_dir.join("daemon.token");
-    let tmp_path = data_dir.join(format!(
-        ".daemon.token.{}.tmp",
-        uuid::Uuid::new_v4().simple()
-    ));
-    let res = write_temp_and_replace(&tmp_path, &target, token);
+    let target = data_dir.join(name);
+    let tmp_path = data_dir.join(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let res = write_temp_and_replace(&tmp_path, &target, content);
     if res.is_err() {
         let _ = fs::remove_file(&tmp_path);
     }
