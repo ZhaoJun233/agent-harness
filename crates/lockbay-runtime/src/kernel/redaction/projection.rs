@@ -52,6 +52,72 @@ fn project_by_kind(kind: TranscriptKind, map: Map<String, Value>) -> Value {
     Value::Object(out)
 }
 
+fn project_delta_object(delta: &Value) -> Option<Value> {
+    let map = delta.as_object()?;
+    let dtype = map.get("type").and_then(Value::as_str)?;
+    let field = match dtype {
+        "text_delta" => "text",
+        "thinking_delta" => "thinking",
+        _ => return None,
+    };
+    let text = map.get(field).and_then(Value::as_str)?;
+    let mut out = Map::new();
+    out.insert("type".to_owned(), Value::String(dtype.to_owned()));
+    out.insert(field.to_owned(), Value::String(redact_text(text)));
+    Some(Value::Object(out))
+}
+
+fn insert_index(out: &mut Map<String, Value>, map: &Map<String, Value>) {
+    if let Some(index) = map.get("index").filter(|value| value.is_u64()) {
+        out.insert("index".to_owned(), index.clone());
+    }
+}
+
+fn project_stream_event(inner: &Value) -> Option<Map<String, Value>> {
+    let map = inner.as_object()?;
+    let inner_type = map.get("type").and_then(Value::as_str)?;
+    let mut out = Map::new();
+    match inner_type {
+        "content_block_delta" => {
+            out.insert("type".to_owned(), Value::String(inner_type.to_owned()));
+            insert_index(&mut out, map);
+            let delta = project_delta_object(map.get("delta")?)?;
+            out.insert("delta".to_owned(), delta);
+        }
+        "content_block_stop" => {
+            out.insert("type".to_owned(), Value::String(inner_type.to_owned()));
+            insert_index(&mut out, map);
+        }
+        "message_start" => {
+            out.insert("type".to_owned(), Value::String(inner_type.to_owned()));
+            insert_index(&mut out, map);
+            for key in ["context_pct", "context_usage_pct"] {
+                if let Some(value) = map.get(key).filter(|value| value.is_u64()) {
+                    out.insert(key.to_owned(), value.clone());
+                }
+            }
+            if let Some(id) = map
+                .get("message")
+                .and_then(|message| message.get("id"))
+                .and_then(Value::as_str)
+            {
+                out.insert("message".to_owned(), json!({ "id": redact_text(id) }));
+            }
+        }
+        "content_block_start" | "message_delta" | "message_stop" => {
+            out.insert("type".to_owned(), Value::String(inner_type.to_owned()));
+            insert_index(&mut out, map);
+            for key in ["context_pct", "context_usage_pct"] {
+                if let Some(value) = map.get(key).filter(|value| value.is_u64()) {
+                    out.insert(key.to_owned(), value.clone());
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(out)
+}
+
 /// Project one stdout JSON line with a strict top-level event/field whitelist.
 fn project_stdout_json(value: &Value) -> Option<String> {
     let map = value.as_object()?;
@@ -62,19 +128,28 @@ fn project_stdout_json(value: &Value) -> Option<String> {
     if !event_type_allowed(ev_type) {
         return None;
     }
-    let kind = match ev_type {
-        "assistant" | "user" | "content_block_delta" | "thought" | "thinking" | "message" => {
-            TranscriptKind::Status
+    if ev_type == "stream_event" {
+        let inner = project_stream_event(map.get("event")?)?;
+        let mut out = Map::new();
+        out.insert("type".to_owned(), Value::String("stream_event".to_owned()));
+        out.insert("event".to_owned(), Value::Object(inner));
+        for key in ["context_pct", "context_usage_pct"] {
+            if let Some(value) = map.get(key).filter(|value| value.is_u64()) {
+                out.insert(key.to_owned(), value.clone());
+            }
         }
-        "diff" | "file_diff" => TranscriptKind::Diff,
-        "tool_use" | "function_call" => TranscriptKind::ToolCall,
-        "tool_result" | "function_response" => TranscriptKind::ToolResult,
-        _ => TranscriptKind::Status,
-    };
+        return Some(Value::Object(out).to_string());
+    }
     let mut out = Map::new();
     for (key, item) in map {
         if key == "delta" && ev_type == "content_block_delta" {
-            out.insert(key.clone(), sanitize_nested(item.clone()));
+            if let Some(delta) = project_delta_object(item) {
+                out.insert(key.clone(), delta);
+            }
+            continue;
+        }
+        if key == "delta" && ev_type == "message" && item.is_boolean() {
+            out.insert(key.clone(), item.clone());
             continue;
         }
         if !GLOBAL_SAFE.contains(&key.as_str()) || is_secretish_key(key) {
@@ -95,9 +170,14 @@ fn project_stdout_json(value: &Value) -> Option<String> {
         if key == "message" && !item.is_object() {
             continue;
         }
+        if key == "index" && !item.is_u64() {
+            continue;
+        }
         out.insert(key.clone(), sanitize_nested(item.clone()));
     }
-    let _ = kind;
+    if ev_type == "content_block_delta" && !out.contains_key("delta") {
+        return None;
+    }
     Some(Value::Object(out).to_string())
 }
 
@@ -163,6 +243,10 @@ mod tests {
         let usage = project_stdout_lines(r#"{"type":"usage","tokens":250}"#);
         assert!(usage.contains("\"tokens\":250"), "{usage}");
         assert!(usage.contains("\"type\":\"usage\""), "{usage}");
+        let gemini = project_stdout_lines(
+            r#"{"type":"message","role":"model","content":"Hi","delta":true}"#,
+        );
+        assert!(gemini.contains("\"delta\":true"), "{gemini}");
         assert_eq!(
             project_stdout_lines(r#"{"type":"unknown.event","body":"FALLBACK_A"}"#),
             ""
@@ -224,5 +308,51 @@ mod tests {
         }
         assert!(projected.contains("stats"), "{projected}");
         assert!(projected.contains("\"tokens\":3"), "{projected}");
+    }
+
+    #[test]
+    fn stream_event_wrappers_and_block_stop_project_safely_without_weakening_redaction() {
+        let delta = r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Hi Bearer SECRET_A","extra":"drop"},"secret":"leak"}}"#;
+        let out = project_stdout_lines(delta);
+        assert!(out.contains("\"type\":\"stream_event\""), "{out}");
+        assert!(out.contains("\"content_block_delta\""), "{out}");
+        assert!(out.contains("\"index\":1"), "{out}");
+        assert!(out.contains("Bearer [REDACTED]"), "{out}");
+        for forbidden in ["SECRET_A", "extra", "secret", "leak"] {
+            assert!(!out.contains(forbidden), "leaked {forbidden}: {out}");
+        }
+
+        let stop = r#"{"type":"stream_event","event":{"type":"content_block_stop","index":2}}"#;
+        let projected = project_stdout_lines(stop);
+        assert!(projected.contains("\"content_block_stop\""), "{projected}");
+        assert!(projected.contains("\"index\":2"), "{projected}");
+
+        let top_stop = project_stdout_lines(r#"{"type":"content_block_stop","index":3}"#);
+        assert!(top_stop.contains("\"index\":3"), "{top_stop}");
+
+        let top_delta = project_stdout_lines(
+            r#"{"type":"content_block_delta","index":4,"delta":{"type":"text_delta","text":"ok"}}"#,
+        );
+        assert!(top_delta.contains("\"text\":\"ok\""), "{top_delta}");
+        assert!(top_delta.contains("\"index\":4"), "{top_delta}");
+
+        assert_eq!(
+            project_stdout_lines(
+                r#"{"type":"stream_event","event":{"type":"unexpected_event","index":0}}"#
+            ),
+            ""
+        );
+        assert_eq!(
+            project_stdout_lines(
+                r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"x"}}}"#
+            ),
+            ""
+        );
+
+        let start = r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg-A","secret":"leak","usage":{"input_tokens":5}}}}"#;
+        let projected = project_stdout_lines(start);
+        assert!(projected.contains("\"id\":\"msg-A\""), "{projected}");
+        assert!(!projected.contains("leak"), "{projected}");
+        assert!(!projected.contains("input_tokens"), "{projected}");
     }
 }

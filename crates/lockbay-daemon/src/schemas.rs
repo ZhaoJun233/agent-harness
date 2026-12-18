@@ -68,6 +68,7 @@ pub(super) fn print() -> Result<(), Box<dyn Error>> {
     put_de::<kernel::CreateGoalRequest>(&mut map, "create_goal")?;
     put_de::<kernel::GoalMessageRequest>(&mut map, "goal_message")?;
     put_de::<kernel::UpdatePermissionRequest>(&mut map, "update_permission")?;
+    put_de::<kernel::ResumeGoalRequest>(&mut map, "resume_goal")?;
     put_ser::<kernel::ProcessView>(&mut map, &generator, "process")?;
     put_ser::<kernel::TranscriptEventView>(&mut map, &generator, "transcript_event")?;
     put_ser::<kernel::ProcessLogView>(&mut map, &generator, "process_log")?;
@@ -81,6 +82,11 @@ pub(super) fn print() -> Result<(), Box<dyn Error>> {
     put_ser::<kernel::UsageSummary>(&mut map, &generator, "usage_summary")?;
     put_de::<kernel::UsageQuery>(&mut map, "usage_query")?;
     put_ser::<crate::secondary::settings::Diagnostics>(&mut map, &generator, "diagnostics")?;
+    put_ser::<kernel::provider_probe::ProviderDiagnostics>(
+        &mut map,
+        &generator,
+        "provider_diagnostics",
+    )?;
     put_de::<kernel::SimulationRequest>(&mut map, "policy_simulation_request")?;
     put_ser::<kernel::Simulation>(&mut map, &generator, "policy_simulation")?;
     put_ser::<lockbay_runtime::personal::UiDefaults>(&mut map, &generator, "ui_defaults")?;

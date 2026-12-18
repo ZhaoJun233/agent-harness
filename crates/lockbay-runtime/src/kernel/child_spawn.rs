@@ -6,6 +6,7 @@ use super::{
     },
     child_proc::{ExecClock, LiveChild},
     fork::{MAX_CONCURRENT_CHILDREN_PER_GOAL, validate_fork_limits},
+    input_queue::{InputQueue, StartupGate},
     provider,
     rpc_wire::KernelNotice,
     service::KernelInner,
@@ -42,6 +43,7 @@ pub(super) fn spawn_child(
     spawn_child_locked(inner, claims, repo_root, terminals, input)
 }
 
+#[rustfmt::skip]
 pub(super) fn spawn_child_locked(
     inner: &Arc<KernelInner>,
     claims: &ProcessClaims,
@@ -191,7 +193,8 @@ pub(super) fn spawn_child_locked(
         return Err(E::Io(std::io::Error::other("missing child stdio pipes")));
     };
     let cancel = Arc::new(AtomicBool::new(false));
-    let mut live = LiveChild {
+    let gate = StartupGate::new();
+    let live = LiveChild {
         process_id: proc_id.clone(),
         goal_id: claims.goal_id.clone(),
         workspace_id: claims.workspace_id.clone(),
@@ -199,13 +202,35 @@ pub(super) fn spawn_child_locked(
         cancel: Arc::clone(&cancel),
         clock: ExecClock::start_running(),
         max_exec_ms: input.max_exec_ms,
-        stdin: Some(stdin),
+        stdin: Some(InputQueue::start(stdin)),
         child,
         guard,
     };
-    let initial = compose_prompt(&prompt, input.summary_context.as_deref());
-    if let Err(err) = live.send_line(&initial) {
-        live.kill_tree();
+    let live_arc = Arc::new(Mutex::new(live));
+    inner.children.insert(proc_id.clone(), Arc::clone(&live_arc));
+    spawn_child_monitors(
+        inner,
+        ChildMonitorSpec {
+            meta: ChildMeta {
+                workspace_id: claims.workspace_id.clone(),
+                goal_id: claims.goal_id.clone(),
+                proc_id: proc_id.clone(),
+                kind: input.kind,
+                preset_id: spec.preset_id,
+                repo_root: repo_root.to_path_buf(),
+                db_path: db.clone(),
+                terminals,
+                cancel,
+                gate: gate.clone(),
+            },
+            stdout,
+            stderr,
+        },
+    );
+    let initial = compose_prompt(&prompt, input.summary_context.as_deref()); let sent = live_arc.lock().unwrap_or_else(|e| e.into_inner()).send_line(&initial);
+    if let Err(err) = sent {
+        gate.abort();
+        if let Some(arc) = inner.children.remove(&proc_id) { arc.lock().unwrap_or_else(|e| e.into_inner()).kill_tree(); }
         rollback_child_spawn(
             inner,
             &db,
@@ -215,27 +240,7 @@ pub(super) fn spawn_child_locked(
         );
         return Err(err);
     }
-    inner
-        .children
-        .insert(proc_id.clone(), Arc::new(Mutex::new(live)));
-    spawn_child_monitors(
-        inner,
-        ChildMonitorSpec {
-            meta: ChildMeta {
-                workspace_id: claims.workspace_id.clone(),
-                goal_id: claims.goal_id.clone(),
-                proc_id,
-                kind: input.kind,
-                preset_id: spec.preset_id,
-                repo_root: repo_root.to_path_buf(),
-                db_path: db,
-                terminals,
-                cancel,
-            },
-            stdout,
-            stderr,
-        },
-    );
+    gate.commit();
     let view = ProcessView::from(running);
     inner.emit(KernelNotice::ProcessUpdated {
         workspace_id: claims.workspace_id.clone(),

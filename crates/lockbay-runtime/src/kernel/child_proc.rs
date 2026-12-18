@@ -1,13 +1,13 @@
 pub(super) use super::child_pool::ChildPool;
+use super::input_queue::{InputQueue, validate_input};
 use crate::{
     artifacts::{ArtifactError as E, Result},
     git_exec::tree,
 };
 use lockbay_core::{GoalId, ProcessId};
 use std::{
-    io::Write,
     path::PathBuf,
-    process::{Child, ChildStdin},
+    process::Child,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -65,23 +65,25 @@ pub(super) struct LiveChild {
     pub cancel: Arc<AtomicBool>,
     pub clock: ExecClock,
     pub max_exec_ms: Option<u64>,
-    pub stdin: Option<ChildStdin>,
+    pub stdin: Option<InputQueue>,
     pub child: Child,
     pub guard: tree::Guard,
 }
 
 impl LiveChild {
-    pub(super) fn send_line(&mut self, text: &str) -> Result<()> {
-        if text.as_bytes().contains(&0) {
-            return Err(E::Invalid("stdin input contains NUL".into()));
-        }
-        let Some(stdin) = self.stdin.as_mut() else {
+    pub(super) fn preflight(&self, text: &str) -> Result<()> {
+        validate_input(text)?;
+        let Some(queue) = self.stdin.as_ref() else {
             return Err(E::Conflict("Child process stdin closed".into()));
         };
-        stdin.write_all(text.as_bytes())?;
-        stdin.write_all(b"\n")?;
-        stdin.flush()?;
-        Ok(())
+        queue.check_open(text)
+    }
+
+    pub(super) fn send_line(&mut self, text: &str) -> Result<()> {
+        let Some(queue) = self.stdin.as_ref() else {
+            return Err(E::Conflict("Child process stdin closed".into()));
+        };
+        queue.send_line(text)
     }
 
     pub(super) fn kill_tree(&mut self) {

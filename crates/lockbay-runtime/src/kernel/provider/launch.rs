@@ -1,5 +1,6 @@
 use super::{
-    claude, codex, gemini,
+    CapabilityDecision, CapabilityQuery, LaunchKind, OsFamily, claude, codex, evaluate_capability,
+    gemini,
     slug::{ALLOWED_EFFORTS, validate_effort, validate_model_slug},
     trust, version, win_cmd,
 };
@@ -8,7 +9,7 @@ use crate::{
     discovery::{cli_presets, find_executable},
     kernel::model::{default_preset_model, split_command},
 };
-use lockbay_core::PermissionMode;
+use lockbay_core::{IsolationMode, PermissionMode, ProcessKind};
 use std::path::{Path, PathBuf};
 
 pub(crate) struct LaunchRequest<'a> {
@@ -18,6 +19,16 @@ pub(crate) struct LaunchRequest<'a> {
     pub reasoning_effort: Option<&'a str>,
     pub custom_cmd: Option<&'a str>,
     pub permission: PermissionMode,
+}
+
+impl<'a> LaunchRequest<'a> {
+    /// 按 Provider 能力矩阵决定是否以 `LaunchKind::Resume` 续接原生会话；能力不支持时回退全新启动。
+    pub(crate) fn resolve_with_resume(
+        self,
+        session_id: Option<&str>,
+    ) -> Result<win_cmd::LaunchSpec> {
+        resolve_command(self, session_id)
+    }
 }
 
 pub(crate) fn default_cli_model(preset_id: &str) -> Option<&'static str> {
@@ -113,6 +124,72 @@ fn resolve_custom_exe(repo_root: &Path, first: &str) -> Result<PathBuf> {
 
 /// Resolve provider/custom launch argv. Prompts and review JSON never enter argv; they use stdin.
 pub(crate) fn resolve_launch_command(req: LaunchRequest<'_>) -> Result<win_cmd::LaunchSpec> {
+    resolve_command(req, None)
+}
+
+fn resume_supported(preset_id: &str) -> bool {
+    let version = probe_version(preset_id, false);
+    let query = CapabilityQuery {
+        provider: preset_id,
+        version: version.as_deref(),
+        os: OsFamily::host(),
+        launch: LaunchKind::Resume,
+        role: ProcessKind::Root,
+        isolation: IsolationMode::Worktree,
+        permission: PermissionMode::Auto,
+        custom_script: false,
+        trusted_custom_script: false,
+        has_reference_dirs: false,
+    };
+    matches!(
+        evaluate_capability(query),
+        CapabilityDecision::Supported(capability) if capability.allow_resume
+    )
+}
+
+fn safe_session_id(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.starts_with('-')
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+    .then_some(trimmed)
+}
+
+fn with_resume_args(
+    preset_id: &str,
+    mut args: Vec<String>,
+    session_id: Option<&str>,
+) -> Vec<String> {
+    let Some(session) = session_id.and_then(safe_session_id) else {
+        return args;
+    };
+    if !matches!(preset_id, "claude" | "codex" | "gemini") || !resume_supported(preset_id) {
+        return args;
+    }
+    match preset_id {
+        "claude" | "gemini" => {
+            args.push("--resume".to_owned());
+            args.push(session.to_owned());
+        }
+        _ => {
+            if args.first().map(String::as_str) == Some("exec") {
+                args.splice(1..1, ["resume".to_owned(), session.to_owned()]);
+            } else {
+                args.push("resume".to_owned());
+                args.push(session.to_owned());
+            }
+        }
+    }
+    args
+}
+
+fn resolve_command(
+    req: LaunchRequest<'_>,
+    session_id: Option<&str>,
+) -> Result<win_cmd::LaunchSpec> {
     if let Some(raw) = req.custom_cmd.filter(|s| !s.trim().is_empty()) {
         let words = split_command(raw)?;
         let (first, rest) = words
@@ -134,6 +211,7 @@ pub(crate) fn resolve_launch_command(req: LaunchRequest<'_>) -> Result<win_cmd::
         req.reasoning_effort,
         req.permission,
     )?;
+    let args = with_resume_args(req.preset_id, args, session_id);
     win_cmd::prepare_command(&exe, &args)
 }
 

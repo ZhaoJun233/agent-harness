@@ -1,4 +1,5 @@
 use super::{
+    exec_handle::{StatusNote, deliver_line, deliver_then_status},
     handoff::{record_status_event, state_only},
     rpc_wire::KernelNotice,
     service::AgentOsKernel,
@@ -169,13 +170,14 @@ impl AgentOsKernel {
 
         let child_arc = self.inner.children.get(proc_id);
         let root_arc = if child_arc.is_none() {
-            self.inner
+            let candidate = self
+                .inner
                 .roots
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get(&existing.goal_id)
-                .filter(|arc| arc.lock().is_ok_and(|r| r.process_id == *proc_id))
-                .cloned()
+                .cloned();
+            candidate.filter(|arc| arc.lock().is_ok_and(|r| r.process_id == *proc_id))
         } else {
             None
         };
@@ -185,37 +187,43 @@ impl AgentOsKernel {
             )));
         }
         if let Some(arc) = &root_arc {
-            let live = arc.lock().unwrap_or_else(|e| e.into_inner());
-            if live.config.preset_id == "shell"
-                && !matches!(
-                    live.config
-                        .policy_gate
-                        .evaluate_command(text, &live.config.repo_root),
-                    super::policy_gate::GateDecision::Allow
-                )
-            {
-                return Err(E::Forbidden(
-                    "shell command blocked by policy (approval required or read-only reference)"
-                        .into(),
-                ));
-            }
+            arc.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .preflight_message(text)?;
         }
-        // 先串行落盘并广播单进程纠偏消息，再投递至该进程 stdin，绝不干扰兄弟进程。
-        record_status_event(
-            &self.inner,
-            &db,
-            &existing.goal_id,
-            proc_id,
-            json!({ "event": "process_message", "process_id": proc_id.as_str(), "content": text }),
-        );
-        if let Some(arc) = child_arc {
+        if let Some(arc) = &child_arc {
             arc.lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .send_line(text)?;
-        } else if let Some(arc) = root_arc {
-            arc.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .send_line(text)?;
+                .preflight(text)?;
+        }
+        // 投递确认成功后才落盘并广播单进程纠偏消息，绝不留下未投递的虚假事件。
+        let payload = || json!({ "event": "process_message", "process_id": proc_id.as_str(), "content": text });
+        if let Some(arc) = &root_arc {
+            deliver_then_status(
+                &self.inner,
+                StatusNote {
+                    db: &db,
+                    goal_id: &existing.goal_id,
+                    proc_id,
+                    payload: payload(),
+                },
+                || deliver_line(&self.inner, arc, text),
+            )?;
+        } else if let Some(arc) = &child_arc {
+            deliver_then_status(
+                &self.inner,
+                StatusNote {
+                    db: &db,
+                    goal_id: &existing.goal_id,
+                    proc_id,
+                    payload: payload(),
+                },
+                || {
+                    arc.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .send_line(text)
+                },
+            )?;
         }
         Ok(ProcessView::from(existing))
     }

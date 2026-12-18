@@ -1,4 +1,5 @@
 use super::{
+    budget_tracker::{clear_process_usage_state, flush_pending_usage},
     rpc_wire::{
         KernelNotice, ProcessLogView, ProcessReviewView, ProcessUsageView, ReapRequest,
         TranscriptEventView,
@@ -65,20 +66,7 @@ impl AgentOsKernel {
         terminals: &Terminals,
         process_id: &ProcessId,
     ) -> Result<ProcessLogView> {
-        let db = db_path(repo_root)?;
-        let board = Blackboard::new(&db).map_err(map_board_err)?;
-        let _ = board
-            .get_process(process_id)
-            .map_err(map_board_err)?
-            .ok_or_else(|| E::Missing(format!("Process not found: {process_id}")))?;
-        let (content, truncated) = terminals
-            .read_process_log(process_id.as_safe_id())
-            .unwrap_or_default();
-        Ok(ProcessLogView {
-            process_id: process_id.to_string(),
-            content: super::redaction::redact_text(&content),
-            truncated,
-        })
+        super::service_phase5::read_process_log(&self.inner, repo_root, terminals, process_id)
     }
 
     pub fn process_review(
@@ -87,21 +75,7 @@ impl AgentOsKernel {
         terminals: &Terminals,
         process_id: &ProcessId,
     ) -> Result<ProcessReviewView> {
-        let db = db_path(repo_root)?;
-        let board = Blackboard::new(&db).map_err(map_board_err)?;
-        let proc = board
-            .get_process(process_id)
-            .map_err(map_board_err)?
-            .ok_or_else(|| E::Missing(format!("Process not found: {process_id}")))?;
-        let (content, truncated) = terminals
-            .manual_review(process_id.as_safe_id())
-            .unwrap_or_default();
-        Ok(ProcessReviewView {
-            process_id: process_id.to_string(),
-            content: super::redaction::redact_text(&content),
-            truncated,
-            exit_summary: proc.exit_summary.map(|s| super::redaction::redact_text(&s)),
-        })
+        super::service_phase5::read_process_review(&self.inner, repo_root, terminals, process_id)
     }
 
     pub fn process_usage(
@@ -143,15 +117,22 @@ impl AgentOsKernel {
             c.kill_tree();
         }
         let live_opt = {
-            let mut roots = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
-            let matches = roots
+            let candidate = self
+                .inner
+                .roots
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
                 .get(&existing.goal_id)
-                .and_then(|r| r.lock().ok().map(|l| l.process_id == *process_id))
-                .unwrap_or(false);
-            if matches {
-                roots.remove(&existing.goal_id)
-            } else {
-                None
+                .cloned();
+            match candidate {
+                Some(arc) if arc.lock().ok().is_some_and(|l| l.process_id == *process_id) => {
+                    let mut roots = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
+                    match roots.get(&existing.goal_id) {
+                        Some(cur) if Arc::ptr_eq(cur, &arc) => roots.remove(&existing.goal_id),
+                        _ => None,
+                    }
+                }
+                _ => None,
             }
         };
         if let Some(arc) = live_opt {
@@ -160,9 +141,14 @@ impl AgentOsKernel {
                 .budgets
                 .add_retired_ms(&existing.goal_id, r.clock.elapsed_ms());
             r.kill_tree();
+            let terminals = r.config.terminals.clone();
+            drop(r);
+            terminals.mark_process_channel_ended(process_id.as_safe_id());
         }
         self.inner.tokens.revoke_process(process_id);
         self.inner.coord.forget_process(process_id);
+        let _ = flush_pending_usage(&db, &existing.goal_id, process_id);
+        clear_process_usage_state(&db, process_id);
         let _ = board.cancel_open_asks(process_id);
         self.inner.children.notify_changed();
 
@@ -225,6 +211,10 @@ impl AgentOsKernel {
             if let Ok(mut guard) = live.lock() {
                 self.inner.tokens.revoke_process(&guard.process_id);
                 guard.kill_tree();
+                guard
+                    .config
+                    .terminals
+                    .mark_process_channel_ended(guard.process_id.as_safe_id());
             }
         }
         self.inner.mcp_hub.shutdown();

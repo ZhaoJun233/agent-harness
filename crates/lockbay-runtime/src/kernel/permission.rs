@@ -115,7 +115,7 @@ impl AgentOsKernel {
             Some(view) => Some(view.process_id),
             None => live_pid.map(|pid| pid.to_string()),
         };
-        let view = GoalView::from_record(final_rec, root_pid);
+        let view = super::session_meta::goal_view_with_meta(&board, final_rec, root_pid);
         self.inner.emit(KernelNotice::GoalUpdated {
             workspace_id: existing.workspace_id,
             payload: view.clone(),
@@ -172,9 +172,14 @@ impl AgentOsKernel {
             .update_goal_state(goal_id, GoalState::Failed)
             .map_err(map_board_err)?;
         drop(board);
+        super::session_meta::mark_failure(&cfg.db_path, goal_id, "permission_failed", false);
+        let view = match Blackboard::new(&cfg.db_path) {
+            Ok(board) => super::session_meta::goal_view_with_meta(&board, failed, None),
+            Err(_) => GoalView::from_record(failed, None),
+        };
         self.inner.emit(KernelNotice::GoalUpdated {
             workspace_id: cfg.workspace_id.clone(),
-            payload: GoalView::from_record(failed, None),
+            payload: view,
         });
         Ok(())
     }

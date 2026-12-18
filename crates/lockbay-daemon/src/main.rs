@@ -27,6 +27,7 @@ mod task_request;
 mod tasks;
 mod terminal;
 mod transcript;
+mod transcript_replay;
 mod watchdog;
 
 use clap::Parser;

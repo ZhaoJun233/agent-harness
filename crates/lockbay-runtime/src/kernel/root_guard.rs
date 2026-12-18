@@ -1,17 +1,20 @@
 pub(super) use super::exec_handle::LiveRoot;
 use super::{
-    model::{build_root_env, prepare_cwd},
+    child_monitor::{ExecBlueprint, spawn_exec_child},
+    child_proc::ExecClock,
+    exec_handle::{
+        RootState, RunningHook, TurnLauncher, TurnRequest, TurnStart, update_running_state,
+    },
+    handoff::{reap_in_db, state_only},
+    model::prepare_cwd,
     policy_gate::PolicyGate,
     provider::{self, RootPolicy},
-    root_monitor::{MonitorTarget, spawn_io_monitors},
     rpc_wire::KernelNotice,
     service::KernelInner,
-    token::NewTokenClaims,
     wire::ProcessView,
 };
 use crate::{
     artifacts::{ArtifactError as E, Result},
-    git_exec::tree,
     manual::Terminals,
     tasks::map_board_err,
     worktrees::Worktree,
@@ -20,11 +23,10 @@ use lockbay_core::{
     CapMask, ContextMode, GoalId, IsolationMode, PermissionMode, ProcessId, ProcessKind,
     ProcessState,
 };
-use lockbay_store::{Blackboard, NewProcess, ProcessStatePatch};
+use lockbay_store::{Blackboard, NewProcess};
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{Arc, Mutex},
 };
 
 #[derive(Clone)]
@@ -45,6 +47,28 @@ pub(super) struct RootConfig {
     pub context_threshold_pct: u8,
     pub terminals: Terminals,
     pub policy_gate: PolicyGate,
+    pub max_exec_ms: Option<u64>,
+}
+
+fn authorize_cfg(cfg: &RootConfig) -> Result<()> {
+    provider::authorize_root(&RootPolicy {
+        provider: &cfg.preset_id,
+        role: ProcessKind::Root,
+        isolation: cfg.isolation_mode,
+        permission: cfg.permission_mode,
+        custom_script: cfg
+            .custom_cmd
+            .as_deref()
+            .is_some_and(|cmd| !cmd.trim().is_empty()),
+        trusted_custom_script: true,
+        has_reference_dirs: !cfg.policy_gate.context().scope.reference_dirs().is_empty(),
+    })
+}
+
+fn cleanup_worktree(wt: Option<&Worktree>) {
+    if let Some(wt) = wt {
+        let _ = wt.remove_for_retry();
+    }
 }
 
 fn rollback_failed_spawn(
@@ -55,8 +79,11 @@ fn rollback_failed_spawn(
     reason: &str,
 ) {
     inner.tokens.revoke_process(proc_id);
+    inner.coord.forget_process(proc_id);
+    cfg.terminals
+        .mark_process_channel_ended(proc_id.as_safe_id());
     if let Ok(mut board) = Blackboard::new(&cfg.db_path) {
-        let _ = super::handoff::reap_in_db(
+        let _ = reap_in_db(
             inner,
             &mut board,
             &cfg.workspace_id,
@@ -64,9 +91,48 @@ fn rollback_failed_spawn(
             (ProcessState::Failed, reason.to_owned()),
         );
     }
-    if let Some(worktree) = wt {
-        let _ = worktree.remove_for_retry();
-    }
+    cleanup_worktree(wt);
+}
+
+fn running_hook(inner: &Arc<KernelInner>) -> Arc<RunningHook> {
+    let weak = Arc::downgrade(inner);
+    Arc::new(move |cfg, proc_id| {
+        if let Some(inner) = weak.upgrade() {
+            update_running_state(&inner, cfg, proc_id);
+        }
+    })
+}
+
+fn turn_launcher(inner: &Arc<KernelInner>) -> Arc<TurnLauncher> {
+    let weak = Arc::downgrade(inner);
+    Arc::new(move |req: &TurnRequest<'_>| {
+        let Some(inner) = weak.upgrade() else {
+            return Err(E::Conflict("Kernel is shutting down".into()));
+        };
+        authorize_cfg(req.cfg)?;
+        let reservation = inner
+            .spawning
+            .reserve_root(req.proc_id.clone(), req.cfg.goal_id.clone());
+        let started = spawn_exec_child(&ExecBlueprint {
+            inner: &inner,
+            cfg: req.cfg,
+            proc_id: req.proc_id,
+            cwd: req.cwd,
+            exec_seq: req.exec_seq,
+            initial: req.input,
+        });
+        let started = match started {
+            Ok(started) => started,
+            Err(err) => {
+                drop(reservation);
+                return Err(err);
+            }
+        };
+        Ok(TurnStart {
+            started,
+            reservation,
+        })
+    })
 }
 
 pub(super) fn spawn_root(
@@ -82,26 +148,7 @@ pub(super) fn spawn_root(
     let _spawn_guard = inner
         .spawning
         .reserve_root(proc_id.clone(), cfg.goal_id.clone());
-    provider::authorize_root(&RootPolicy {
-        provider: &cfg.preset_id,
-        role: ProcessKind::Root,
-        isolation: cfg.isolation_mode,
-        permission: cfg.permission_mode,
-        custom_script: cfg
-            .custom_cmd
-            .as_deref()
-            .is_some_and(|cmd| !cmd.trim().is_empty()),
-        trusted_custom_script: true,
-        has_reference_dirs: !cfg.policy_gate.context().scope.reference_dirs().is_empty(),
-    })?;
-    let spec = provider::resolve_launch_command(provider::LaunchRequest {
-        repo_root: &cfg.repo_root,
-        preset_id: &cfg.preset_id,
-        model_name: cfg.model_name.as_deref(),
-        reasoning_effort: cfg.reasoning_effort.as_deref(),
-        custom_cmd: cfg.custom_cmd.as_deref(),
-        permission: cfg.permission_mode,
-    })?;
+    authorize_cfg(&cfg)?;
     let (cwd, worktree_path, created_wt) =
         if let Some(existing) = preserved_worktree.filter(|p| p.is_dir()) {
             (
@@ -112,121 +159,85 @@ pub(super) fn spawn_root(
         } else {
             prepare_cwd(&cfg, &proc_id)?
         };
-    let token = inner
-        .tokens
-        .issue(NewTokenClaims {
-            workspace_id: cfg.workspace_id.clone(),
-            goal_id: cfg.goal_id.clone(),
-            process_id: proc_id.clone(),
-            kind: ProcessKind::Root,
-            cap_mask: CapMask::for_kind(ProcessKind::Root),
-            depth: 0,
-        })
-        .map_err(|err| {
-            if let Some(wt) = created_wt.as_ref() {
-                let _ = wt.remove_for_retry();
-            }
-            E::Invalid(err.to_string())
-        })?;
-    inner.coord.register_process(&proc_id, &cfg.goal_id);
-
-    let mut board = Blackboard::new(&cfg.db_path).map_err(map_board_err)?;
-    board
-        .create_process(&NewProcess {
-            process_id: proc_id.clone(),
-            goal_id: cfg.goal_id.clone(),
-            parent_id: None,
-            kind: ProcessKind::Root,
-            isolation_mode: cfg.isolation_mode,
-            context_mode: ContextMode::Persistent,
-            cap_mask: CapMask::for_kind(ProcessKind::Root),
-            depth: 0,
-            generation,
-            preset_id: cfg.preset_id.clone(),
-            model_name: cfg.model_name.clone(),
-            reasoning_effort: cfg.reasoning_effort.clone(),
-            worktree_path,
-        })
-        .map_err(map_board_err)?;
-    let running = board
-        .update_process_state(
-            &proc_id,
-            &ProcessStatePatch {
-                next_state: ProcessState::Running,
-                worktree_path: None,
-                snapshot_commit: None,
-                exit_summary: None,
-            },
-        )
-        .map_err(map_board_err)?;
+    let mut board = match Blackboard::new(&cfg.db_path) {
+        Ok(board) => board,
+        Err(err) => {
+            cleanup_worktree(created_wt.as_ref());
+            return Err(map_board_err(err));
+        }
+    };
+    if let Err(err) = board.create_process(&NewProcess {
+        process_id: proc_id.clone(),
+        goal_id: cfg.goal_id.clone(),
+        parent_id: None,
+        kind: ProcessKind::Root,
+        isolation_mode: cfg.isolation_mode,
+        context_mode: ContextMode::Persistent,
+        cap_mask: CapMask::for_kind(ProcessKind::Root),
+        depth: 0,
+        generation,
+        preset_id: cfg.preset_id.clone(),
+        model_name: cfg.model_name.clone(),
+        reasoning_effort: cfg.reasoning_effort.clone(),
+        worktree_path,
+    }) {
+        drop(board);
+        cleanup_worktree(created_wt.as_ref());
+        return Err(map_board_err(err));
+    }
+    let running = match board.update_process_state(&proc_id, &state_only(ProcessState::Running)) {
+        Ok(record) => record,
+        Err(err) => {
+            drop(board);
+            rollback_failed_spawn(inner, &cfg, &proc_id, created_wt.as_ref(), "spawn failed");
+            return Err(map_board_err(err));
+        }
+    };
     drop(board);
-
+    inner.coord.register_process(&proc_id, &cfg.goal_id);
+    super::session_meta::ensure_creation_meta(&cfg.db_path, &cfg.goal_id, &proc_id, &cfg);
     if let Err(err) = cfg.terminals.open_process_channel(proc_id.as_safe_id()) {
         rollback_failed_spawn(inner, &cfg, &proc_id, created_wt.as_ref(), &err.to_string());
         return Err(err);
     }
-    let env = build_root_env(&token, inner.api_port, &cfg, &proc_id);
-
-    let mut cmd = Command::new(&spec.program);
-    spec.apply_to(&mut cmd);
-    cmd.current_dir(&cwd)
-        .env_clear()
-        .envs(env)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    tree::prepare(&mut cmd);
-    let mut child = cmd.spawn().map_err(|err| {
-        rollback_failed_spawn(inner, &cfg, &proc_id, created_wt.as_ref(), &err.to_string());
-        E::Io(err)
-    })?;
-    let mut guard = tree::attach(&child);
-    let (Some(stdin), Some(stdout), Some(stderr)) =
-        (child.stdin.take(), child.stdout.take(), child.stderr.take())
-    else {
-        tree::kill(&mut child, &mut guard);
-        rollback_failed_spawn(
-            inner,
-            &cfg,
-            &proc_id,
-            created_wt.as_ref(),
-            "missing root stdio pipes",
-        );
-        return Err(E::Io(std::io::Error::other("missing root stdio pipes")));
+    let exec_seq = 1u64;
+    let started = match spawn_exec_child(&ExecBlueprint {
+        inner,
+        cfg: &cfg,
+        proc_id: &proc_id,
+        cwd: &cwd,
+        exec_seq,
+        initial: initial_input,
+    }) {
+        Ok(started) => started,
+        Err(err) => {
+            rollback_failed_spawn(inner, &cfg, &proc_id, created_wt.as_ref(), &err.to_string());
+            return Err(err);
+        }
     };
-    let cancel = Arc::new(AtomicBool::new(false));
-    let mut live = LiveRoot {
+    let live = LiveRoot {
         process_id: proc_id.clone(),
         generation,
         turns: 1,
         config: cfg.clone(),
-        cancel: Arc::clone(&cancel),
-        clock: super::child_proc::ExecClock::start_running(),
-        stdin: Some(stdin),
-        child,
-        guard,
+        cancel: Arc::clone(&started.cancel),
+        clock: ExecClock::start_running(),
+        stdin: Some(Arc::new(started.stdin)),
+        state: RootState::Running,
+        exec_seq,
+        cwd,
+        single_turn: false,
+        launcher: Some(turn_launcher(inner)),
+        on_running: Some(running_hook(inner)),
+        exec: Some(started.exec),
     };
-    if let Err(err) = live.send_line(initial_input) {
-        live.kill_tree();
-        rollback_failed_spawn(inner, &cfg, &proc_id, created_wt.as_ref(), &err.to_string());
-        return Err(err);
-    }
     let live_arc = Arc::new(Mutex::new(live));
-    {
-        let mut roots = inner.roots.lock().unwrap_or_else(|e| e.into_inner());
-        roots.insert(cfg.goal_id.clone(), Arc::clone(&live_arc));
-    }
-    spawn_io_monitors(
-        inner,
-        &cfg,
-        MonitorTarget {
-            proc_id,
-            generation,
-            cancel,
-            stdout,
-        },
-        stderr,
-    );
+    inner
+        .roots
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(cfg.goal_id.clone(), Arc::clone(&live_arc));
+    started.gate.commit();
     let view = ProcessView::from(running);
     inner.emit(KernelNotice::ProcessUpdated {
         workspace_id: cfg.workspace_id,

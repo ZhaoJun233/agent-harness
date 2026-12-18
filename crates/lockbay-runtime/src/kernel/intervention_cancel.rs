@@ -8,7 +8,7 @@ use crate::{
 };
 use lockbay_core::{ProcessId, ProcessKind, ProcessState};
 use lockbay_store::Blackboard;
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 impl AgentOsKernel {
     pub fn cancel_process(&self, repo_root: &Path, proc_id: &ProcessId) -> Result<ProcessView> {
@@ -31,19 +31,29 @@ impl AgentOsKernel {
                 .add_retired_ms(&existing.goal_id, c.clock.elapsed_ms());
             c.kill_tree();
         } else {
-            let root_arc = {
-                let mut roots = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
-                let matches = roots
-                    .get(&existing.goal_id)
-                    .is_some_and(|arc| arc.lock().is_ok_and(|r| r.process_id == *proc_id));
-                if matches {
-                    roots.remove(&existing.goal_id)
-                } else {
-                    None
+            let candidate = self
+                .inner
+                .roots
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&existing.goal_id)
+                .cloned();
+            let root_arc = match candidate {
+                Some(arc) if arc.lock().ok().is_some_and(|r| r.process_id == *proc_id) => {
+                    let mut roots = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
+                    match roots.get(&existing.goal_id) {
+                        Some(cur) if Arc::ptr_eq(cur, &arc) => roots.remove(&existing.goal_id),
+                        _ => None,
+                    }
                 }
+                _ => None,
             };
             if let Some(arc) = root_arc {
-                arc.lock().unwrap_or_else(|e| e.into_inner()).kill_tree();
+                let mut live = arc.lock().unwrap_or_else(|e| e.into_inner());
+                live.kill_tree();
+                let terminals = live.config.terminals.clone();
+                drop(live);
+                terminals.mark_process_channel_ended(proc_id.as_safe_id());
             }
         }
         self.inner.tokens.revoke_process(proc_id);

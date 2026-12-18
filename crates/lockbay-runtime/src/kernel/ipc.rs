@@ -139,14 +139,15 @@ impl AgentOsKernel {
             workspace_id: claims.workspace_id.clone(),
             payload: view.clone(),
         });
+        let root_arc = self
+            .inner
+            .roots
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&claims.goal_id)
+            .cloned();
         if !view.escalated_to_user
-            && let Some(arc) = self
-                .inner
-                .roots
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get(&claims.goal_id)
-                .cloned()
+            && let Some(arc) = root_arc
         {
             let _ = arc
                 .lock()

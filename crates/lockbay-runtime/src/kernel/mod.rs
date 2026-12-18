@@ -1,6 +1,7 @@
 mod activity;
 mod audit_page;
 pub use audit_page::{AuditPage, AuditQuery, AuditReadError};
+mod budget_guard;
 mod budget_tracker;
 mod budget_tree;
 mod child_finish;
@@ -14,11 +15,13 @@ mod child_spawn;
 mod command_inspect;
 mod coordination;
 mod exec_handle;
+mod exit_merge;
 mod finalize;
 mod fork;
 mod gc;
 mod gc_worktree;
 mod handoff;
+mod input_queue;
 mod intervention;
 mod intervention_cancel;
 mod ipc;
@@ -30,8 +33,11 @@ mod permission;
 pub mod phase2_wire;
 pub mod phase2b_wire;
 pub mod policy_gate;
+mod process_log;
 mod provider;
+pub mod provider_probe;
 pub(crate) mod redaction;
+mod resume;
 mod review_bundle;
 mod reviewer;
 mod root_guard;
@@ -40,9 +46,12 @@ pub mod rpc_wire;
 pub mod service;
 mod service_mutations;
 mod service_ops;
+mod service_phase5;
+mod session_meta;
 mod spawning;
 pub mod token;
 pub mod transcript;
+mod transcript_api;
 mod usage_summary;
 pub use usage_summary::{UsageQuery, UsageSummary};
 mod simulation;
@@ -54,6 +63,7 @@ pub use worktree_ledger::WorktreeLedger;
 
 pub use fork::{MAX_CONCURRENT_CHILDREN_PER_GOAL, MAX_PROCESS_DEPTH};
 pub use gc::DEFAULT_WORKTREE_TTL_SECS;
+pub use lockbay_store::transcript_page::{TranscriptPage, TranscriptPageQuery};
 pub use model::{
     default_cli_model, default_preset_model, resolve_model_name, resolve_reasoning_effort,
 };
@@ -67,6 +77,8 @@ pub use phase2b_wire::{
     SubmitVerdictRequest, VerdictView,
 };
 pub use policy_gate::{GateDecision, PolicyContext, PolicyGate, PolicyGateError};
+pub use process_log::{ProcessLogBinding, ProcessLogLimits, ProcessLogStore};
+pub use resume::ResumeGoalRequest;
 pub use rpc_wire::{
     KernelNotice, McpCallBody, McpListRequest, ProcessLogView, ProcessReviewView, ProcessUsageView,
     ReapRequest, TranscriptEventView,

@@ -1,6 +1,7 @@
 use lockbay_core::WorkspaceId;
 use std::{io, path::Path};
 
+pub mod agent_sessions;
 pub mod audit;
 pub mod audit_reader;
 mod blackboard;
@@ -11,6 +12,7 @@ mod recovery;
 mod registry;
 mod task_record;
 pub mod transcript;
+pub mod transcript_page;
 pub mod usage;
 mod workspace_lease;
 mod worktree_snapshot;

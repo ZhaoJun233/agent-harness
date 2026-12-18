@@ -1,10 +1,11 @@
 use super::{
+    exec_handle::RootState,
     finalize::terminate_exhausted_goal,
     redaction::redact_text,
     root_guard::{RootConfig, spawn_root},
     rpc_wire::KernelNotice,
     service::KernelInner,
-    wire::{GoalView, ProcessView},
+    wire::ProcessView,
 };
 use crate::{
     artifacts::{ArtifactError as E, Result},
@@ -20,7 +21,6 @@ use std::{
 
 pub(super) const MAX_AUTO_HANDOFFS: u32 = 5;
 pub(super) const PERMISSION_HANDOFF_REASON: &str = "permission_changed";
-
 pub(super) fn state_only(next_state: ProcessState) -> ProcessStatePatch {
     ProcessStatePatch {
         next_state,
@@ -29,7 +29,6 @@ pub(super) fn state_only(next_state: ProcessState) -> ProcessStatePatch {
         exit_summary: None,
     }
 }
-
 pub(super) fn record_status_event(
     inner: &KernelInner,
     db: &std::path::Path,
@@ -108,18 +107,33 @@ pub(super) fn perform_handoff_locked(
     expected_proc: &ProcessId,
     reason: &str,
 ) -> Result<Option<ProcessView>> {
+    let existing = inner
+        .roots
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(goal_id)
+        .cloned();
+    let Some(existing) = existing else {
+        return Ok(None);
+    };
+    let (matches, busy) = {
+        let live = existing.lock().unwrap_or_else(|e| e.into_inner());
+        let matches = live.process_id == *expected_proc && !live.cancel.load(Ordering::Acquire);
+        let busy = reason == "turn_limit" && live.state == RootState::Running && live.turn_scoped();
+        (matches, busy)
+    };
+    if !matches {
+        return Ok(None);
+    }
+    if busy {
+        return Err(E::Conflict("Root is busy running a turn".into()));
+    }
     let old_arc = {
         let mut guard = inner.roots.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(existing) = guard.get(goal_id) else {
-            return Ok(None);
-        };
-        let matches = existing
-            .lock()
-            .is_ok_and(|r| r.process_id == *expected_proc && !r.cancel.load(Ordering::Acquire));
-        if !matches {
-            return Ok(None);
+        match guard.get(goal_id) {
+            Some(cur) if Arc::ptr_eq(cur, &existing) => guard.remove(goal_id),
+            _ => None,
         }
-        guard.remove(goal_id)
     };
     let Some(old_arc) = old_arc else {
         return Ok(None);
@@ -132,6 +146,8 @@ pub(super) fn perform_handoff_locked(
     };
     inner.budgets.add_retired_ms(goal_id, elapsed_ms);
     inner.tokens.revoke_process(expected_proc);
+    cfg.terminals
+        .mark_process_channel_ended(expected_proc.as_safe_id());
     let preserved_wt = preserve_worktree_path(&cfg, expected_proc);
 
     let mut board = Blackboard::new(&cfg.db_path).map_err(map_board_err)?;
@@ -142,7 +158,8 @@ pub(super) fn perform_handoff_locked(
         .filter(|h| h.reason != PERMISSION_HANDOFF_REASON)
         .count() as u32;
     let exhausted = reason != PERMISSION_HANDOFF_REASON && auto_count >= MAX_AUTO_HANDOFFS - 1;
-    let finished_state = if reason == "unexpected_exit" || exhausted {
+    let failed_exit = matches!(reason, "unexpected_exit" | "protocol_failed") || exhausted;
+    let finished_state = if failed_exit {
         ProcessState::Failed
     } else {
         ProcessState::Completed
@@ -164,6 +181,11 @@ pub(super) fn perform_handoff_locked(
     };
     if goal.state.is_terminal() {
         inner.prune_transcript_if_idle(goal_id);
+        return Ok(None);
+    }
+    if super::budget_guard::budget_exhausted(&board, &cfg.db_path, goal_id, expected_proc) {
+        drop(board);
+        super::budget_guard::terminate_budget_exhausted(inner, &cfg, goal_id, expected_proc);
         return Ok(None);
     }
     if exhausted {
@@ -215,9 +237,12 @@ pub(super) fn perform_handoff_locked(
             },
         );
     }
+    let new_root_pid = Some(new_proc.process_id.clone());
+    let view =
+        super::session_meta::goal_view_with_meta_db(&cfg.db_path, updated_goal, new_root_pid);
     inner.emit(KernelNotice::GoalUpdated {
         workspace_id: cfg.workspace_id,
-        payload: GoalView::from_record(updated_goal, Some(new_proc.process_id.clone())),
+        payload: view,
     });
     Ok(Some(new_proc))
 }

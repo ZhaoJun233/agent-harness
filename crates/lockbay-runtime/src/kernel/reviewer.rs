@@ -219,14 +219,14 @@ impl AgentOsKernel {
             workspace_id: claims.workspace_id.clone(),
             payload: view.clone(),
         });
-        if let Some(root_arc) = self
+        let root_arc = self
             .inner
             .roots
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&claims.goal_id)
-            .cloned()
-        {
+            .cloned();
+        if let Some(root_arc) = root_arc {
             let target_lbl = view.target_process_id.as_deref().unwrap_or("goal");
             let json_text = serde_json::to_string(&view).unwrap_or_default();
             let _ = root_arc

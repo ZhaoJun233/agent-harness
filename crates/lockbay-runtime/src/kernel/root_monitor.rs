@@ -1,169 +1,199 @@
+pub(super) use super::transcript::monitor_emit::emit_stderr_summary;
+pub(super) use super::transcript::read_bounded_line;
 use super::{
-    handoff::{perform_handoff, reap_in_db},
-    monitor_io::{LineControl, OutputContext, OutputPipeline, consume_safe_line},
-    redaction::{self, StderrCapture, StderrSummary},
+    child_finish::settle_root_panic,
+    exec_handle::{enter_idle_for_turn_checked, is_current_exec},
+    exit_merge::{
+        ExitDisposition, ExitRole, ExitSignals, TerminalFrameOutcome, merge_exit_outcome,
+        probe_root_exit, terminal_frame_outcome,
+    },
+    handoff::perform_handoff,
+    input_queue::StartupGate,
+    monitor_io::{
+        LineControl, OutputContext, OutputPipeline, consume_safe_line, finish_delta,
+        flush_process_usage, tick_delta,
+    },
+    process_log::ProcessLogStore,
+    redaction::StderrCapture,
     root_guard::RootConfig,
     service::KernelInner,
 };
-use lockbay_core::{GoalId, ProcessId, ProcessState};
-use lockbay_store::Blackboard;
+use lockbay_core::ProcessId;
 use std::{
-    io::{self, BufRead, BufReader, Read},
+    io::{BufReader, Read},
     panic::AssertUnwindSafe,
     process::{ChildStderr, ChildStdout},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc::{RecvTimeoutError, sync_channel},
     },
     thread,
+    time::Duration,
 };
 
-const MAX_STDOUT_LINE_BYTES: usize = 2 * 1024 * 1024;
+const EXEC_EXIT_WAIT: Duration = Duration::from_secs(3);
 
 pub(super) struct MonitorTarget {
     pub proc_id: ProcessId,
-    pub generation: u32,
+    pub exec_seq: u64,
     pub cancel: Arc<AtomicBool>,
     pub stdout: ChildStdout,
+    pub gate: StartupGate,
 }
 
-/// 限制单行最大读取字节（2 MiB），超长无换行输出截断并安全丢弃尾段，避免内存暴涨。
-pub(super) fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut String) -> io::Result<usize> {
-    out.clear();
-    let mut buf = Vec::new();
-    let n = reader
-        .by_ref()
-        .take((MAX_STDOUT_LINE_BYTES + 1) as u64)
-        .read_until(b'\n', &mut buf)?;
-    if n == 0 {
-        return Ok(0);
+struct MonitorRef<'a> {
+    proc_id: &'a ProcessId,
+    exec_seq: u64,
+    cancel: &'a Arc<AtomicBool>,
+    gate: &'a StartupGate,
+}
+
+enum MonitorEnd {
+    Stop,
+    Handoff,
+    Eof,
+}
+
+fn threshold_handoff(inner: &Arc<KernelInner>, cfg: &RootConfig, target: &MonitorRef<'_>) {
+    if target.gate.wait()
+        && !target.cancel.load(Ordering::Acquire)
+        && is_current_exec(inner, &cfg.goal_id, target.proc_id, target.exec_seq)
+    {
+        let _ = perform_handoff(inner, &cfg.goal_id, target.proc_id, "context_threshold");
     }
-    if buf.len() > MAX_STDOUT_LINE_BYTES {
-        let ends_newline = buf.last() == Some(&b'\n');
-        buf.truncate(MAX_STDOUT_LINE_BYTES);
-        if !ends_newline {
-            let mut drain = [0u8; 4096];
-            loop {
-                let avail = reader.fill_buf()?;
-                if avail.is_empty() {
-                    break;
-                }
-                if let Some(pos) = avail.iter().position(|&b| b == b'\n') {
-                    reader.consume(pos + 1);
-                    break;
-                }
-                let consume = avail.len().min(drain.len());
-                drain[..consume].copy_from_slice(&avail[..consume]);
-                reader.consume(consume);
+}
+
+fn finish_exit(
+    inner: &Arc<KernelInner>,
+    cfg: &RootConfig,
+    target: &MonitorRef<'_>,
+    outcome: TerminalFrameOutcome,
+    stderr_present: bool,
+) {
+    if target.cancel.load(Ordering::Acquire) {
+        return;
+    }
+    let probe = probe_root_exit(inner, cfg, target.proc_id, target.exec_seq, EXEC_EXIT_WAIT);
+    if probe.stale {
+        return;
+    }
+    let role = if probe.turn_scoped || outcome != TerminalFrameOutcome::None {
+        ExitRole::RootTurnScoped
+    } else {
+        ExitRole::RootPersistent
+    };
+    let signals = ExitSignals {
+        exited: probe.exited,
+        exit_success: probe.exit_success,
+        exit_code: probe.exit_code,
+        protocol_terminal: outcome != TerminalFrameOutcome::None,
+        stderr_present,
+        cancelled: target.cancel.load(Ordering::Acquire),
+    };
+    match merge_exit_outcome(signals, role, outcome) {
+        ExitDisposition::IdleForTurn => {
+            let _ =
+                enter_idle_for_turn_checked(inner, cfg, target.proc_id, target.exec_seq, outcome);
+        }
+        ExitDisposition::Handoff { reason, .. } => {
+            if is_current_exec(inner, &cfg.goal_id, target.proc_id, target.exec_seq) {
+                let _ = perform_handoff(inner, &cfg.goal_id, target.proc_id, reason);
             }
         }
+        ExitDisposition::Cancelled
+        | ExitDisposition::Completed
+        | ExitDisposition::Failed { .. } => {}
     }
-    out.push_str(&String::from_utf8_lossy(&buf));
-    Ok(n)
+    if is_current_exec(inner, &cfg.goal_id, target.proc_id, target.exec_seq) {
+        super::session_meta::refresh_confirmed_seq(&cfg.db_path, &cfg.goal_id);
+    }
 }
 
-fn settle_root_panic(inner: &Arc<KernelInner>, cfg: &RootConfig, proc_id: &ProcessId) {
-    inner.tokens.revoke_process(proc_id);
-    inner.coord.forget_process(proc_id);
-    let removed = {
-        let mut roots = inner.roots.lock().unwrap_or_else(|e| e.into_inner());
-        if roots
-            .get(&cfg.goal_id)
-            .is_some_and(|arc| arc.lock().is_ok_and(|r| r.process_id == *proc_id))
-        {
-            roots.remove(&cfg.goal_id)
-        } else {
-            None
-        }
-    };
-    if let Some(arc) = removed
-        && let Ok(mut live) = arc.lock()
-    {
-        inner
-            .budgets
-            .add_retired_ms(&cfg.goal_id, live.clock.elapsed_ms());
-        live.kill_tree();
-    }
-    if let Ok(mut board) = Blackboard::new(&cfg.db_path) {
-        let _ = board.cancel_open_asks(proc_id);
-        let _ = reap_in_db(
-            inner,
-            &mut board,
-            &cfg.workspace_id,
-            proc_id,
-            (ProcessState::Failed, "Root monitor panicked".into()),
-        );
-    }
-    inner.children.notify_changed();
-}
-
+#[rustfmt::skip]
 fn run_root_monitor(
     inner: Arc<KernelInner>,
     cfg: RootConfig,
     target: MonitorTarget,
     capture: Arc<Mutex<StderrCapture>>,
 ) {
-    let _ = target.generation;
+    let MonitorTarget { proc_id, exec_seq, cancel, stdout, gate } = target;
     let ctx = OutputContext {
         db_path: cfg.db_path.clone(),
         goal_id: cfg.goal_id.clone(),
-        proc_id: target.proc_id.clone(),
+        proc_id: proc_id.clone(),
         repo_root: cfg.repo_root.clone(),
         terminals: cfg.terminals.clone(),
         context_threshold_pct: cfg.context_threshold_pct,
+        workspace_id: cfg.workspace_id.clone(),
+        process_log: ProcessLogStore::new(&inner.data_dir).ok(),
+        root_exec: Some((exec_seq, gate.clone())),
     };
+    let monitor = MonitorRef { proc_id: &proc_id, exec_seq, cancel: &cancel, gate: &gate };
     let mut pipeline = OutputPipeline::new(&cfg.preset_id);
-    let mut reader = BufReader::new(target.stdout);
-    let mut line = String::new();
-    loop {
-        match read_bounded_line(&mut reader, &mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
+    let mut outcome = TerminalFrameOutcome::None;
+    let (tx, rx) = sync_channel::<String>(64);
+    let reader = thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            match read_bounded_line(&mut reader, &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => if tx.send(std::mem::take(&mut line)).is_err() { break; },
+            }
+        }
+    });
+    let ending = loop {
+        match rx.recv_timeout(pipeline.wait_timeout()) {
+            Ok(line) => {
                 let safe_line = pipeline.push_line(&line);
+                if outcome == TerminalFrameOutcome::None { outcome = terminal_frame_outcome(&cfg.preset_id, &safe_line); }
                 ctx.push_terminal(&pipeline.terminal_safe(&safe_line));
-                match consume_safe_line(&inner, &ctx, &mut pipeline, &safe_line) {
-                    LineControl::Stop => return,
-                    LineControl::Handoff => {
-                        if !target.cancel.load(Ordering::Acquire) {
-                            let _ = perform_handoff(
-                                &inner,
-                                &cfg.goal_id,
-                                &target.proc_id,
-                                "context_threshold",
-                            );
-                        }
-                        return;
-                    }
+                match consume_safe_line(&inner, &ctx, &mut pipeline, &line, &safe_line) {
+                    LineControl::Stop => break MonitorEnd::Stop,
+                    LineControl::Handoff => break MonitorEnd::Handoff,
                     LineControl::Continue => {}
                 }
             }
-        }
-    }
-    let tail = pipeline.finish();
-    ctx.push_terminal(&pipeline.terminal_safe(&tail));
-    let control = consume_safe_line(&inner, &ctx, &mut pipeline, &tail);
-    emit_stderr_summary(
-        &inner,
-        &cfg.db_path,
-        &cfg.goal_id,
-        &target.proc_id,
-        &capture,
-    );
-    match control {
-        LineControl::Stop => return,
-        LineControl::Handoff => {
-            if !target.cancel.load(Ordering::Acquire) {
-                let _ = perform_handoff(&inner, &cfg.goal_id, &target.proc_id, "context_threshold");
+            Err(RecvTimeoutError::Timeout) => {
+                if matches!(tick_delta(&inner, &ctx, &mut pipeline), LineControl::Handoff) {
+                    break MonitorEnd::Handoff;
+                }
             }
+            Err(RecvTimeoutError::Disconnected) => break MonitorEnd::Eof,
+        }
+    };
+    match ending {
+        MonitorEnd::Stop => { flush_process_usage(&inner, &ctx); return; }
+        MonitorEnd::Handoff => { flush_process_usage(&inner, &ctx); threshold_handoff(&inner, &cfg, &monitor); return; }
+        MonitorEnd::Eof => {}
+    }
+    let _ = reader.join();
+    if !gate.wait() { return; }
+    let (tail, tail_raw) = pipeline.finish_with_raw();
+    if outcome == TerminalFrameOutcome::None { outcome = terminal_frame_outcome(&cfg.preset_id, &tail); }
+    ctx.push_terminal(&pipeline.terminal_safe(&tail));
+    match consume_safe_line(&inner, &ctx, &mut pipeline, &tail_raw, &tail) {
+        LineControl::Stop => { flush_process_usage(&inner, &ctx); return; }
+        LineControl::Handoff => {
+            let _ = finish_delta(&inner, &ctx, &mut pipeline);
+            flush_process_usage(&inner, &ctx);
+            threshold_handoff(&inner, &cfg, &monitor);
             return;
         }
         LineControl::Continue => {}
     }
-    if !target.cancel.load(Ordering::Acquire) {
-        let _ = perform_handoff(&inner, &cfg.goal_id, &target.proc_id, "unexpected_exit");
+    if matches!(finish_delta(&inner, &ctx, &mut pipeline), LineControl::Handoff) {
+        flush_process_usage(&inner, &ctx);
+        threshold_handoff(&inner, &cfg, &monitor);
+        return;
     }
+    flush_process_usage(&inner, &ctx);
+    let stderr_present = emit_stderr_summary(&inner, &cfg.db_path, &cfg.goal_id, &proc_id, &capture);
+    finish_exit(&inner, &cfg, &monitor, outcome, stderr_present);
 }
 
+#[rustfmt::skip]
 pub(super) fn spawn_io_monitors(
     inner: &Arc<KernelInner>,
     cfg: &RootConfig,
@@ -180,10 +210,7 @@ pub(super) fn spawn_io_monitors(
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     let text = String::from_utf8_lossy(&buf[..n]);
-                    stderr_capture
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push(&text);
+                    stderr_capture.lock().unwrap_or_else(|e| e.into_inner()).push(&text);
                 }
             }
         }
@@ -196,81 +223,6 @@ pub(super) fn spawn_io_monitors(
         let result = std::panic::catch_unwind(AssertUnwindSafe(move || {
             run_root_monitor(inner_ref, cfg_clone, target, capture);
         }));
-        if result.is_err() {
-            settle_root_panic(&panic_inner, &panic_cfg, &panic_proc);
-        }
+        if result.is_err() { settle_root_panic(&panic_inner, &panic_cfg, &panic_proc); }
     });
-}
-
-pub(super) fn emit_stderr_summary(
-    inner: &Arc<KernelInner>,
-    db_path: &std::path::Path,
-    goal_id: &GoalId,
-    proc_id: &ProcessId,
-    capture: &Arc<Mutex<StderrCapture>>,
-) {
-    let summary: Option<StderrSummary> =
-        capture.lock().unwrap_or_else(|e| e.into_inner()).summary();
-    if let Some(summary) = summary {
-        let _ = inner.append_and_publish_transcript(
-            db_path,
-            &lockbay_store::NewTranscriptEvent {
-                goal_id: goal_id.clone(),
-                process_id: proc_id.clone(),
-                kind: lockbay_core::TranscriptKind::Status,
-                payload_json: redaction::stderr_payload(&summary).to_string(),
-            },
-        );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::Cursor;
-
-    #[test]
-    fn read_bounded_line_truncates_oversized_line_and_advances_to_next() -> io::Result<()> {
-        let mut raw = vec![b'a'; MAX_STDOUT_LINE_BYTES + 10_000];
-        raw.push(b'\n');
-        raw.extend_from_slice(b"next-line\n");
-        let mut reader = BufReader::new(Cursor::new(raw));
-        let mut line = String::new();
-        let n1 = read_bounded_line(&mut reader, &mut line)?;
-        assert!(n1 > MAX_STDOUT_LINE_BYTES);
-        assert_eq!(line.len(), MAX_STDOUT_LINE_BYTES);
-        let n2 = read_bounded_line(&mut reader, &mut line)?;
-        assert_eq!(n2, b"next-line\n".len());
-        assert_eq!(line, "next-line\n");
-        Ok(())
-    }
-
-    #[test]
-    fn exact_limit_followed_by_newline_does_not_swallow_next_line() -> io::Result<()> {
-        let mut raw = vec![b'b'; MAX_STDOUT_LINE_BYTES];
-        raw.push(b'\n');
-        raw.extend_from_slice(b"second\nthird\n");
-        let mut reader = BufReader::new(Cursor::new(raw));
-        let mut line = String::new();
-        let _ = read_bounded_line(&mut reader, &mut line)?;
-        assert_eq!(line.len(), MAX_STDOUT_LINE_BYTES);
-        let _ = read_bounded_line(&mut reader, &mut line)?;
-        assert_eq!(line, "second\n");
-        let _ = read_bounded_line(&mut reader, &mut line)?;
-        assert_eq!(line, "third\n");
-        Ok(())
-    }
-
-    #[test]
-    fn oversized_utf8_line_at_eof_survives_without_panic() -> io::Result<()> {
-        let mut raw = "中".repeat(66_000 / 3 + 1).into_bytes();
-        raw.extend_from_slice(b"\nnext\n");
-        let mut reader = BufReader::new(Cursor::new(raw));
-        let mut line = String::new();
-        let _ = read_bounded_line(&mut reader, &mut line)?;
-        assert!(line.len() <= MAX_STDOUT_LINE_BYTES * 2);
-        let _ = read_bounded_line(&mut reader, &mut line)?;
-        assert_eq!(line, "next\n");
-        Ok(())
-    }
 }

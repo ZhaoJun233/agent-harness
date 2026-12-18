@@ -1,5 +1,9 @@
 use super::{
-    child_proc::LiveChild, handoff::reap_in_db, service::KernelInner, token::ProcessTokenRegistry,
+    budget_tracker::{clear_process_usage_state, flush_pending_usage},
+    child_proc::LiveChild,
+    handoff::reap_in_db,
+    service::KernelInner,
+    token::ProcessTokenRegistry,
 };
 use lockbay_core::{GoalId, ProcessId, ProcessState};
 use lockbay_store::Blackboard;
@@ -113,6 +117,8 @@ impl ChildPool {
             inner.budgets.add_retired_ms(goal_id, elapsed_ms);
             inner.tokens.revoke_process(&pid);
             inner.coord.forget_process(&pid);
+            let _ = flush_pending_usage(&db_path, goal_id, &pid);
+            clear_process_usage_state(&db_path, &pid);
             if let Ok(mut board) = Blackboard::new(&db_path) {
                 let _ = board.cancel_open_asks(&pid);
                 let _ = reap_in_db(

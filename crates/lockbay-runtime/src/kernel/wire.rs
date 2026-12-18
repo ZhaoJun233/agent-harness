@@ -1,5 +1,6 @@
 use lockbay_store::{
     GoalRecord, ProcessRecord,
+    agent_sessions::AgentSessionMeta,
     usage::{Charge, Limits},
 };
 use schemars::JsonSchema;
@@ -111,31 +112,40 @@ pub struct GoalView {
     pub root_process_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub source_goal_id: Option<String>,
+    #[serde(default)]
+    pub can_resume: bool,
+    #[serde(default)]
+    pub resume_reason: Option<String>,
 }
 
+#[rustfmt::skip]
 impl GoalView {
     pub fn from_record(rec: GoalRecord, root_process_id: Option<String>) -> Self {
-        Self {
-            goal_id: rec.goal_id.to_string(),
-            workspace_id: rec.workspace_id,
-            title: super::redaction::redact_text(&rec.title),
-            prompt: super::redaction::redact_text(&rec.prompt),
-            state: rec.state.as_str().into(),
-            permission_mode: rec.permission_mode.as_str().into(),
-            isolation_mode: rec.isolation_mode.as_str().into(),
-            generation: rec.generation,
-            model_name: rec.model_name,
-            reasoning_effort: rec.reasoning_effort,
-            reference_dirs: rec
-                .reference_dirs
-                .into_iter()
-                .map(|d| super::redaction::redact_text(&d))
-                .collect(),
-            usage_limits: LimitsDto::from(&rec.usage_limits),
-            root_process_id,
-            created_at: rec.created_at,
-            updated_at: rec.updated_at,
+        Self::from_record_with_meta(rec, root_process_id, None)
+    }
+
+    /// 统一首次返回、幂等重放与列表查询的 GoalView 投影；仅暴露只读关联字段，绝不暴露 Provider 会话 ID。
+    pub fn from_record_with_meta(rec: GoalRecord, root_process_id: Option<String>, meta: Option<&AgentSessionMeta>) -> Self {
+        let mut view = Self {
+            goal_id: rec.goal_id.to_string(), workspace_id: rec.workspace_id,
+            title: super::redaction::redact_text(&rec.title), prompt: super::redaction::redact_text(&rec.prompt),
+            state: rec.state.as_str().into(), permission_mode: rec.permission_mode.as_str().into(),
+            isolation_mode: rec.isolation_mode.as_str().into(), generation: rec.generation,
+            model_name: rec.model_name, reasoning_effort: rec.reasoning_effort,
+            reference_dirs: rec.reference_dirs.into_iter().map(|d| super::redaction::redact_text(&d)).collect(),
+            usage_limits: LimitsDto::from(&rec.usage_limits), root_process_id,
+            created_at: rec.created_at, updated_at: rec.updated_at,
+            source_goal_id: None, can_resume: false, resume_reason: None,
+        };
+        if let Some(meta) = meta {
+            let denied = meta.failure_reason.as_deref().is_some_and(super::session_meta::denied_failure);
+            view.source_goal_id = meta.source_goal_id.as_ref().map(ToString::to_string);
+            view.can_resume = view.state == "FAILED" && meta.resumable && !denied;
+            view.resume_reason = meta.failure_reason.clone();
         }
+        view
     }
 }
 

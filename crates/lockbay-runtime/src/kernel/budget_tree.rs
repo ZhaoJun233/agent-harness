@@ -1,11 +1,10 @@
 use super::{
-    budget_tracker::total_goal_exec_ms,
+    budget_tracker::{clear_process_usage_state, flush_pending_usage, total_goal_exec_ms},
     gc_worktree::cleanup_goal_worktrees,
     handoff::{reap_in_db, record_status_event},
     review_bundle::remove_review_bundle,
     rpc_wire::{KernelNotice, ProcessUsageView},
     service::{AgentOsKernel, KernelInner},
-    wire::GoalView,
 };
 use crate::{
     artifacts::{ArtifactError as E, Result},
@@ -51,6 +50,8 @@ pub(super) fn cascade_kill_goal(
             c.kill_tree();
             c.process_id.clone()
         };
+        let _ = flush_pending_usage(&db, goal_id, &pid);
+        clear_process_usage_state(&db, &pid);
         if let Ok(mut board) = Blackboard::new(&db) {
             let _ = board.cancel_open_asks(&pid);
             let _ = reap_in_db(
@@ -63,12 +64,15 @@ pub(super) fn cascade_kill_goal(
         }
     }
     if let Some(arc) = root_opt {
-        let pid = {
+        let (pid, terminals) = {
             let mut r = arc.lock().unwrap_or_else(|e| e.into_inner());
             ws_id = r.config.workspace_id.clone();
             r.kill_tree();
-            r.process_id.clone()
+            (r.process_id.clone(), r.config.terminals.clone())
         };
+        terminals.mark_process_channel_ended(pid.as_safe_id());
+        let _ = flush_pending_usage(&db, goal_id, &pid);
+        clear_process_usage_state(&db, &pid);
         if let Ok(mut board) = Blackboard::new(&db) {
             let _ = board.cancel_open_asks(&pid);
             let _ = reap_in_db(
@@ -91,23 +95,25 @@ pub(super) fn cascade_kill_goal(
     if let Ok(mut board) = Blackboard::new(&db)
         && let Ok(Some(goal)) = board.get_goal(goal_id)
         && !goal.state.is_terminal()
-        && let Ok(failed) = board.update_goal_state(goal_id, GoalState::Failed)
     {
-        let ws = if ws_id.is_empty() {
-            failed.workspace_id.clone()
-        } else {
-            ws_id
-        };
-        inner.emit(KernelNotice::GoalUpdated {
-            workspace_id: ws,
-            payload: GoalView::from_record(failed, None),
-        });
+        super::session_meta::mark_failure(&db, goal_id, "budget_exhausted", false);
+        if let Ok(failed) = board.update_goal_state(goal_id, GoalState::Failed) {
+            let ws = if ws_id.is_empty() {
+                failed.workspace_id.clone()
+            } else {
+                ws_id
+            };
+            let view = super::session_meta::goal_view_with_meta_db(&db, failed, None);
+            inner.emit(KernelNotice::GoalUpdated {
+                workspace_id: ws,
+                payload: view,
+            });
+        }
     }
     inner.budgets.clear_goal(goal_id);
     inner.prune_transcript_if_idle(goal_id);
     inner.children.notify_changed();
 }
-
 fn kill_over_budget_children(
     inner: &Arc<KernelInner>,
     repo_root: &Path,
@@ -143,6 +149,8 @@ fn kill_over_budget_children(
             };
             inner.budgets.add_retired_ms(&gid, elapsed);
             inner.tokens.revoke_process(&pid);
+            let _ = flush_pending_usage(db, &gid, &pid);
+            clear_process_usage_state(db, &pid);
             if let Ok(mut board) = Blackboard::new(db) {
                 let _ = board.cancel_open_asks(&pid);
                 let _ = reap_in_db(
@@ -170,7 +178,6 @@ fn kill_over_budget_children(
     }
     (active_goals, kills)
 }
-
 impl AgentOsKernel {
     pub fn record_process_usage(
         &self,
@@ -208,18 +215,22 @@ impl AgentOsKernel {
             return Ok(0);
         }
         let (mut active_goals, mut kills) = kill_over_budget_children(&self.inner, repo_root, &db);
-        {
-            let roots = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
-            for (gid, arc) in roots.iter() {
-                if arc.lock().is_ok_and(|r| r.config.db_path == db) {
-                    active_goals.insert(gid.clone());
-                }
+        let guard = self.inner.roots.lock().unwrap_or_else(|e| e.into_inner());
+        let handles: Vec<_> = guard.values().cloned().collect();
+        drop(guard);
+        for arc in handles {
+            if let Ok(live) = arc.lock()
+                && live.config.db_path == db
+            {
+                active_goals.insert(live.config.goal_id.clone());
             }
         }
         let board = Blackboard::new(&db).map_err(map_board_err)?;
         let mut to_kill: Vec<(GoalId, &'static str)> = Vec::new();
         for gid in active_goals {
-            if board.goal_usage(&gid).is_ok_and(|u| u.exhausted()) {
+            if board.goal_usage(&gid).is_ok_and(|u| {
+                super::budget_tracker::goal_usage_exhausted(&self.inner, &db, &gid, &u)
+            }) {
                 to_kill.push((gid, "Goal usage budget exhausted"));
                 continue;
             }

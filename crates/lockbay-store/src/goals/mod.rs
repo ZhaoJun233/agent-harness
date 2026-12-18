@@ -21,6 +21,8 @@ generation,model_name,reasoning_effort,reference_dirs_json,usage_limits_json,cre
 pub(crate) fn init_all(conn: &Connection) -> Result<(), BoardError> {
     conn.execute_batch(schema::SCHEMA)
         .map_err(StoreError::from)?;
+    conn.execute_batch(crate::agent_sessions::SCHEMA)
+        .map_err(StoreError::from)?;
     conn.execute_batch(crate::processes::SCHEMA)
         .map_err(StoreError::from)?;
     conn.execute_batch(crate::transcript::SCHEMA)

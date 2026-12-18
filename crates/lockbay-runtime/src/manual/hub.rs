@@ -32,17 +32,21 @@ impl Channel {
 impl State {
     pub(super) fn channel(&mut self, id: &str) -> Result<&mut Channel> {
         if !self.channels.contains_key(id) && self.channels.len() >= 128 {
+            // 仅回收无人订阅且已结束的 proc-* 进程通道；运行中内核 Root 与手动槽位绝不动。
             let free = self
                 .channels
                 .iter()
-                .find(|(k, c)| {
-                    c.tx.receiver_count() == 0
-                        && !self.runs.contains_key(*k)
-                        && c.history.chunks.is_empty()
+                .filter(|(k, c)| {
+                    k.starts_with("proc-")
+                        && c.tx.receiver_count() == 0
+                        && !self.runs.contains_key(k.as_str())
+                        && !super::process_channel::is_running(k)
                 })
+                .min_by_key(|(k, c)| (!c.history.chunks.is_empty(), k.as_str()))
                 .map(|(k, _)| k.clone());
             if let Some(k) = free {
                 self.channels.remove(&k);
+                super::process_channel::clear_state(&k);
             } else {
                 return Err(E::Conflict("Terminal slot limit reached".into()));
             }
@@ -230,6 +234,73 @@ mod tests {
         );
         hub.close();
         assert!(*subscriber.closed.borrow());
+        Ok(())
+    }
+
+    fn sid(raw: &str) -> std::io::Result<SafeId> {
+        raw.parse().map_err(std::io::Error::other)
+    }
+
+    #[test]
+    fn reclaims_ended_proc_channels_beyond_128_without_touching_manual_slots() -> Result<()> {
+        let hub = Terminals::default();
+        let manual = sid("agent-1")?;
+        hub.push_process_output(&manual, "manual-slot-output".into());
+        for i in 0..200 {
+            let id = sid(&format!("proc-reclaim{i:04}"))?;
+            hub.open_process_channel(&id)?;
+            hub.push_process_output(&id, format!("line-{i}\n"));
+            hub.mark_process_channel_ended(&id);
+        }
+        let (content, _) = hub.read_process_log(&manual).unwrap_or_default();
+        assert_eq!(content, "manual-slot-output");
+        let last = sid("proc-reclaim0199")?;
+        assert!(hub.read_process_log(&last).is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn does_not_evict_subscribed_proc_channels() -> Result<()> {
+        let hub = Terminals::default();
+        let mut subs = Vec::new();
+        for i in 0..128 {
+            let id = sid(&format!("proc-subs{i:04}"))?;
+            hub.open_process_channel(&id)?;
+            hub.mark_process_channel_ended(&id);
+            subs.push(hub.subscribe(&id)?);
+        }
+        let extra = sid("proc-extra001")?;
+        assert!(matches!(hub.subscribe(&extra), Err(E::Conflict(_))));
+        drop(subs.remove(0));
+        assert!(hub.subscribe(&extra).is_ok());
+        hub.mark_process_channel_ended(&extra);
+        Ok(())
+    }
+
+    #[test]
+    fn never_reclaims_running_kernel_root_proc_channel() -> Result<()> {
+        let hub = Terminals::default();
+        let manual = sid("agent-1")?;
+        hub.push_process_output(&manual, "manual-slot-output".into());
+        let running = sid("proc-0000running")?;
+        hub.open_process_channel(&running)?;
+        hub.push_process_output(&running, "root-output\n".into());
+        for i in 0..126 {
+            let id = sid(&format!("proc-ended{i:04}"))?;
+            hub.open_process_channel(&id)?;
+            hub.push_process_output(&id, format!("ended-{i}\n"));
+            hub.mark_process_channel_ended(&id);
+        }
+        let extra = sid("proc-zzzzextra")?;
+        hub.open_process_channel(&extra)?;
+        let (content, _) = hub.read_process_log(&running).unwrap_or_default();
+        assert!(
+            content.contains("root-output"),
+            "running root channel reclaimed: {content}"
+        );
+        assert!(hub.read_process_log(&extra).is_some());
+        hub.mark_process_channel_ended(&running);
+        hub.mark_process_channel_ended(&extra);
         Ok(())
     }
 }

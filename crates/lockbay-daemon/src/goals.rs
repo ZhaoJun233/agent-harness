@@ -20,54 +20,20 @@ use lockbay_runtime::{
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 
-pub(super) fn make_kernel(
-    data_dir: PathBuf,
-    api_port: u16,
-    events: broadcast::Sender<Event>,
-) -> Arc<AgentOsKernel> {
+#[rustfmt::skip]
+pub(super) fn make_kernel(data_dir: PathBuf, api_port: u16, events: broadcast::Sender<Event>) -> Arc<AgentOsKernel> {
     let notify = Arc::new(move |notice: KernelNotice| {
         let ev = match notice {
-            KernelNotice::GoalUpdated {
-                workspace_id,
-                payload,
-            } => Event::GoalUpdated {
-                workspace_id,
-                payload,
-            },
-            KernelNotice::ProcessUpdated {
-                workspace_id,
-                payload,
-            } => Event::ProcessUpdated {
-                workspace_id,
-                payload,
-            },
-            KernelNotice::ProcessReaped {
-                workspace_id,
-                payload,
-            } => Event::ProcessReaped {
-                workspace_id,
-                payload,
-            },
-            KernelNotice::ProcessAskRequired {
-                workspace_id,
-                payload,
-            } => Event::ProcessAskRequired {
-                workspace_id,
-                payload,
-            },
-            KernelNotice::ReviewCompleted {
-                workspace_id,
-                payload,
-            } => Event::ReviewCompleted {
-                workspace_id,
-                payload,
-            },
+            KernelNotice::GoalUpdated { workspace_id, payload } => Event::GoalUpdated { workspace_id, payload },
+            KernelNotice::ProcessUpdated { workspace_id, payload } => Event::ProcessUpdated { workspace_id, payload },
+            KernelNotice::ProcessReaped { workspace_id, payload } => Event::ProcessReaped { workspace_id, payload },
+            KernelNotice::ProcessAskRequired { workspace_id, payload } => Event::ProcessAskRequired { workspace_id, payload },
+            KernelNotice::ReviewCompleted { workspace_id, payload } => Event::ReviewCompleted { workspace_id, payload },
         };
         let _ = events.send(ev);
     });
     Arc::new(AgentOsKernel::new(data_dir, api_port, Some(notify)))
 }
-
 pub(super) fn desktop_routes() -> Router<App> {
     Router::new()
         .route("/api/agent-os/presets", get(list_presets))
@@ -82,6 +48,10 @@ pub(super) fn desktop_routes() -> Router<App> {
         .route(
             "/api/workspaces/{ws_id}/goals/{goal_id}/permission",
             patch(update_permission),
+        )
+        .route(
+            "/api/workspaces/{ws_id}/goals/{goal_id}/resume",
+            post(resume_goal),
         )
         .route(
             "/api/workspaces/{ws_id}/goals/{goal_id}/cancel",
@@ -212,4 +182,39 @@ async fn cancel_goal(
     .await
     .map_err(|_| ApiError::internal())??;
     Ok(Json(view))
+}
+
+#[rustfmt::skip]
+async fn resume_goal(
+    State(app): State<App>,
+    Path((raw_ws, raw_goal)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+    body: Result<Json<lockbay_runtime::kernel::ResumeGoalRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<GoalView>), ApiError> {
+    let ws = workspace_id(raw_ws)?;
+    let gid = parse_goal_id(raw_goal)?;
+    let mut req = body.map_err(|err| ApiError::new(StatusCode::BAD_REQUEST, format!("body: {err}")))?.0;
+    req.resolve_key(headers.get("idempotency-key").and_then(|v| v.to_str().ok()));
+    let (root, terminals) = ensure_workspace_open(&app, ws).await?;
+    let wt_guard = tokio::time::timeout(Duration::from_secs(10), terminals.lock_worktrees())
+        .await.map_err(|_| ApiError::new(StatusCode::CONFLICT, "Workspace worktrees busy"))?;
+    let kernel = app.kernel.clone();
+    let view = tokio::task::spawn_blocking(move || { let _guard = wt_guard; kernel.resume_goal(&root, terminals, &gid, req) })
+        .await.map_err(|_| ApiError::internal())??;
+    Ok((StatusCode::CREATED, Json(view)))
+}
+
+#[rustfmt::skip]
+async fn ensure_workspace_open(app: &App, ws: SafeId) -> Result<(PathBuf, Terminals), ApiError> {
+    match workspace_root_and_terminals(app, ws.clone()).await {
+        Ok(pair) => Ok(pair),
+        Err(err) => {
+            let recent = app.access(|r| Ok(r.snapshot().recent_workspaces)).await?;
+            let Some(path) = recent.into_iter().find(|p| lockbay_core::WorkspaceId::for_resolved_root(p).to_string() == ws.as_str()) else { return Err(err); };
+            let prepare = app.access(move |r| Ok(r.prepare_open(PathBuf::from(path)))).await?;
+            let change = tokio::task::spawn_blocking(prepare).await.map_err(|_| ApiError::internal())??;
+            app.access(move |r| r.change(change).map(|_| ()).map_err(ApiError::from)).await?;
+            workspace_root_and_terminals(app, ws).await
+        }
+    }
 }

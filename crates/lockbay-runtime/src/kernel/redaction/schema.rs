@@ -29,6 +29,7 @@ pub(super) const GLOBAL_SAFE: &[&str] = &[
     "tool_use_id",
     "tool_name",
     "id",
+    "index",
     "name",
     "input",
     "args",
@@ -90,7 +91,9 @@ pub(super) fn event_type_allowed(raw: &str) -> bool {
         raw,
         "assistant"
             | "user"
+            | "stream_event"
             | "content_block_delta"
+            | "content_block_stop"
             | "diff"
             | "file_diff"
             | "system"

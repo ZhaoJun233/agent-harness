@@ -15,7 +15,10 @@ use axum::{
     routing::{get, post},
 };
 use lockbay_runtime::{
-    kernel::{DEFAULT_WORKTREE_TTL_SECS, Simulation, SimulationRequest, UsageQuery, UsageSummary},
+    kernel::{
+        DEFAULT_WORKTREE_TTL_SECS, Simulation, SimulationRequest, UsageQuery, UsageSummary,
+        provider_probe::{ProviderDiagnostics, provider_diagnostics},
+    },
     personal::{DefaultsPatch, UiDefaults, UiDefaultsError},
 };
 use schemars::JsonSchema;
@@ -26,6 +29,7 @@ pub(super) fn routes() -> Router<App> {
     Router::new()
         .route("/api/workspaces/{ws_id}/usage/summary", get(usage))
         .route("/api/diagnostics", get(diagnostics))
+        .route("/api/diagnostics/providers", get(diagnostics_providers))
         .route(
             "/api/policy/simulate",
             post(simulate).layer(DefaultBodyLimit::max(8192)),
@@ -92,6 +96,12 @@ async fn diagnostics(State(app): State<App>) -> Result<Json<Diagnostics>, ApiErr
         active_processes_count,
     }))
 }
+async fn diagnostics_providers() -> Result<Json<ProviderDiagnostics>, ApiError> {
+    tokio::task::spawn_blocking(provider_diagnostics)
+        .await
+        .map(Json)
+        .map_err(|_| ApiError::internal())
+}
 async fn simulate(
     State(app): State<App>,
     body: Result<Json<SimulationRequest>, JsonRejection>,
@@ -140,4 +150,54 @@ async fn update(
         .map_err(|_| ApiError::internal())?
         .map(Json)
         .map_err(defaults_error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn existing_diagnostics_fields_stay_frozen_for_strict_frontend() {
+        let diagnostics = Diagnostics {
+            listen_address: "127.0.0.1:18420".into(),
+            memory_enabled: false,
+            memory_max_bytes: None,
+            startup_worktree_ttl_ms: 1,
+            effective_worktree_ttl_ms: 1,
+            logs_dir: PathBuf::from("logs"),
+            log_filename_pattern: "lockbayd.YYYY-MM-DD.log",
+            log_level: "info",
+            log_format: "text",
+            log_retention: 7,
+            crash_log: PathBuf::from("logs/crash.log"),
+            cli_crash_log: PathBuf::from("logs/cli-crash.log"),
+            active_goals_count: 0,
+            active_processes_count: 0,
+        };
+        let value = serde_json::to_value(&diagnostics).unwrap_or_default();
+        let keys: BTreeSet<&str> = value
+            .as_object()
+            .map(|obj| obj.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        let expected: BTreeSet<&str> = [
+            "listen_address",
+            "memory_enabled",
+            "memory_max_bytes",
+            "startup_worktree_ttl_ms",
+            "effective_worktree_ttl_ms",
+            "logs_dir",
+            "log_filename_pattern",
+            "log_level",
+            "log_format",
+            "log_retention",
+            "crash_log",
+            "cli_crash_log",
+            "active_goals_count",
+            "active_processes_count",
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(keys, expected);
+    }
 }

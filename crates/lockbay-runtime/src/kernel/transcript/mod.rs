@@ -1,6 +1,15 @@
 mod claude;
 mod codex;
+mod delta_buffer;
 mod gemini;
+pub(crate) mod line_reader;
+pub(super) mod monitor_emit;
+
+pub use claude::PROTOCOL_VERSION as CLAUDE_PROTOCOL_VERSION;
+pub use codex::PROTOCOL_VERSION as CODEX_PROTOCOL_VERSION;
+pub use delta_buffer::{DeltaBuffer, DeltaConfig, FlushReason};
+pub use gemini::PROTOCOL_VERSION as GEMINI_PROTOCOL_VERSION;
+pub(crate) use line_reader::read_bounded_line;
 
 use lockbay_core::{TranscriptKind, strip_ansi};
 use serde_json::{Value, json};
@@ -41,6 +50,39 @@ impl ParsedItem {
     }
 }
 
+/// Provider-normalized frame used by both the stateless line parser and the delta buffer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Frame {
+    Item(ParsedItem),
+    Delta {
+        kind: TranscriptKind,
+        text: String,
+        scope: Option<String>,
+    },
+    Snapshot {
+        kind: TranscriptKind,
+        text: String,
+        context_pct: Option<u8>,
+        scope: Option<String>,
+    },
+    Complete {
+        kind: TranscriptKind,
+        text: String,
+        context_pct: Option<u8>,
+        scope: Option<String>,
+    },
+    MessageStart {
+        id: Option<String>,
+    },
+    MessageStop,
+    MessageEnd,
+    BlockEnd {
+        block: Option<u64>,
+    },
+    Boundary,
+    Noop,
+}
+
 pub(super) fn extract_context_pct(value: &Value) -> Option<u8> {
     let pct = value
         .get("context_pct")
@@ -50,8 +92,8 @@ pub(super) fn extract_context_pct(value: &Value) -> Option<u8> {
     u8::try_from(pct.min(100)).ok()
 }
 
-/// 将 CLI 单行 stdout 解析为结构化 Transcript 事件；非 JSON 原始行容错降级为 `Text`，绝不中断流。
-pub fn parse_line(format: TranscriptFormat, raw_line: &str) -> Vec<ParsedItem> {
+/// Parse a single line into provider frames; non-JSON lines degrade to a raw Text item.
+pub(super) fn parse_frames_line(format: TranscriptFormat, raw_line: &str) -> Vec<Frame> {
     let trimmed = raw_line.trim();
     if trimmed.is_empty() {
         return Vec::new();
@@ -66,20 +108,55 @@ pub fn parse_line(format: TranscriptFormat, raw_line: &str) -> Vec<ParsedItem> {
         && let Ok(val) = serde_json::from_str::<Value>(clean_trimmed)
     {
         let parsed = match format {
-            TranscriptFormat::Claude => claude::parse(&val),
-            TranscriptFormat::Codex => codex::parse(&val),
-            TranscriptFormat::Gemini => gemini::parse(&val),
+            TranscriptFormat::Claude => claude::parse_frames(&val),
+            TranscriptFormat::Codex => codex::parse_frames(&val),
+            TranscriptFormat::Gemini => gemini::parse_frames(&val),
             TranscriptFormat::Raw => Vec::new(),
         };
         if !parsed.is_empty() {
             return parsed;
         }
     }
-    vec![ParsedItem::new(
+    vec![Frame::Item(ParsedItem::new(
         TranscriptKind::Text,
         json!({ "text": clean_trimmed, "raw": true }),
         None,
-    )]
+    ))]
+}
+
+pub(super) fn frame_item(frame: Frame) -> Option<ParsedItem> {
+    match frame {
+        Frame::Item(item) => Some(item),
+        Frame::Delta { kind, text, .. } => {
+            Some(ParsedItem::new(kind, json!({ "text": text }), None))
+        }
+        Frame::Snapshot {
+            kind,
+            text,
+            context_pct,
+            ..
+        }
+        | Frame::Complete {
+            kind,
+            text,
+            context_pct,
+            ..
+        } => Some(ParsedItem::new(kind, json!({ "text": text }), context_pct)),
+        Frame::BlockEnd { .. }
+        | Frame::Boundary
+        | Frame::Noop
+        | Frame::MessageStart { .. }
+        | Frame::MessageStop
+        | Frame::MessageEnd => None,
+    }
+}
+
+/// 将 CLI 单行 stdout 解析为结构化 Transcript 事件；非 JSON 原始行容错降级为 `Text`，绝不中断流。
+pub fn parse_line(format: TranscriptFormat, raw_line: &str) -> Vec<ParsedItem> {
+    parse_frames_line(format, raw_line)
+        .into_iter()
+        .filter_map(frame_item)
+        .collect()
 }
 
 #[cfg(test)]
@@ -138,5 +215,31 @@ mod tests {
         assert_eq!(raw[0].kind, TranscriptKind::Text);
         assert!(raw[0].payload_json.contains("plain output"));
         assert!(!raw[0].payload_json.contains("\x1b"));
+    }
+
+    #[test]
+    fn usage_frames_never_fabricate_context_pct() {
+        let lines = [
+            (
+                TranscriptFormat::Claude,
+                r#"{"type":"result","total_cost_usd":0.0123,"usage":{"input_tokens":10,"output_tokens":2}}"#,
+            ),
+            (
+                TranscriptFormat::Codex,
+                r#"{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":2}}"#,
+            ),
+            (
+                TranscriptFormat::Gemini,
+                r#"{"type":"result","stats":{"total_tokens":12}}"#,
+            ),
+        ];
+        for (format, line) in lines {
+            let items = parse_line(format, line);
+            assert!(!items.is_empty(), "{format:?} should yield a status item");
+            assert!(
+                items.iter().all(|item| item.context_pct.is_none()),
+                "usage frame must not invent context_pct: {items:?}"
+            );
+        }
     }
 }

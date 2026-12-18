@@ -43,6 +43,29 @@ impl DeltaRedactor {
         out
     }
 
+    /// Sanitize text-like leaves of a projected JSON value with cross-delta credential state.
+    pub(crate) fn sanitize_json_text_keys(&mut self, value: &mut Value) {
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    self.sanitize_json_text_keys(item);
+                }
+            }
+            Value::Object(map) => {
+                for (key, item) in map.iter_mut() {
+                    if matches!(key.as_str(), "text" | "thinking")
+                        && let Value::String(text) = item
+                    {
+                        *text = self.sanitize_text(text);
+                    } else {
+                        self.sanitize_json_text_keys(item);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Sanitize a projected transcript payload with cross-delta credential state.
     pub(crate) fn sanitize_payload(&mut self, kind: TranscriptKind, payload_json: &str) -> String {
         if !matches!(kind, TranscriptKind::Text | TranscriptKind::Thinking) {

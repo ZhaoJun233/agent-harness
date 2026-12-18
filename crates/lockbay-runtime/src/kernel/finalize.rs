@@ -1,6 +1,6 @@
 use super::{
     gc_worktree::cleanup_goal_worktrees, root_guard::RootConfig, rpc_wire::KernelNotice,
-    service::KernelInner, wire::GoalView,
+    service::KernelInner,
 };
 use lockbay_core::{GoalId, GoalState};
 use lockbay_store::Blackboard;
@@ -15,14 +15,16 @@ pub(super) fn terminate_exhausted_goal(
     inner.children.cancel_goal_children(inner, goal_id);
     inner.tokens.revoke_goal(goal_id);
     let _ = cleanup_goal_worktrees(&cfg.repo_root, goal_id);
+    super::session_meta::mark_failure(&cfg.db_path, goal_id, "transient_process_crash", true);
     if let Ok(mut board) = Blackboard::new(&cfg.db_path)
         && let Ok(Some(cur)) = board.get_goal(goal_id)
         && !cur.state.is_terminal()
         && let Ok(failed_goal) = board.update_goal_state(goal_id, GoalState::Failed)
     {
+        let view = super::session_meta::goal_view_with_meta(&board, failed_goal, None);
         inner.emit(KernelNotice::GoalUpdated {
             workspace_id: cfg.workspace_id.clone(),
-            payload: GoalView::from_record(failed_goal, None),
+            payload: view,
         });
     }
     inner.budgets.clear_goal(goal_id);

@@ -61,11 +61,15 @@ impl StreamRedactor {
         out
     }
 
+    pub(crate) fn finish_raw(&mut self) -> String {
+        std::mem::take(&mut self.pending)
+    }
+
     pub(crate) fn finish(&mut self) -> String {
-        if self.pending.is_empty() {
+        let rest = self.finish_raw();
+        if rest.is_empty() {
             return String::new();
         }
-        let rest = std::mem::take(&mut self.pending);
         redact_text(&rest)
     }
 }

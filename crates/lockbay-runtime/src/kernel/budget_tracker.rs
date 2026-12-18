@@ -1,8 +1,20 @@
 use super::service::KernelInner;
 use lockbay_core::{GoalId, ProcessId};
-use lockbay_store::{Blackboard, usage::Charge};
-use serde_json::Value;
+use lockbay_store::{Blackboard, usage::Usage};
 use std::{collections::HashMap, path::Path, sync::Mutex};
+
+mod usage_decimal;
+mod usage_flow;
+mod usage_key;
+mod usage_parse;
+mod usage_session;
+mod usage_state;
+mod usage_tokens;
+
+pub(super) use usage_session::ingest_stdout_usage;
+pub(super) use usage_session::pending_tokens;
+#[allow(unused_imports)]
+pub(super) use usage_session::{clear_process_usage_state, flush_pending_usage};
 
 #[derive(Default)]
 pub(super) struct BudgetTracker {
@@ -58,75 +70,14 @@ impl BudgetTracker {
     }
 }
 
-fn extract_usage_from_json(val: &Value) -> (Option<i64>, Option<Charge>) {
-    let mut tokens: Option<i64> = None;
-    let mut cost: Option<Charge> = None;
-    if val.get("type").and_then(Value::as_str) == Some("usage") {
-        tokens = val.get("tokens").and_then(Value::as_i64);
-        if let Some(minor) = val.get("cost_minor").and_then(Value::as_i64) {
-            let currency = val
-                .get("currency")
-                .and_then(Value::as_str)
-                .unwrap_or("USD")
-                .to_owned();
-            cost = Some(Charge { currency, minor });
-        }
-    }
-    if tokens.is_none()
-        && let Some(u) = val.get("usage").and_then(Value::as_object)
-    {
-        tokens = u.get("total_tokens").and_then(Value::as_i64).or_else(|| {
-            let input = u.get("input_tokens").and_then(Value::as_i64).unwrap_or(0);
-            let output = u.get("output_tokens").and_then(Value::as_i64).unwrap_or(0);
-            let sum = input.saturating_add(output);
-            (sum > 0).then_some(sum)
-        });
-    }
-    (
-        tokens.filter(|&t| t > 0),
-        cost.filter(|c| c.minor >= 0 && !c.currency.trim().is_empty()),
-    )
-}
-
-/// 解析进程 JSON 输出中的用量事件并写入 `lockbay-store` 目标账本。
-pub(super) fn ingest_stdout_usage(
-    db: &Path,
-    goal_id: &GoalId,
-    proc_id: &ProcessId,
-    line: &str,
-) -> bool {
-    let trimmed = line.trim();
-    if !trimmed.starts_with('{') {
-        return false;
-    }
-    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
-        return false;
-    };
-    let (tokens, cost) = extract_usage_from_json(&val);
-    if tokens.is_none() && cost.is_none() {
-        return false;
-    }
-    let req_id = format!("u-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
-    let Ok(mut board) = Blackboard::new(db) else {
-        return false;
-    };
-    if board
-        .admit_process_usage(goal_id, proc_id, &req_id)
-        .is_err()
-    {
-        return false;
-    }
-    board
-        .settle_process_usage(proc_id, &req_id, tokens, cost)
-        .is_ok()
-}
-
 pub(super) fn total_goal_exec_ms(inner: &KernelInner, gid: &GoalId) -> u64 {
-    let root_ms = inner
+    let root_arc = inner
         .roots
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(gid)
+        .cloned();
+    let root_ms = root_arc
         .and_then(|arc| arc.lock().ok().map(|r| r.clock.elapsed_ms()))
         .unwrap_or(0);
     let child_ms: u64 = inner
@@ -143,4 +94,68 @@ pub(super) fn total_goal_exec_ms(inner: &KernelInner, gid: &GoalId) -> u64 {
         .retired_ms(gid)
         .saturating_add(root_ms)
         .saturating_add(child_ms)
+}
+
+/// 计入内存待结算 token 判断预算是否耗尽（已结算耗尽或 settled + pending 达到上限）。
+pub(super) fn usage_exhausted_with_pending(usage: &Usage, pending: i64) -> bool {
+    if usage.exhausted() {
+        return true;
+    }
+    let pending = pending.max(0);
+    pending > 0
+        && usage.limits.tokens.is_some_and(|limit| {
+            usage
+                .tokens
+                .unwrap_or(0)
+                .saturating_add(i128::from(pending))
+                >= i128::from(limit)
+        })
+}
+
+pub(super) fn goal_exhausted_with_pending(
+    db: &Path,
+    goal_id: &GoalId,
+    proc_id: &ProcessId,
+) -> bool {
+    let Ok(board) = Blackboard::new(db) else {
+        return false;
+    };
+    let Ok(usage) = board.goal_usage(goal_id) else {
+        return false;
+    };
+    usage_exhausted_with_pending(&usage, pending_tokens(db, proc_id))
+}
+
+pub(super) fn goal_pending_tokens(inner: &KernelInner, db: &Path, goal_id: &GoalId) -> i64 {
+    let root_arc = inner
+        .roots
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(goal_id)
+        .cloned();
+    let mut pending = root_arc
+        .and_then(|arc| {
+            arc.lock()
+                .ok()
+                .map(|live| pending_tokens(db, &live.process_id))
+        })
+        .unwrap_or(0);
+    for arc in inner.children.all_handles() {
+        if let Ok(child) = arc.lock()
+            && child.goal_id == *goal_id
+            && child.db_path == db
+        {
+            pending = pending.saturating_add(pending_tokens(db, &child.process_id));
+        }
+    }
+    pending
+}
+
+pub(super) fn goal_usage_exhausted(
+    inner: &KernelInner,
+    db: &Path,
+    goal_id: &GoalId,
+    usage: &Usage,
+) -> bool {
+    usage_exhausted_with_pending(usage, goal_pending_tokens(inner, db, goal_id))
 }
