@@ -467,6 +467,11 @@ describe("Phase 3 review P1 & P2 regressions", () => {
       expect(host.querySelector('[data-process-tree-pill="true"]')).not.toBeNull(),
     );
 
+    const legacyToggle = host.querySelector<HTMLButtonElement>(
+      '[data-legacy-slots-toggle="true"][aria-expanded="false"]',
+    );
+    if (legacyToggle) await act(async () => legacyToggle.click());
+
     const legacyBtn = Array.from(host.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "查看日志",
     );

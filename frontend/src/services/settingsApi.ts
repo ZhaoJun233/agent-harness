@@ -4,6 +4,7 @@ import {
   type DefaultsPatch,
   DefaultsPatchSchema,
   DiagnosticsSchema,
+  ProviderDiagnosticsSchema,
   SettingsSchema,
   SimulationRequestSchema,
   SimulationSchema,
@@ -33,6 +34,8 @@ export function createSettingsApi(baseUrl?: string) {
       }
     },
     diagnostics: () => transport.get("/api/diagnostics", DiagnosticsSchema),
+    providerDiagnostics: () =>
+      transport.get("/api/diagnostics/providers", ProviderDiagnosticsSchema),
     simulate: (input: z.infer<typeof SimulationRequestSchema>) =>
       transport.post(
         "/api/policy/simulate",

@@ -9,6 +9,7 @@ import {
   isSlotVisibleInWorkspace,
   SLOT_IDS,
 } from "../hooks/useWorkbenchLayout";
+import type { AgentOsProcess } from "../types/agentOs";
 import type { AgentSlotState } from "../types/protocol";
 import type { WorkspaceSlice } from "../types/workspaces";
 import { SlotTabBar } from "./SlotTabBar";
@@ -23,6 +24,7 @@ export interface TerminalWorkspaceProps {
   readonly workspaceOrder?: readonly string[];
   readonly workspacesById?: Readonly<Record<string, WorkspaceSlice>>;
   readonly slots: readonly AgentSlotState[];
+  readonly processes?: readonly AgentOsProcess[];
   readonly aliases: Readonly<Record<string, string>>;
   readonly aliasesByRepo?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   readonly layout: LayoutPreferencesHandle;
@@ -41,6 +43,8 @@ export interface TerminalWorkspaceProps {
   readonly onStartManual: (agentId: string) => void;
   readonly onKill: (agentId: string) => void;
   readonly onInspect: (slot: AgentSlotState) => void;
+  readonly onInspectProcess?: (procId: string) => void;
+  readonly onMessageProcess?: (procId: string, content: string) => Promise<unknown>;
   readonly onAddSlot?: (agentId?: string) => void;
   readonly onHideSlot?: (agentId: string) => void;
   readonly onKillAndCloseSlot?: (agentId: string) => void;
@@ -129,6 +133,9 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
     workspacesById,
     prefs.terminalOpen,
   );
+  const processesById = props.processes
+    ? Object.fromEntries(props.processes.map((p) => [p.process_id, p]))
+    : undefined;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
@@ -178,6 +185,7 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
         visibleSlotIds={visibleSlotIds}
         activeWorkspaceId={activeWorkspaceId}
         workspacesById={workspacesById}
+        processesById={processesById}
         aliases={aliases}
         aliasesByRepo={aliasesByRepo}
         repoPrefs={repoPrefs}
@@ -198,6 +206,8 @@ export function TerminalWorkspace(props: TerminalWorkspaceProps) {
         onStartManual={props.onStartManual}
         onKill={props.onKill}
         onInspect={props.onInspect}
+        onInspectProcess={props.onInspectProcess}
+        onMessageProcess={props.onMessageProcess}
         onRequestCloseSlot={handleRequestCloseSlot}
         onConfirmHideSlot={(id) => {
           setClosePromptAgentId(null);

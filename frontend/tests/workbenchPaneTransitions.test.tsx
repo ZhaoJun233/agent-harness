@@ -179,7 +179,15 @@ const idleSlots = {
   })),
 };
 
+async function expandLegacySlots() {
+  const legacyToggle = host.querySelector<HTMLButtonElement>(
+    '[data-legacy-slots-toggle="true"][aria-expanded="false"]',
+  );
+  if (legacyToggle) await click(legacyToggle);
+}
+
 async function chooseBackgroundSlot(n: number) {
+  await expandLegacySlots();
   const tree = host.querySelector('[data-workspace-node="B"]');
   if (!tree) throw new Error("Missing workspace B");
   const expand = tree.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
@@ -431,6 +439,7 @@ it.each([true, false])(
     });
     vi.spyOn(window, "innerWidth", "get").mockReturnValue(1024);
     await act(async () => root.render(<App />));
+    await expandLegacySlots();
     const tree = host.querySelector('[data-workspace-node="B"]');
     if (!tree) throw new Error("Missing workspace B");
     const expand = tree.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
@@ -612,6 +621,7 @@ it("shows the idle fourth slot selected in a background tree, then honors an exp
   });
   vi.spyOn(window, "innerWidth", "get").mockReturnValue(1024);
   await act(async () => root.render(<App />));
+  await expandLegacySlots();
   const tree = host.querySelector('[data-workspace-node="B"]');
   if (!tree) throw new Error("Missing workspace B");
   const expand = tree.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');

@@ -5,10 +5,9 @@ import { SimulationRequestSchema } from "../types/settingsDefaults";
 
 type SettingsApi = ReturnType<typeof createSettingsApi>;
 
-export function useSettingsDetails<T extends "health" | "jobs" | "profiles">(
-  baseUrl: string,
-  method: T,
-) {
+export function useSettingsDetails<
+  T extends "health" | "jobs" | "profiles" | "providerDiagnostics",
+>(baseUrl: string, method: T) {
   type Data = Awaited<ReturnType<SettingsApi[T]>>;
   const [result, setResult] = useState<{ data?: Data; error?: string }>({});
   useEffect(() => {

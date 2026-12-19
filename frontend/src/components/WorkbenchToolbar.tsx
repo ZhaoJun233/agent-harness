@@ -37,8 +37,17 @@ export function WorkbenchToolbar(
       terminalOpen={layout.prefs.terminalOpen}
       rightPanelOpen={layout.prefs.rightPanelOpen}
       stageMode={ctrl.stageMode}
+      legacySlotsExpanded={
+        layout.prefs.expandedLegacySlots || state.orchestratorRunning || ctrl.activeSlotCount > 0
+      }
       theme={theme}
       onSelectStageMode={ctrl.selectStageMode}
+      onToggleLegacyControls={() =>
+        layout.patchPrefs((prev) => ({
+          ...prev,
+          expandedLegacySlots: !prev.expandedLegacySlots,
+        }))
+      }
       onResetLayout={ctrl.pane.resetLayout}
       onToggleSidebar={ctrl.toggleSidebar}
       onToggleTerminal={ctrl.toggleTerminal}

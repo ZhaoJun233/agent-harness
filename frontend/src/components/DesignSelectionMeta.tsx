@@ -121,11 +121,13 @@ export function DesignCardFooter({
   savingNote,
   canSubmit,
   onCreateTask,
+  onSendToGoalDraft,
   onSendToTerminal,
 }: {
   readonly savingNote: boolean;
   readonly canSubmit: boolean;
   readonly onCreateTask: () => void;
+  readonly onSendToGoalDraft?: () => void;
   readonly onSendToTerminal: () => void;
 }) {
   return (
@@ -138,6 +140,17 @@ export function DesignCardFooter({
       >
         转为新建任务
       </button>
+      {onSendToGoalDraft && (
+        <button
+          type="button"
+          data-design-send-goal-draft="true"
+          disabled={!canSubmit}
+          onClick={onSendToGoalDraft}
+          className="rounded-lg border border-sky-500/40 bg-sky-500/12 px-3 py-1 text-2xs font-medium text-[var(--state-running)] transition hover:bg-sky-500/20 disabled:opacity-45"
+        >
+          发送到新 Goal 草稿
+        </button>
+      )}
       <button
         type="button"
         disabled={!canSubmit}

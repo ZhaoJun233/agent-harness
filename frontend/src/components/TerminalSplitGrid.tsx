@@ -15,6 +15,7 @@ import {
 import { resolveAgentDisplayName } from "../hooks/useAgentAliases";
 import { useSplitResize } from "../hooks/useSplitResize";
 import { isSlotBusy } from "../hooks/useWorkbenchLayout";
+import type { AgentOsProcess } from "../types/agentOs";
 import type { AgentSlotState } from "../types/protocol";
 import type { WorkspaceSlice } from "../types/workspaces";
 import { SplitSash } from "./SplitSash";
@@ -26,6 +27,7 @@ export interface TerminalSplitGridProps {
   readonly visibleSlotIds: readonly string[];
   readonly activeWorkspaceId: string | null;
   readonly workspacesById: Readonly<Record<string, WorkspaceSlice>>;
+  readonly processesById?: Readonly<Record<string, AgentOsProcess>>;
   readonly aliases: Readonly<Record<string, string>>;
   readonly aliasesByRepo: Readonly<Record<string, Readonly<Record<string, string>>>>;
   readonly repoPrefs: RepoLayoutPrefs;
@@ -46,12 +48,87 @@ export interface TerminalSplitGridProps {
   readonly onStartManual: (agentId: string) => void;
   readonly onKill: (agentId: string) => void;
   readonly onInspect: (slot: AgentSlotState) => void;
+  readonly onInspectProcess?: (procId: string) => void;
+  readonly onMessageProcess?: (procId: string, content: string) => Promise<unknown>;
   readonly onRequestCloseSlot: (agentId: string) => void;
   readonly onConfirmHideSlot: (agentId: string) => void;
   readonly onConfirmKillSlot: (agentId: string) => void;
   readonly onCancelClosePrompt: () => void;
   readonly onCommitRatio: (axis: "col" | "row", ratio: number) => void;
   readonly onResetRatio: (axis: "col" | "row") => void;
+}
+
+function TerminalGridCell(opts: {
+  readonly entry: MountedTerminalEntry;
+  readonly props: TerminalSplitGridProps;
+  readonly placement?: { readonly gridColumn: string; readonly gridRow: string };
+}) {
+  const { entry, props, placement } = opts;
+  const { workspaceId, slot } = entry;
+  const inActive = workspaceId === props.activeWorkspaceId;
+  const isVisible = placement !== undefined;
+  const slotAliases = resolveEntryAliases(
+    inActive,
+    workspaceId,
+    props.aliases,
+    props.workspacesById,
+    props.aliasesByRepo,
+  );
+  const displayName = resolveAgentDisplayName(slot.agent_id, slotAliases);
+  const busy = isTerminalPaneBusy(props.busyKeys, workspaceId, slot.agent_id);
+  const paneProc = inActive ? (props.processesById?.[slot.agent_id] ?? null) : null;
+  const gridStyle = placement
+    ? { gridColumn: placement.gridColumn, gridRow: placement.gridRow }
+    : undefined;
+
+  return (
+    <div
+      data-workspace-id={workspaceId}
+      data-slot-id={slot.agent_id}
+      style={gridStyle}
+      ref={(el) => {
+        if (el) el.inert = !isVisible;
+      }}
+      className={isVisible ? "relative flex h-full min-h-0 min-w-0 flex-col" : "hidden"}
+    >
+      <TerminalPane
+        closing={props.busyKeys.has(`close:${workspaceId}`)}
+        workspaceId={workspaceId}
+        slot={slot}
+        process={paneProc}
+        displayName={displayName}
+        isAlias={Boolean(slotAliases[slot.agent_id])}
+        isFocused={inActive && props.focusedAgentId === slot.agent_id}
+        isExpanded={inActive && props.expandedAgentId === slot.agent_id}
+        editing={inActive && props.renamingAgentId === slot.agent_id}
+        busy={busy}
+        canStart={props.canStartManual}
+        xtermTheme={props.xtermTheme}
+        fontSize={props.fontSize}
+        onFocus={props.onFocusAgent}
+        onToggleExpand={props.onToggleExpandPane}
+        onStartRename={props.onStartRename}
+        onCommitRename={props.onCommitRename}
+        onCancelRename={props.onCancelRename}
+        onRegisterWriter={props.onRegisterWriter}
+        onStartManual={props.onStartManual}
+        onKill={props.onKill}
+        onInspect={props.onInspect}
+        onInspectProcess={props.onInspectProcess}
+        onMessageProcess={props.onMessageProcess}
+        onClose={props.onRequestCloseSlot}
+      />
+      <TerminalClosePopover
+        open={isVisible && props.closePromptAgentId === slot.agent_id && isSlotBusy(slot)}
+        agentId={slot.agent_id}
+        displayName={displayName}
+        busy={busy}
+        onHide={() => props.onConfirmHideSlot(slot.agent_id)}
+        onKillAndClose={() => props.onConfirmKillSlot(slot.agent_id)}
+        onCancel={props.onCancelClosePrompt}
+      />
+    </div>
+  );
 }
 
 export function TerminalSplitGrid(props: TerminalSplitGridProps) {
@@ -98,7 +175,7 @@ export function TerminalSplitGrid(props: TerminalSplitGridProps) {
     containerHeight: size.height,
   });
 
-  const { aliases, workspacesById: wsMap, aliasesByRepo: repoMap, busyKeys } = props;
+  const { workspacesById: wsMap } = props;
   return (
     <div
       ref={gridRef}
@@ -114,61 +191,14 @@ export function TerminalSplitGrid(props: TerminalSplitGridProps) {
         const { workspaceId, slot } = entry;
         const inActive = workspaceId === props.activeWorkspaceId;
         const placement = inActive ? geometry.placements[slot.agent_id] : undefined;
-        const isVisible = placement !== undefined;
-        const slotAliases = resolveEntryAliases(inActive, workspaceId, aliases, wsMap, repoMap);
-        const displayName = resolveAgentDisplayName(slot.agent_id, slotAliases);
-        const busy = isTerminalPaneBusy(busyKeys, workspaceId, slot.agent_id);
         const version = wsMap[workspaceId]?.summary.metadata_version;
-
         return (
-          <div
+          <TerminalGridCell
             key={`${entry.key}:${version?.instance}:${version?.mount}`}
-            data-workspace-id={workspaceId}
-            data-slot-id={slot.agent_id}
-            style={
-              placement
-                ? { gridColumn: placement.gridColumn, gridRow: placement.gridRow }
-                : undefined
-            }
-            ref={(el) => {
-              if (el) el.inert = !isVisible;
-            }}
-            className={isVisible ? "relative flex h-full min-h-0 min-w-0 flex-col" : "hidden"}
-          >
-            <TerminalPane
-              closing={busyKeys.has(`close:${workspaceId}`)}
-              workspaceId={workspaceId}
-              slot={slot}
-              displayName={displayName}
-              isAlias={Boolean(slotAliases[slot.agent_id])}
-              isFocused={inActive && props.focusedAgentId === slot.agent_id}
-              isExpanded={inActive && props.expandedAgentId === slot.agent_id}
-              editing={inActive && props.renamingAgentId === slot.agent_id}
-              busy={busy}
-              canStart={props.canStartManual}
-              xtermTheme={props.xtermTheme}
-              fontSize={props.fontSize}
-              onFocus={props.onFocusAgent}
-              onToggleExpand={props.onToggleExpandPane}
-              onStartRename={props.onStartRename}
-              onCommitRename={props.onCommitRename}
-              onCancelRename={props.onCancelRename}
-              onRegisterWriter={props.onRegisterWriter}
-              onStartManual={props.onStartManual}
-              onKill={props.onKill}
-              onInspect={props.onInspect}
-              onClose={props.onRequestCloseSlot}
-            />
-            <TerminalClosePopover
-              open={isVisible && props.closePromptAgentId === slot.agent_id && isSlotBusy(slot)}
-              agentId={slot.agent_id}
-              displayName={displayName}
-              busy={busy}
-              onHide={() => props.onConfirmHideSlot(slot.agent_id)}
-              onKillAndClose={() => props.onConfirmKillSlot(slot.agent_id)}
-              onCancel={props.onCancelClosePrompt}
-            />
-          </div>
+            entry={entry}
+            props={props}
+            placement={placement}
+          />
         );
       })}
 

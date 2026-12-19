@@ -45,6 +45,7 @@ const BOOL_KEYS = [
   "expandedWorkspaceTree",
   "expandedRecentWorkspaces",
   "expandedTaskBoard",
+  "expandedLegacySlots",
 ] as const;
 
 const NUM_BOUNDS: ReadonlyArray<readonly [keyof LayoutPreferences, number, number]> = [

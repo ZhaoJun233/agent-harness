@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import type { ReactNode } from "react";
+import { useTimelineScrollAnchor } from "../hooks/useTimelineScrollAnchor";
 import type {
   AgentOsGoal,
   AgentOsPreset,
@@ -9,12 +10,16 @@ import type {
   TranscriptEvent,
 } from "../types/agentOs";
 import type { CreateGoalPayload, ProcessUsage } from "../types/agentOsPayloads";
-import { AgentBrandIcon } from "./AgentBrandIcon";
 import { ChatComposer } from "./ChatComposer";
+import {
+  EmptyOnboardingState,
+  GoalHeaderStrip,
+  HistoryPaginationBar,
+  JumpToLatestBar,
+  ResumeGoalBanner,
+} from "./ChatTimelineChrome";
 import { ChatTurnItem } from "./ChatTurnItem";
 import { VerdictViewCard } from "./ChatVerdictCard";
-import { formatReasoningEffort } from "./ComposerModelControls";
-import { LockbayIcon } from "./LockbayIcon";
 
 export interface ChatTimelineProps {
   readonly workspaceName: string | null;
@@ -27,8 +32,19 @@ export interface ChatTimelineProps {
   readonly rootUsage?: ProcessUsage | null;
   readonly transcript: readonly TranscriptEvent[];
   readonly verdicts: readonly ReviewVerdict[];
+  readonly hasMoreHistory?: boolean;
+  readonly hasNewerGap?: boolean;
+  readonly missedLiveCount?: number;
+  readonly loadingHistory?: boolean;
+  readonly historyError?: string | null;
+  readonly prependCount?: number;
+  readonly jumpToLatestCount?: number;
   readonly submitting: boolean;
   readonly error: string | null;
+  readonly onLoadOlderHistory?: () => Promise<unknown>;
+  readonly onJumpToLatest?: () => void;
+  readonly onRetryHistory?: () => void;
+  readonly onResumeGoal?: (goalId?: string) => Promise<unknown>;
   readonly onCreateGoal: (payload: CreateGoalPayload) => Promise<unknown>;
   readonly onSendMessage: (content: string) => Promise<unknown>;
   readonly onUpdatePermission?: (mode: PermissionMode, effort?: string | null) => Promise<unknown>;
@@ -40,75 +56,54 @@ export interface ChatTimelineProps {
   readonly composerSlot?: ReactNode;
 }
 
-function EmptyOnboardingState(props: {
-  readonly resolvedTheme: "dark" | "light";
-  readonly workspaceName: string | null;
-}) {
-  return (
-    <div
-      data-chat-empty-state="true"
-      className="flex flex-col items-center justify-center py-20 text-center"
-    >
-      <LockbayIcon size={44} resolvedTheme={props.resolvedTheme} />
-      <h1 className="mt-4 text-base font-medium text-[var(--text-primary)]">
-        {props.workspaceName ? "描述目标，开始一次多进程会话" : "请先打开一个本地工作区"}
-      </h1>
-      <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[var(--text-muted)]">
-        Root 进程将在隔离工作树中自动规划、并行派生只读 Probe / 读写 Worker 与独立 Reviewer。
-      </p>
-    </div>
+function ChatTimelineFooter(props: ChatTimelineProps) {
+  const { activeGoal } = props;
+  const canResumeFailed = Boolean(
+    activeGoal?.state === "FAILED" && activeGoal.can_resume && props.onResumeGoal,
   );
-}
-
-function GoalHeaderStrip(props: {
-  readonly goal: AgentOsGoal;
-  readonly rootPresetId?: string;
-  readonly processCount: number;
-  readonly onCancelGoal?: () => Promise<unknown>;
-  readonly onOpenInspector?: () => void;
-}) {
-  const { goal, rootPresetId, processCount } = props;
-  const active = goal.state === "ACTIVE" || goal.state === "REVIEWING";
   return (
-    <div
-      data-chat-goal-header="true"
-      className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-5 py-2"
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <AgentBrandIcon presetId={rootPresetId} modelName={goal.model_name} size={15} />
-        <h2 className="truncate text-xs font-semibold text-[var(--text-primary)]">{goal.title}</h2>
-        <span className="shrink-0 rounded-full bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-3xs text-[var(--text-secondary)]">
-          {goal.state}
-        </span>
-        {goal.model_name && (
-          <span className="hidden shrink-0 text-3xs text-[var(--text-muted)] sm:inline">
-            {goal.model_name} · {formatReasoningEffort(goal.reasoning_effort)}
-          </span>
+    <div className="shrink-0 px-5 pb-4 pt-1">
+      <div className="mx-auto w-full max-w-[736px]">
+        {props.hasNewerGap && props.onJumpToLatest && (
+          <JumpToLatestBar
+            missedLiveCount={props.missedLiveCount}
+            loading={props.loadingHistory}
+            onJumpToLatest={props.onJumpToLatest}
+          />
         )}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {processCount > 0 && (
-          <span className="font-mono text-3xs text-[var(--text-muted)] tabular-nums">
-            进程 {processCount}
-          </span>
+        {canResumeFailed && activeGoal && (
+          <ResumeGoalBanner
+            goal={activeGoal}
+            submitting={props.submitting}
+            onResume={() => void props.onResumeGoal?.(activeGoal.goal_id)}
+          />
         )}
-        {props.onOpenInspector && (
-          <button
-            type="button"
-            onClick={props.onOpenInspector}
-            className="ui-transition rounded-md px-2 py-0.5 text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-          >
-            检视 ↗
-          </button>
+        {props.error && (
+          <div className="mb-2 flex items-center justify-between rounded-xl border border-rose-500/35 bg-[var(--cta-danger-bg)] px-3 py-1.5 text-2xs text-[var(--state-danger)]">
+            <span className="truncate">{props.error}</span>
+            {props.onDismissError && (
+              <button type="button" onClick={props.onDismissError} className="ml-2 shrink-0">
+                ×
+              </button>
+            )}
+          </div>
         )}
-        {active && props.onCancelGoal && (
-          <button
-            type="button"
-            onClick={() => void props.onCancelGoal?.()}
-            className="ui-transition rounded-md px-2 py-0.5 text-2xs text-[var(--state-danger)] hover:bg-[var(--cta-danger-bg)]"
-          >
-            停止
-          </button>
+        {props.dockSlot}
+        {props.composerSlot ?? (
+          <ChatComposer
+            workspaceName={props.workspaceName}
+            branch={props.branch}
+            presets={props.presets}
+            skills={props.skills ?? []}
+            activeGoal={activeGoal}
+            processes={props.processes}
+            rootUsage={props.rootUsage ?? null}
+            submitting={props.submitting}
+            onCreateGoal={props.onCreateGoal}
+            onSendMessage={props.onSendMessage}
+            onUpdatePermission={props.onUpdatePermission ?? (async () => null)}
+            onOpenCli={props.onOpenCli ?? (() => {})}
+          />
         )}
       </div>
     </div>
@@ -116,18 +111,36 @@ function GoalHeaderStrip(props: {
 }
 
 export function ChatTimeline(props: ChatTimelineProps) {
-  const { activeGoal, presets, transcript, verdicts, processes } = props;
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const {
+    activeGoal,
+    transcript,
+    verdicts,
+    processes,
+    prependCount = 0,
+    hasNewerGap = false,
+    jumpToLatestCount = 0,
+  } = props;
   const rootProcess = processes.find((p) => p.kind === "root");
-  const totalItems = transcript.length + verdicts.length;
+  const windowTailSeq = transcript.at(-1)?.seq ?? 0;
+  const { scrollRef, bottomRef, captureScrollHeight } = useTimelineScrollAnchor({
+    goalId: activeGoal?.goal_id ?? null,
+    windowTailSeq,
+    itemCount: transcript.length + verdicts.length,
+    verdictsLen: verdicts.length,
+    prependCount,
+    hasNewerGap,
+    loadingHistory: Boolean(props.loadingHistory),
+    jumpToLatestCount,
+  });
 
-  useEffect(() => {
-    if (totalItems > 0) bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [totalItems]);
-
-  const hasTranscriptVerdicts = transcript.some((ev) => ev.kind === "verdict");
-  const standaloneVerdicts = hasTranscriptVerdicts ? [] : verdicts;
+  const standaloneVerdicts = transcript.some((ev) => ev.kind === "verdict") ? [] : verdicts;
   const isEmpty = !activeGoal && transcript.length === 0;
+  const handleLoadOlder = props.onLoadOlderHistory
+    ? () => {
+        captureScrollHeight();
+        void props.onLoadOlderHistory?.();
+      }
+    : undefined;
 
   return (
     <section
@@ -144,8 +157,17 @@ export function ChatTimeline(props: ChatTimelineProps) {
         />
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
         <div className="mx-auto w-full max-w-[736px]">
+          {activeGoal && (
+            <HistoryPaginationBar
+              hasMoreHistory={props.hasMoreHistory}
+              loadingHistory={props.loadingHistory}
+              historyError={props.historyError}
+              onLoadOlder={handleLoadOlder}
+              onRetryHistory={props.onRetryHistory}
+            />
+          )}
           {isEmpty ? (
             <EmptyOnboardingState
               resolvedTheme={props.resolvedTheme}
@@ -169,39 +191,7 @@ export function ChatTimeline(props: ChatTimelineProps) {
         </div>
       </div>
 
-      <div className="shrink-0 px-5 pb-4 pt-1">
-        <div className="mx-auto w-full max-w-[736px]">
-          {props.error && (
-            <div className="mb-2 flex items-center justify-between rounded-xl border border-rose-500/35 bg-[var(--cta-danger-bg)] px-3 py-1.5 text-2xs text-[var(--state-danger)]">
-              <span className="truncate">{props.error}</span>
-              {props.onDismissError && (
-                <button type="button" onClick={props.onDismissError} className="ml-2 shrink-0">
-                  ×
-                </button>
-              )}
-            </div>
-          )}
-
-          {props.dockSlot}
-
-          {props.composerSlot ?? (
-            <ChatComposer
-              workspaceName={props.workspaceName}
-              branch={props.branch}
-              presets={presets}
-              skills={props.skills ?? []}
-              activeGoal={activeGoal}
-              processes={processes}
-              rootUsage={props.rootUsage ?? null}
-              submitting={props.submitting}
-              onCreateGoal={props.onCreateGoal}
-              onSendMessage={props.onSendMessage}
-              onUpdatePermission={props.onUpdatePermission ?? (async () => null)}
-              onOpenCli={props.onOpenCli ?? (() => {})}
-            />
-          )}
-        </div>
-      </div>
+      <ChatTimelineFooter {...props} />
     </section>
   );
 }

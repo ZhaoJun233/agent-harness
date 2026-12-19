@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { StageMode } from "../types/agentOs";
+import type { DesignElementSelection, DesignNoteResponse } from "../types/designMode";
 import type { AgentSlotState, DesignAssets } from "../types/protocol";
 import type { WorkspaceSummary } from "../types/workspaces";
+import { appendTextToNewGoalDraft, buildDesignGoalDraftSnippet } from "./designGoalDraft";
 import { useCodeEditor } from "./useCodeEditor";
+import { createGoalDraftStore } from "./useGoalDraft";
 import { useGoalSession } from "./useGoalSession";
 import { useInspectorPanelPrefs } from "./useInspectorPanelPrefs";
 import type { LayoutPreferencesHandle } from "./useLayoutPreferences";
@@ -39,6 +42,7 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
   const currentRepo = state.workspace?.repo_root ?? null;
 
   const settings = useSettingsDefaults(state.apiBaseUrl, state.activeWorkspaceId);
+  const [goalDraftStore] = useState(createGoalDraftStore);
   const goalSession = useGoalSession({
     workspaceIds: state.workspaceOrder,
     workspaceId: state.activeWorkspaceId,
@@ -78,6 +82,25 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
         designAssets,
       }),
     [prefs],
+  );
+  const sendDesignToGoalDraft = useCallback(
+    (res: DesignNoteResponse, selection: DesignElementSelection, userNote: string) => {
+      const wsId = state.activeWorkspaceId;
+      if (!wsId) return;
+      const snippet = buildDesignGoalDraftSnippet(selection, userNote, res);
+      appendTextToNewGoalDraft(
+        goalDraftStore,
+        wsId,
+        snippet,
+        goalSession.agentOsPresets,
+        settings.base,
+      );
+      goalSession.startNewChat();
+      if (layout.prefs.stageMode === "cli") {
+        layout.patchPrefs((p) => ({ ...p, stageMode: "chat" }));
+      }
+    },
+    [goalDraftStore, goalSession, layout, settings.base, state.activeWorkspaceId],
   );
   const pane = useWorkbenchPaneLayout(layout);
   const inspectorPrefs = useInspectorPanelPrefs(layout, {
@@ -154,6 +177,7 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
 
   return {
     settings,
+    goalDraftStore,
     goalSession,
     processTree,
     stageMode: layout.prefs.stageMode,
@@ -166,6 +190,7 @@ export function useWorkbenchControllers(opts: ControllerOptions) {
     codeEditor,
     previewSession,
     openDesignTask,
+    sendDesignToGoalDraft,
     pane,
     inspectorPrefs,
     wideInspector: pane.wideInspector,

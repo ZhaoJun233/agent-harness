@@ -173,6 +173,7 @@ export function WorkbenchInspectorColumn(props: WorkbenchInspectorColumnProps) {
             onResetDesignCardHeight={inspectorPrefs?.resetDesignCardHeight}
             onInsertSnippetToTerminal={prefs.insertSnippetToTerminal}
             onCreateDesignTask={ctrl.openDesignTask}
+            onSendToGoalDraft={ctrl.sendDesignToGoalDraft}
           />
         }
         onChangeWidth={ctrl.changeRightPanelWidth}

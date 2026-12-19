@@ -175,16 +175,32 @@ function isWorkbenchGlobalChord(event: KeyboardEvent): boolean {
   );
 }
 
-export function attachSmartKeyHandler(term: Terminal, isAlive: () => boolean): void {
+function handleSmartKeyDown(
+  term: Terminal,
+  event: KeyboardEvent,
+  isAlive: () => boolean,
+  readOnly: boolean,
+): boolean {
+  if (event.defaultPrevented || isWorkbenchGlobalChord(event)) return false;
+  if (event.key.toLowerCase() === "c") {
+    const res = handleCopyKey(term, event, isAlive);
+    return !readOnly && res;
+  }
+  if (isPasteChord(event)) {
+    if (readOnly) event.preventDefault();
+    // 交由浏览器原生 paste 事件触发 xterm 括号粘贴，避免双重发送
+    return false;
+  }
+  return !readOnly;
+}
+
+export function attachSmartKeyHandler(
+  term: Terminal,
+  isAlive: () => boolean,
+  readOnly = false,
+): void {
   term.attachCustomKeyEventHandler((event) => {
-    if (event.type !== "keydown" || event.isComposing || event.keyCode === 229) return true;
-    if (event.defaultPrevented) return false;
-    if (isWorkbenchGlobalChord(event)) return false;
-    if (event.key.toLowerCase() === "c") return handleCopyKey(term, event, isAlive);
-    if (isPasteChord(event)) {
-      // 交由浏览器原生 paste 事件触发 xterm 括号粘贴，避免双重发送
-      return false;
-    }
-    return true;
+    if (event.type !== "keydown" || event.isComposing || event.keyCode === 229) return !readOnly;
+    return handleSmartKeyDown(term, event, isAlive, readOnly);
   });
 }

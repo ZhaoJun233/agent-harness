@@ -59,6 +59,22 @@ export interface UpdatePermissionPayload {
   readonly reasoning_effort?: string | null;
 }
 
+export interface ResumeGoalPayload {
+  readonly idempotency_key?: string;
+  readonly title?: string;
+  readonly prompt?: string;
+  readonly preset_id?: string;
+  readonly model_name?: string | null;
+  readonly reasoning_effort?: string | null;
+  readonly custom_cmd?: string | null;
+  readonly permission_mode?: PermissionMode;
+  readonly isolation_mode?: IsolationMode;
+  readonly usage_limits?: LimitsDto | null;
+  readonly max_turns?: number | null;
+  readonly context_threshold_pct?: number | null;
+  readonly max_exec_ms?: number | null;
+}
+
 export const AgentOsWsEventSchema = z
   .discriminatedUnion("type", [
     z.object({

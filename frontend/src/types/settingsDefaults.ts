@@ -85,3 +85,42 @@ export const SimulationSchema = z
     reason: z.string().min(1).max(512),
   })
   .strict();
+
+const ProviderCapabilityScenarioSchema = z.enum([
+  "launch",
+  "resume",
+  "root_ask",
+  "root_accept_edits",
+  "root_full_access",
+  "worker",
+  "probe",
+  "reviewer",
+]);
+
+const ProviderCapabilityCellSchema = z
+  .object({
+    scenario: ProviderCapabilityScenarioSchema,
+    supported: z.boolean(),
+    reason: z.string().nullable(),
+  })
+  .strict();
+
+const ProviderDiagnosticSchema = z
+  .object({
+    provider: OfficialPreset,
+    available: z.boolean(),
+    version: z.string().nullable(),
+    supported_modes: z.array(z.enum(["launch", "resume"])).readonly(),
+    capabilities: z.array(ProviderCapabilityCellSchema).readonly(),
+    error: z.enum(["not_installed", "probe_failed", "version_unverified"]).nullable(),
+    unsupported_reasons: z.array(z.string()).readonly(),
+  })
+  .strict();
+export type ProviderDiagnostic = z.infer<typeof ProviderDiagnosticSchema>;
+
+export const ProviderDiagnosticsSchema = z
+  .object({
+    schema_version: z.literal(1),
+    providers: z.array(ProviderDiagnosticSchema).readonly(),
+  })
+  .strict();

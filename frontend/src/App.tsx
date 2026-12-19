@@ -130,6 +130,7 @@ export function App() {
           busy={state.closeGuard.forceClosing}
           activeWorkspaces={state.closeGuard.activeWorkspaces}
           dirtyTabCount={state.closeGuard.dirtyTabCount}
+          diagnostics={state.diagnostics}
           shutdownFailure={state.closeGuard.shutdownFailure}
           onCancel={state.closeGuard.cancelClose}
           onCloseWindowOnly={state.closeGuard.confirmCloseWindowOnly}

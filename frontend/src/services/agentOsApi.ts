@@ -23,6 +23,7 @@ import {
   ProcessReviewSchema,
   type ProcessUsage,
   ProcessUsageSchema,
+  type ResumeGoalPayload,
   type UpdatePermissionPayload,
 } from "../types/agentOsPayloads";
 import { createTransport, DEFAULT_API_BASE_URL } from "./apiTransport";
@@ -72,6 +73,12 @@ export function createAgentOsApi(baseUrl = DEFAULT_API_BASE_URL) {
 
     cancelGoal: (wsId: string, goalId: string): Promise<AgentOsGoal> =>
       post(goalPath(wsId, goalId, "/cancel"), AgentOsGoalSchema),
+
+    resumeGoal: (
+      wsId: string,
+      goalId: string,
+      body: ResumeGoalPayload = {},
+    ): Promise<AgentOsGoal> => post(goalPath(wsId, goalId, "/resume"), AgentOsGoalSchema, body),
 
     listGoalProcesses: (wsId: string, goalId: string): Promise<readonly AgentOsProcess[]> =>
       get(goalPath(wsId, goalId, "/processes"), AgentOsProcessListSchema),
@@ -125,6 +132,32 @@ export function createAgentOsApi(baseUrl = DEFAULT_API_BASE_URL) {
       const safeLimit = Math.min(500, Math.max(1, Math.floor(limit)));
       return get(
         goalPath(wsId, goalId, `/transcript?after_seq=${safeAfter}&limit=${safeLimit}`),
+        TranscriptEventListSchema,
+      );
+    },
+
+    listTranscriptTail: (
+      wsId: string,
+      goalId: string,
+      limit = 200,
+    ): Promise<readonly TranscriptEvent[]> => {
+      const safeLimit = Math.min(500, Math.max(1, Math.floor(limit)));
+      return get(
+        goalPath(wsId, goalId, `/transcript?tail=true&limit=${safeLimit}`),
+        TranscriptEventListSchema,
+      );
+    },
+
+    listTranscriptBefore: (
+      wsId: string,
+      goalId: string,
+      beforeSeq: number,
+      limit = 200,
+    ): Promise<readonly TranscriptEvent[]> => {
+      const safeBefore = Math.max(1, Math.floor(beforeSeq));
+      const safeLimit = Math.min(500, Math.max(1, Math.floor(limit)));
+      return get(
+        goalPath(wsId, goalId, `/transcript?before_seq=${safeBefore}&limit=${safeLimit}`),
         TranscriptEventListSchema,
       );
     },

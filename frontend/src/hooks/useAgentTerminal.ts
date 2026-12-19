@@ -5,6 +5,7 @@ import { createTerminalSocket, type TerminalSocketHandle } from "../services/wsC
 import type { WsConnectionState } from "../types/protocol";
 import { WARM_DARK_XTERM_THEME, WARM_LIGHT_XTERM_THEME } from "../types/terminalThemes";
 import { makeTerminalKey } from "../types/workspaces";
+import { isAgentOsProcessId } from "./agentOsTerminalSlot";
 import {
   attachSmartKeyHandler,
   consumeTerminalPrintables,
@@ -54,6 +55,7 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
   const [hasOutput, setHasOutput] = useState(false);
   const outputRef = useRef<ReturnType<typeof createTerminalOutput> | null>(null);
   const shellRef = useRef(guardedShell);
+  const readOnly = isAgentOsProcessId(agentId);
 
   useLayoutEffect(() => {
     shellRef.current = guardedShell;
@@ -68,7 +70,8 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
     setHasOutput(false);
     const ansiState = createAnsiScanState();
     const term = new Terminal({
-      cursorBlink: true,
+      cursorBlink: !readOnly,
+      disableStdin: readOnly,
       fontSize: initialFontSizeRef.current,
       fontFamily: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
       scrollback: 5000,
@@ -80,7 +83,7 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
     term.loadAddon(fitAddon);
     const output = createTerminalOutput(term, shellRef.current);
     outputRef.current = output;
-    attachSmartKeyHandler(term, () => !disposed);
+    attachSmartKeyHandler(term, () => !disposed, readOnly);
     term.open(container);
     termRef.current = term;
 
@@ -112,7 +115,7 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
     socketRef.current = socket;
 
     const inputDisp = term.onData((data) => {
-      socket.sendInput(data);
+      if (!readOnly) socket.sendInput(data);
     });
 
     const scheduleFit = (): void => {
@@ -139,7 +142,7 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
       term.dispose();
       termRef.current = null;
     };
-  }, [workspaceId, agentId, closing]);
+  }, [workspaceId, agentId, closing, readOnly]);
 
   useEffect(() => {
     initialThemeRef.current = xtermTheme;
@@ -155,12 +158,16 @@ export function useAgentTerminal(options: UseAgentTerminalOptions) {
   useEffect(() => {
     if (!onRegisterWriter) return;
     const terminalKey = makeTerminalKey(workspaceId, agentId);
+    if (readOnly) {
+      onRegisterWriter(terminalKey, null);
+      return;
+    }
     onRegisterWriter(terminalKey, (text: string) => {
       socketRef.current?.sendInput(text);
       termRef.current?.focus();
     });
     return () => onRegisterWriter(terminalKey, null);
-  }, [workspaceId, agentId, onRegisterWriter]);
+  }, [workspaceId, agentId, onRegisterWriter, readOnly]);
 
   useEffect(() => {
     if (activePid !== null && activePid !== prevPidRef.current) {

@@ -1,20 +1,12 @@
-import { useRef, useState } from "react";
-import {
-  SIDEBAR_TREE_DEFAULT_RATIO,
-  SIDEBAR_TREE_MAX_RATIO,
-  SIDEBAR_TREE_MIN_RATIO,
-} from "../hooks/layoutPrefsSchema";
+import { useState } from "react";
 import { resolveSidebarMenuContext } from "../hooks/sidebarMenuContext";
 import { resolveAgentDisplayName } from "../hooks/useAgentAliases";
 import type { LayoutPreferencesHandle } from "../hooks/useLayoutPreferences";
-import { useSplitResize } from "../hooks/useSplitResize";
 import type { AgentSlotState, CliPresetId, TaskSpec } from "../types/protocol";
 import type { WorkspaceSlice } from "../types/workspaces";
 import { AgentContextMenu, type AgentContextMenuState } from "./AgentContextMenu";
 import { GoalSidebarSection, type GoalSidebarSectionProps } from "./GoalSidebarSection";
-import { SplitSash } from "./SplitSash";
-import { TaskBoard } from "./TaskBoard";
-import { WorkspaceTree } from "./WorkspaceTree";
+import { CompactWorkspaceHeaderList, LegacySlotsSection } from "./LegacySlotsSection";
 
 type GoalSidebarNav = Omit<GoalSidebarSectionProps, "filterQuery">;
 
@@ -63,22 +55,9 @@ type ScopedMenu = AgentContextMenuState & { readonly wsId: string };
 
 export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
   const { layout, slots, aliases, onMenuOpenChange } = props;
-  const { prefs, patchPrefs, toggleAgentExpanded } = layout;
+  const { prefs, patchPrefs } = layout;
   const [filterQuery, setFilterQuery] = useState("");
   const [menu, setMenu] = useState<ScopedMenu | null>(null);
-  const splitBodyRef = useRef<HTMLDivElement | null>(null);
-
-  const treeResize = useSplitResize({
-    axis: "row",
-    value: prefs.sidebarTreeRatio,
-    min: SIDEBAR_TREE_MIN_RATIO,
-    max: SIDEBAR_TREE_MAX_RATIO,
-    getScale: () => splitBodyRef.current?.clientHeight || 500,
-    step: 0.05,
-    onCommit: (nextRatio) => patchPrefs((prev) => ({ ...prev, sidebarTreeRatio: nextRatio })),
-    onReset: () =>
-      patchPrefs((prev) => ({ ...prev, sidebarTreeRatio: SIDEBAR_TREE_DEFAULT_RATIO })),
-  });
 
   const updateMenu = (next: ScopedMenu | null): void => {
     setMenu(next);
@@ -96,8 +75,13 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
     defaultPreset: props.defaultPreset,
     presetReady: props.presetReady,
   });
-  const effectiveRatio = treeResize.liveValue ?? prefs.sidebarTreeRatio;
-  const treePct = `${Math.round(effectiveRatio * 100)}%`;
+
+  const collapsible = props.goalNav !== undefined;
+  const legacyExpanded = !collapsible ? true : prefs.expandedLegacySlots;
+
+  const handleToggleLegacy = (): void => {
+    patchPrefs((prev) => ({ ...prev, expandedLegacySlots: !legacyExpanded }));
+  };
 
   return (
     <aside
@@ -130,93 +114,59 @@ export function WorkspaceSidebar(props: WorkspaceSidebarProps) {
         )}
       </div>
 
+      {collapsible && !legacyExpanded && (
+        <CompactWorkspaceHeaderList
+          workspaceOrder={props.workspaceOrder}
+          workspacesById={props.workspacesById}
+          activeWorkspaceId={props.activeWorkspaceId}
+          filterQuery={filterQuery}
+          openingWorkspace={props.openingWorkspace}
+          onFocusWorkspace={props.onFocusWorkspace}
+          onCloseWorkspace={props.onCloseWorkspace}
+          onOpenPicker={props.onOpenPicker}
+        />
+      )}
+
       {props.goalNav && <GoalSidebarSection {...props.goalNav} filterQuery={filterQuery} />}
 
-      <div ref={splitBodyRef} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div
-          style={prefs.expandedTaskBoard ? { height: treePct } : undefined}
-          className={
-            prefs.expandedTaskBoard
-              ? "min-h-0 shrink-0 overflow-y-auto"
-              : "min-h-0 flex-1 overflow-y-auto"
-          }
-        >
-          <WorkspaceTree
-            workspaceOrder={props.workspaceOrder}
-            workspacesById={props.workspacesById}
-            activeWorkspaceId={props.activeWorkspaceId}
-            activeSlots={slots}
-            recentWorkspaces={props.recentWorkspaces}
-            defaultPreset={props.defaultPreset}
-            aliasesByRepo={props.aliasesByRepo}
-            filterQuery={filterQuery}
-            expandedRecent={prefs.expandedRecentWorkspaces}
-            expandedAgentIds={prefs.expandedAgentIds}
-            focusedAgentId={props.focusedAgentId}
-            renamingAgentId={props.renamingAgentId}
-            busyKeys={props.busyKeys}
-            presetReady={props.presetReady}
-            openingWorkspace={props.openingWorkspace}
-            terminalOpen={prefs.terminalOpen}
-            byRepo={prefs.byRepo}
-            onToggleRecent={() =>
-              patchPrefs((prev) => ({
-                ...prev,
-                expandedRecentWorkspaces: !prev.expandedRecentWorkspaces,
-              }))
-            }
-            onToggleAgentExpand={toggleAgentExpanded}
-            onFocusWorkspace={props.onFocusWorkspace}
-            onCloseWorkspace={props.onCloseWorkspace}
-            onOpenWorkspace={props.onOpenWorkspace}
-            onOpenPicker={props.onOpenPicker}
-            onFocusAgent={props.onFocusAgent}
-            onStartRename={props.onStartRename}
-            onCommitRename={props.onCommitRename}
-            onCancelRename={props.onCancelRename}
-            onOpenMenu={(wsId, agentId, x, y) => updateMenu({ wsId, agentId, x, y })}
-            onBrowseFiles={props.onBrowseFiles}
-            onInspectDiff={props.onInspectDiff}
-            onStartAgent={props.onStartAgent}
-            onKillAgent={props.onKillAgent}
-          />
-        </div>
-
-        {prefs.expandedTaskBoard && (
-          <SplitSash
-            axis="row"
-            label="调整仓库树与任务队列高度比例"
-            valueNow={Math.round(effectiveRatio * 100)}
-            valueMin={Math.round(SIDEBAR_TREE_MIN_RATIO * 100)}
-            valueMax={Math.round(SIDEBAR_TREE_MAX_RATIO * 100)}
-            valueText={treePct}
-            dragging={treeResize.dragging}
-            badgeText={treePct}
-            onPointerDown={treeResize.handlePointerDown}
-            onDoubleClick={treeResize.handleDoubleClick}
-            onKeyDown={treeResize.handleKeyDown}
-          />
-        )}
-
-        <TaskBoard
-          workspaceId={props.activeWorkspaceId}
-          tasks={props.tasks}
-          busyKeys={props.busyKeys}
-          expanded={prefs.expandedTaskBoard}
-          agentAliases={aliases}
-          focusedAgentId={props.focusedAgentId}
-          onToggleExpand={() =>
-            patchPrefs((prev) => ({ ...prev, expandedTaskBoard: !prev.expandedTaskBoard }))
-          }
-          onFocusAgent={(agentId) => {
-            if (props.activeWorkspaceId) props.onFocusAgent(props.activeWorkspaceId, agentId);
-          }}
-          onNewTask={props.onNewTask}
-          onDeleteTask={props.onDeleteTask}
-          onRetryTask={props.onRetryTask}
-          onInspectTask={props.onInspectTask}
-        />
-      </div>
+      <LegacySlotsSection
+        layout={layout}
+        workspaceOrder={props.workspaceOrder}
+        workspacesById={props.workspacesById}
+        activeWorkspaceId={props.activeWorkspaceId}
+        recentWorkspaces={props.recentWorkspaces}
+        defaultPreset={props.defaultPreset}
+        slots={slots}
+        tasks={props.tasks}
+        aliases={aliases}
+        aliasesByRepo={props.aliasesByRepo}
+        filterQuery={filterQuery}
+        focusedAgentId={props.focusedAgentId}
+        renamingAgentId={props.renamingAgentId}
+        busyKeys={props.busyKeys}
+        presetReady={props.presetReady}
+        openingWorkspace={props.openingWorkspace}
+        collapsible={collapsible}
+        expanded={legacyExpanded}
+        onToggleExpanded={handleToggleLegacy}
+        onFocusWorkspace={props.onFocusWorkspace}
+        onCloseWorkspace={props.onCloseWorkspace}
+        onOpenWorkspace={props.onOpenWorkspace}
+        onOpenPicker={props.onOpenPicker}
+        onFocusAgent={props.onFocusAgent}
+        onStartRename={props.onStartRename}
+        onCommitRename={props.onCommitRename}
+        onCancelRename={props.onCancelRename}
+        onOpenMenu={(wsId, agentId, x, y) => updateMenu({ wsId, agentId, x, y })}
+        onBrowseFiles={props.onBrowseFiles}
+        onInspectDiff={props.onInspectDiff}
+        onStartAgent={props.onStartAgent}
+        onKillAgent={props.onKillAgent}
+        onNewTask={props.onNewTask}
+        onDeleteTask={props.onDeleteTask}
+        onRetryTask={props.onRetryTask}
+        onInspectTask={props.onInspectTask}
+      />
 
       <AgentContextMenu
         menu={menu}

@@ -24,6 +24,7 @@ export function useWorkbenchSessionPrefs(
   const [previewSlotId, setPreviewSlotId] = useState<string | null>(null);
   const [autoFix, setAutoFix] = useState(true);
   const [focusedAgentId, setFocusedAgentIdRaw] = useState<string>("agent-1");
+  const [manualFocusSeq, setManualFocusSeq] = useState(0);
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -45,11 +46,20 @@ export function useWorkbenchSessionPrefs(
     setExpandedAgentId((prev) => (prev !== null && prev !== nextAgentId ? null : prev));
   }, []);
 
+  const focusManualAgent = useCallback(
+    (nextAgentId: string): void => {
+      setManualFocusSeq((n) => n + 1);
+      setFocusedAgentId(nextAgentId);
+    },
+    [setFocusedAgentId],
+  );
+
   const revealAgent = useCallback(
     (agentId: string) => {
       const ids: readonly string[] = SLOT_IDS;
       setPreviewPaneCount(ids.indexOf(agentId) + 1);
       setPreviewSlotId(agentId);
+      setManualFocusSeq((n) => n + 1);
       setFocusedAgentId(agentId);
       onRevealAgentRef.current?.(agentId);
     },
@@ -154,7 +164,9 @@ export function useWorkbenchSessionPrefs(
     autoFix,
     setAutoFix,
     focusedAgentId,
+    manualFocusSeq,
     setFocusedAgentId,
+    focusManualAgent,
     revealAgent,
     expandedAgentId,
     toggleExpandPane,

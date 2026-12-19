@@ -40,8 +40,10 @@ interface ToolbarProps {
   readonly terminalOpen?: boolean;
   readonly rightPanelOpen: boolean;
   readonly stageMode?: StageMode;
+  readonly legacySlotsExpanded?: boolean;
   readonly theme: ThemePreferenceState;
   readonly onSelectStageMode?: (mode: StageMode) => void;
+  readonly onToggleLegacyControls?: () => void;
   readonly onResetLayout?: () => void;
   readonly onToggleSidebar: () => void;
   readonly onToggleTerminal?: () => void;
@@ -71,6 +73,9 @@ const WS_STATUS_MAP: Record<
 export function Toolbar(props: ToolbarProps) {
   const wsBadge = WS_STATUS_MAP[props.wsStatus];
   const { theme } = props;
+  const showRunControls =
+    props.stageMode === undefined ||
+    (props.stageMode !== "chat" && (props.legacySlotsExpanded ?? true));
 
   return (
     <div className="shrink-0 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)]">
@@ -92,7 +97,20 @@ export function Toolbar(props: ToolbarProps) {
           {props.stageMode && props.onSelectStageMode && (
             <StageModeSwitch mode={props.stageMode} onChange={props.onSelectStageMode} />
           )}
-          <div className={props.stageMode === "chat" ? "hidden" : "flex min-w-0 items-center"}>
+          {!showRunControls &&
+            props.stageMode !== undefined &&
+            props.stageMode !== "chat" &&
+            props.onToggleLegacyControls && (
+              <button
+                type="button"
+                data-legacy-run-controls-toggle="true"
+                onClick={props.onToggleLegacyControls}
+                className="ui-transition rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-2xs text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              >
+                旧版槽位控制
+              </button>
+            )}
+          <div className={showRunControls ? "flex min-w-0 items-center" : "hidden"}>
             <RunControlGroup
               presets={props.presets}
               selectedPreset={props.selectedPreset}

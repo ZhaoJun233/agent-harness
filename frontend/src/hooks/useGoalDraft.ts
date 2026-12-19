@@ -20,7 +20,7 @@ function resolvePreset(preset: AgentOsPreset, defaults?: SettingsDefaults | null
   };
 }
 
-function initialDraft({ workspaceId, presets, defaults }: DraftOptions) {
+export function initialDraft({ workspaceId, presets, defaults }: DraftOptions) {
   const selected = presets.find((p) => p.preset_id === defaults?.selected_preset_id);
   const current = selected ?? presets.find((p) => p.available) ?? presets[0];
   const dirs: readonly string[] = workspaceId

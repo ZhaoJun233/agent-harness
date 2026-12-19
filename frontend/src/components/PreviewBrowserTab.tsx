@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { clampDesignCardMaxHeight } from "../hooks/inspectorTabLayout";
 import type { PreviewFreeSize } from "../hooks/layoutPrefsSchema";
 import type { PreviewSessionHandle } from "../hooks/usePreviewSession";
-import { PREVIEW_VIEWPORT_PRESETS } from "../types/designMode";
+import {
+  type DesignElementSelection,
+  type DesignNoteResponse,
+  PREVIEW_VIEWPORT_PRESETS,
+} from "../types/designMode";
 import type { DesignAssets } from "../types/protocol";
 import { DesignSelectionCard } from "./DesignSelectionCard";
 import { PreviewHeaderControls } from "./PreviewHeaderControls";
@@ -22,6 +26,11 @@ export interface PreviewBrowserTabProps {
   readonly onResetDesignCardHeight?: () => void;
   readonly onInsertSnippetToTerminal?: (text: string) => unknown;
   readonly onCreateDesignTask?: (title: string, prompt: string, assets: DesignAssets) => void;
+  readonly onSendToGoalDraft?: (
+    res: DesignNoteResponse,
+    selection: DesignElementSelection,
+    userNote: string,
+  ) => void;
 }
 
 export function PreviewBrowserTab(props: PreviewBrowserTabProps) {
@@ -99,6 +108,7 @@ export function PreviewBrowserTab(props: PreviewBrowserTabProps) {
           onSubmitNote={preview.submitDesignNote}
           onInsertSnippetToTerminal={onInsertSnippetToTerminal}
           onCreateDesignTask={onCreateDesignTask}
+          onSendToGoalDraft={props.onSendToGoalDraft}
         />
       )}
     </div>

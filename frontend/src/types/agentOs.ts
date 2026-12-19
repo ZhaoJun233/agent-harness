@@ -64,6 +64,7 @@ export const AgentOsPresetSchema = z
     available: z.boolean(),
     resolved_path: z.string().nullable(),
     model_name: z.string().nullable(),
+    default_cli_model: z.string().nullable().optional(),
     reasoning_effort: z.string().nullable(),
     supported_reasoning_efforts: z.array(z.string()).readonly(),
   })
@@ -85,6 +86,9 @@ export const AgentOsGoalSchema = z
     reference_dirs: z.array(z.string()).readonly(),
     usage_limits: LimitsDtoSchema,
     root_process_id: z.string().nullable(),
+    source_goal_id: z.string().nullable().optional(),
+    can_resume: z.boolean().optional(),
+    resume_reason: z.string().nullable().optional(),
     created_at: z.string(),
     updated_at: z.string(),
   })

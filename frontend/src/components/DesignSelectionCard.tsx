@@ -45,6 +45,11 @@ export interface DesignSelectionCardProps {
   readonly onSubmitNote: (userNote: string) => Promise<DesignNoteResponse | null>;
   readonly onInsertSnippetToTerminal?: (text: string) => unknown;
   readonly onCreateDesignTask?: (title: string, prompt: string, assets: DesignAssets) => void;
+  readonly onSendToGoalDraft?: (
+    res: DesignNoteResponse,
+    selection: DesignElementSelection,
+    userNote: string,
+  ) => void;
 }
 
 function computeBoundedCardHeight(
@@ -78,6 +83,8 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
   insertSnippetRef.current = props.onInsertSnippetToTerminal;
   const createTaskRef = useRef(props.onCreateDesignTask);
   createTaskRef.current = props.onCreateDesignTask;
+  const sendGoalDraftRef = useRef(props.onSendToGoalDraft);
+  sendGoalDraftRef.current = props.onSendToGoalDraft;
   const focusedRunningRef = useRef(props.focusedTerminalRunning);
   focusedRunningRef.current = props.focusedTerminalRunning;
 
@@ -126,6 +133,10 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
         screenshot: res.screenshot_rel_path,
       }),
     );
+  const handleSendToGoalDraft = () => {
+    const capturedNote = note;
+    return submitWith((res) => sendGoalDraftRef.current?.(res, selection, capturedNote));
+  };
 
   if (effectiveCollapsed) {
     return (
@@ -204,6 +215,9 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
           savingNote={savingNote}
           canSubmit={canSubmit}
           onCreateTask={() => void handleCreateTask()}
+          onSendToGoalDraft={
+            props.onSendToGoalDraft ? () => void handleSendToGoalDraft() : undefined
+          }
           onSendToTerminal={() => void handleSendToTerminal()}
         />
       </section>

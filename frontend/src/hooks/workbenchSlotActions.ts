@@ -73,13 +73,17 @@ export function createWorkbenchSlotHandlers(deps: SlotActionDeps) {
     onSetAlias,
   } = deps;
   const currentRepo = state.workspace?.repo_root ?? null;
+  const focusManual = (agentId: string): void => {
+    if (typeof prefs.focusManualAgent === "function") prefs.focusManualAgent(agentId);
+    else prefs.setFocusedAgentId(agentId);
+  };
 
   const focusWorkspaceAgent = (wsId: string, agentId: string): void => {
     if (!layout.prefs.terminalOpen || layout.prefs.stageMode === "chat") pane.openTerminalCanvas();
     if (wsId === state.activeWorkspaceId) {
       navigation.cancel();
       if (!openSlotIds.includes(agentId)) pane.openSlot(currentRepo, prefs.paneCount, agentId);
-      prefs.setFocusedAgentId(agentId);
+      focusManual(agentId);
       return;
     }
     navigation.navigate(wsId, () => prefs.revealAgent(agentId));
@@ -100,7 +104,7 @@ export function createWorkbenchSlotHandlers(deps: SlotActionDeps) {
     void actions.startManualAgent(id, prefs.selectedPreset, prefs.customCmd, useWorktree, wsId);
     if (wsId === state.activeWorkspaceId) {
       if (!openSlotIds.includes(id)) pane.openSlot(currentRepo, prefs.paneCount, id);
-      prefs.setFocusedAgentId(id);
+      focusManual(id);
       return;
     }
     focusWorkspaceAgent(wsId, id);
@@ -111,7 +115,7 @@ export function createWorkbenchSlotHandlers(deps: SlotActionDeps) {
     const opened = pane.openSlot(currentRepo, prefs.paneCount, agentId);
     if (opened) {
       prefs.clearPreviewSlot();
-      prefs.setFocusedAgentId(opened);
+      focusManual(opened);
     }
   };
 

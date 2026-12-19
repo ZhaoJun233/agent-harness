@@ -67,6 +67,7 @@ export interface LayoutPreferences {
   readonly expandedWorkspaceTree: boolean;
   readonly expandedRecentWorkspaces: boolean;
   readonly expandedTaskBoard: boolean;
+  readonly expandedLegacySlots: boolean;
   readonly expandedAgentIds: readonly string[];
   readonly viewMode: TerminalViewMode;
   readonly terminalFontSize: number;
@@ -104,6 +105,7 @@ export const DEFAULT_LAYOUT_PREFS_V2: LayoutPreferences = {
   expandedWorkspaceTree: true,
   expandedRecentWorkspaces: false,
   expandedTaskBoard: true,
+  expandedLegacySlots: false,
   expandedAgentIds: [],
   viewMode: "grid",
   terminalFontSize: 13,

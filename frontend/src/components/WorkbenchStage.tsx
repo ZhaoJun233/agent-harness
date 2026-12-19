@@ -82,8 +82,19 @@ function ChatStagePane(props: {
         rootUsage={rootInspector.usage}
         transcript={goalSession.transcript}
         verdicts={processTree?.verdicts ?? []}
+        hasMoreHistory={goalSession.hasMoreHistory}
+        hasNewerGap={goalSession.hasNewerGap}
+        missedLiveCount={goalSession.missedLiveCount}
+        loadingHistory={goalSession.loadingHistory}
+        historyError={goalSession.historyError}
+        prependCount={goalSession.prependCount}
+        jumpToLatestCount={goalSession.jumpToLatestCount}
         submitting={goalSession.submitting}
         error={goalSession.goalError}
+        onLoadOlderHistory={goalSession.loadOlderHistory}
+        onJumpToLatest={goalSession.jumpToLatest}
+        onRetryHistory={goalSession.retryInitialLoad}
+        onResumeGoal={goalSession.resumeGoal}
         onCreateGoal={goalSession.createGoal}
         onSendMessage={goalSession.sendGoalMessage}
         onUpdatePermission={goalSession.updatePermission}
@@ -120,17 +131,20 @@ function ChatStagePane(props: {
 export function WorkbenchStage(props: WorkbenchStageProps) {
   const { stageMode, state, actions, prefs, theme, layout, ctrl, navigation, aliases } = props;
   const { pane } = ctrl;
-  const [draftStore] = useState(createGoalDraftStore);
+  const [fallbackDraftStore] = useState(createGoalDraftStore);
+  const draftStore = ctrl.goalDraftStore ?? fallbackDraftStore;
   const terminalRenId =
     prefs.renameTarget?.surface === "terminal" ? prefs.renameTarget.agentId : null;
   const { showChat, showTerminal } = resolveStageVisibility(stageMode, layout.prefs.terminalOpen);
   const procCli = useAttachedProcessCli({
     workspaceId: state.activeWorkspaceId,
+    stageMode,
     activeGoal: ctrl.goalSession?.activeGoal ?? null,
     processes: ctrl.processTree?.processes ?? [],
     visibleSlots: props.visibleSlots,
     aliases,
     focusedAgentId: prefs.focusedAgentId,
+    manualFocusSeq: prefs.manualFocusSeq,
     setFocusedAgentId: prefs.setFocusedAgentId,
     selectStageMode: ctrl.selectStageMode,
     cancelProcess: ctrl.processTree?.cancelProcess,
@@ -168,6 +182,7 @@ export function WorkbenchStage(props: WorkbenchStageProps) {
           workspaceOrder={state.workspaceOrder}
           workspacesById={state.workspacesById}
           slots={procCli.terminalSlots}
+          processes={ctrl.processTree?.processes ?? []}
           aliases={procCli.terminalAliases}
           aliasesByRepo={props.aliasesByRepo}
           layout={layout}
@@ -179,7 +194,7 @@ export function WorkbenchStage(props: WorkbenchStageProps) {
           xtermTheme={theme.xtermTheme}
           onFocusAgent={(id) => {
             navigation.cancel();
-            prefs.setFocusedAgentId(id);
+            procCli.handleFocusSlot(id);
           }}
           onToggleExpandPane={(id) => {
             navigation.cancel();
@@ -192,6 +207,11 @@ export function WorkbenchStage(props: WorkbenchStageProps) {
           onStartManual={ctrl.startManual}
           onKill={procCli.handleKill}
           onInspect={(slot) => ctrl.openAgentTab("diff", slot)}
+          onInspectProcess={(procId) => {
+            props.onInspectProcess?.(procId);
+            pane.openInspectorSurface("log");
+          }}
+          onMessageProcess={ctrl.processTree?.messageProcess}
           onAddSlot={ctrl.addTerminalSlot}
           onHideSlot={procCli.handleHideSlot}
           onKillAndCloseSlot={procCli.handleKillAndClose}

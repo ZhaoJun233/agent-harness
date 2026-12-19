@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createAgentOsApi } from "../services/agentOsApi";
-import { ApiError } from "../services/apiErrors";
 import type { AgentOsGoal, AgentOsPreset, PermissionMode, SkillSummary } from "../types/agentOs";
 import type { CreateGoalPayload } from "../types/agentOsPayloads";
 import { subscribeAgentOsEvent } from "./agentOsEventBus";
+import {
+  createResumeIdempotencyKey,
+  EMPTY_GOAL_SELECTION,
+  formatGoalError,
+  refreshedGoalSelection,
+  sortGoals,
+  upsertGoal,
+  useGoalSelections,
+} from "./goalSessionHelpers";
 import { useResidentTranscript } from "./useResidentTranscript";
 
 export interface UseGoalSessionOptions {
@@ -13,62 +21,17 @@ export interface UseGoalSessionOptions {
   readonly enabled?: boolean;
 }
 
-function sortGoals(list: readonly AgentOsGoal[]): readonly AgentOsGoal[] {
-  return [...list].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-}
-
-function upsertGoal(list: readonly AgentOsGoal[], next: AgentOsGoal): readonly AgentOsGoal[] {
-  const idx = list.findIndex((g) => g.goal_id === next.goal_id);
-  return sortGoals(idx >= 0 ? list.map((g, i) => (i === idx ? next : g)) : [next, ...list]);
-}
-
-function formatErr(err: unknown): string {
-  return err instanceof ApiError || err instanceof Error ? err.message : "Agent OS 请求失败";
-}
-
-interface Selection {
-  readonly goals: readonly AgentOsGoal[];
-  readonly activeGoalId: string | null;
-}
-const empty: Selection = { goals: [], activeGoalId: null };
-
-function useSelections(workspaceId: string | null, ids: readonly string[]) {
-  const [byWorkspace, setByWorkspace] = useState(new Map<string, Selection>());
-  useEffect(() => {
-    if ([...byWorkspace.keys()].some((id) => !ids.includes(id))) {
-      setByWorkspace((prev) => new Map([...prev].filter(([id]) => ids.includes(id))));
-    }
-  }, [byWorkspace, ids]);
-  const update = useCallback(
-    (apply: (previous: Selection | undefined) => Selection) => {
-      if (workspaceId)
-        setByWorkspace((prev) => new Map(prev).set(workspaceId, apply(prev.get(workspaceId))));
-    },
-    [workspaceId],
-  );
-  const select = useCallback(
-    (activeGoalId: string | null) => update((prev) => ({ ...(prev ?? empty), activeGoalId })),
-    [update],
-  );
-  return { ...((workspaceId ? byWorkspace.get(workspaceId) : null) ?? empty), update, select };
-}
-
-function refreshed(goals: readonly AgentOsGoal[], previous?: Selection): Selection {
-  const id = previous?.activeGoalId;
-  const keep = id === null || goals.some((g) => g.goal_id === id);
-  return { goals, activeGoalId: keep ? (id ?? null) : (goals[0]?.goal_id ?? null) };
-}
-
 export function useGoalSession(options: UseGoalSessionOptions) {
   const { workspaceId, apiBaseUrl, enabled = true } = options;
   const api = useMemo(() => createAgentOsApi(apiBaseUrl), [apiBaseUrl]);
   const [agentOsPresets, setAgentOsPresets] = useState<readonly AgentOsPreset[]>([]);
   const ids = enabled ? (options.workspaceIds ?? (workspaceId ? [workspaceId] : [])) : [];
   const current = enabled ? workspaceId : null;
-  const { goals, activeGoalId, update, select } = useSelections(current, ids);
-  const { transcript, transcriptStatus } = useResidentTranscript(api, ids, current, activeGoalId);
+  const { goals, activeGoalId, update, select } = useGoalSelections(current, ids);
+  const resident = useResidentTranscript(api, ids, current, activeGoalId);
   const [skills, setSkills] = useState<readonly SkillSummary[]>([]);
   const pending = useRef(new Map<string, symbol>());
+  const resumeKeysRef = useRef(new Map<string, string>());
   const [submittingKeys, setSubmittingKeys] = useState<ReadonlySet<string>>(new Set());
   const submitting = submittingKeys.has(JSON.stringify([workspaceId, activeGoalId]));
   const [goalError, setGoalError] = useState<string | null>(null);
@@ -102,7 +65,7 @@ export function useGoalSession(options: UseGoalSessionOptions) {
     if (seq !== loadSeqRef.current || workspaceIdRef.current !== originWs) return;
     if (goalsRes.status === "fulfilled") {
       const sorted = sortGoals(goalsRes.value);
-      update((prev) => refreshed(sorted, prev));
+      update((prev) => refreshedGoalSelection(sorted, prev));
     }
     setSkills(skillsRes.status === "fulfilled" ? skillsRes.value.skills : []);
   }, [api, enabled, workspaceId, update]);
@@ -120,7 +83,10 @@ export function useGoalSession(options: UseGoalSessionOptions) {
     if (!enabled || !workspaceId) return;
     return subscribeAgentOsEvent((ev) => {
       if (ev.workspace_id === workspaceId && ev.type === "goal_updated") {
-        update((prev = empty) => ({ ...prev, goals: upsertGoal(prev.goals, ev.payload) }));
+        update((prev = EMPTY_GOAL_SELECTION) => ({
+          ...prev,
+          goals: upsertGoal(prev.goals, ev.payload),
+        }));
       }
     });
   }, [enabled, workspaceId, update]);
@@ -131,11 +97,11 @@ export function useGoalSession(options: UseGoalSessionOptions) {
   );
 
   const commitGoalResult = useCallback(
-    (originWs: string, result: AgentOsGoal, select: boolean): void => {
+    (originWs: string, result: AgentOsGoal, shouldSelect: boolean): void => {
       if (workspaceIdRef.current !== originWs || result.workspace_id !== originWs) return;
-      update((prev = empty) => ({
+      update((prev = EMPTY_GOAL_SELECTION) => ({
         goals: upsertGoal(prev.goals, result),
-        activeGoalId: select ? result.goal_id : prev.activeGoalId,
+        activeGoalId: shouldSelect ? result.goal_id : prev.activeGoalId,
       }));
     },
     [update],
@@ -158,19 +124,18 @@ export function useGoalSession(options: UseGoalSessionOptions) {
     async (
       originWs: string,
       task: () => Promise<AgentOsGoal>,
-      select = false,
+      shouldSelect = false,
       draftGoalId?: string | null,
     ) => {
-      // null denotes a new Goal; permission and cancellation operations omit the draft key.
       const release = draftGoalId === undefined ? undefined : beginDraft(originWs, draftGoalId);
       if (release === null) return null;
       setGoalError(null);
       try {
         const result = await task();
-        commitGoalResult(originWs, result, select);
+        commitGoalResult(originWs, result, shouldSelect);
         return result;
       } catch (err) {
-        if (workspaceIdRef.current === originWs) setGoalError(formatErr(err));
+        if (workspaceIdRef.current === originWs) setGoalError(formatGoalError(err));
         return null;
       } finally {
         release?.();
@@ -196,6 +161,27 @@ export function useGoalSession(options: UseGoalSessionOptions) {
             activeGoalId,
           )
         : Promise.resolve(null),
+    [activeGoalId, api, runGoalOp, workspaceId],
+  );
+  const resumeGoal = useCallback(
+    async (goalId?: string) => {
+      const targetId = goalId ?? activeGoalId;
+      if (!workspaceId || !targetId) return null;
+      const cacheKey = `${workspaceId}:${targetId}`;
+      let idempotencyKey = resumeKeysRef.current.get(cacheKey);
+      if (!idempotencyKey) {
+        idempotencyKey = createResumeIdempotencyKey(targetId);
+        resumeKeysRef.current.set(cacheKey, idempotencyKey);
+      }
+      const res = await runGoalOp(
+        workspaceId,
+        () => api.resumeGoal(workspaceId, targetId, { idempotency_key: idempotencyKey }),
+        true,
+        targetId,
+      );
+      if (res) resumeKeysRef.current.delete(cacheKey);
+      return res;
+    },
     [activeGoalId, api, runGoalOp, workspaceId],
   );
   const updatePermission = useCallback(
@@ -228,8 +214,18 @@ export function useGoalSession(options: UseGoalSessionOptions) {
     goals,
     activeGoalId,
     activeGoal,
-    transcript,
-    transcriptStatus,
+    transcript: resident.transcript,
+    transcriptStatus: resident.transcriptStatus,
+    hasMoreHistory: resident.hasMoreHistory,
+    hasNewerGap: resident.hasNewerGap,
+    missedLiveCount: resident.missedLiveCount,
+    loadingHistory: resident.loadingHistory,
+    historyError: resident.historyError,
+    prependCount: resident.prependCount,
+    jumpToLatestCount: resident.jumpToLatestCount,
+    loadOlderHistory: resident.loadOlderHistory,
+    jumpToLatest: resident.jumpToLatest,
+    retryInitialLoad: resident.retryInitialLoad,
     skills,
     submitting,
     goalError,
@@ -237,6 +233,7 @@ export function useGoalSession(options: UseGoalSessionOptions) {
     startNewChat,
     createGoal,
     sendGoalMessage,
+    resumeGoal,
     updatePermission,
     cancelGoal,
     refreshGoals,

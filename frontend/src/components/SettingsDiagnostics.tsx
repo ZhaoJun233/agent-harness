@@ -1,7 +1,71 @@
 import { useEffect, useState } from "react";
 import type { useDaemonDiagnostics } from "../hooks/useDaemonDiagnostics";
 import { useSettingsDetails } from "../hooks/useSettingsDetails";
-import type { Diagnostics } from "../types/settingsDefaults";
+import type { Diagnostics, ProviderDiagnostic } from "../types/settingsDefaults";
+
+const PROVIDER_LABELS: Readonly<Record<ProviderDiagnostic["provider"], string>> = {
+  claude: "Claude Code",
+  codex: "Codex CLI",
+  gemini: "Gemini CLI",
+};
+
+const PROVIDER_ERROR_LABELS: Readonly<Record<NonNullable<ProviderDiagnostic["error"]>, string>> = {
+  not_installed: "未安装",
+  probe_failed: "探测失败",
+  version_unverified: "版本未验证",
+};
+
+function ProviderDiagnosticRow({ item }: { readonly item: ProviderDiagnostic }) {
+  const supported = item.capabilities.filter((c) => c.supported).length;
+  const total = item.capabilities.length;
+  const unsupported = item.capabilities.filter((c) => !c.supported).map((c) => c.scenario);
+  const badge = item.available
+    ? `可用 · ${item.version ?? "版本未知"}`
+    : item.error
+      ? PROVIDER_ERROR_LABELS[item.error]
+      : "不可用";
+  const modes = item.supported_modes.length > 0 ? item.supported_modes.join(" / ") : "无";
+
+  return (
+    <div className="setting-row" data-provider-diagnostic={item.provider}>
+      <div>
+        {PROVIDER_LABELS[item.provider]}
+        <p>
+          模式：{modes} · 能力矩阵：{supported}/{total} 支持
+          {unsupported.length > 0 ? `（受限：${unsupported.join(", ")}）` : ""}
+        </p>
+      </div>
+      <span className={item.available ? "badge ok" : "badge"}>{badge}</span>
+    </div>
+  );
+}
+
+function ProviderDiagnosticsBlock({ baseUrl }: { readonly baseUrl: string }) {
+  const probe = useSettingsDetails(baseUrl, "providerDiagnostics");
+  if (probe.error) {
+    return (
+      <div className="setting-row" data-provider-diagnostics="error">
+        <span>Provider 能力矩阵探测失败，请稍后手动重试。</span>
+        <span className="badge">失败</span>
+      </div>
+    );
+  }
+  if (!probe.data) {
+    return (
+      <div className="setting-row" data-provider-diagnostics="loading">
+        <span>正在按需探测本地 CLI Provider 版本与能力矩阵…</span>
+        <span className="badge">探测中</span>
+      </div>
+    );
+  }
+  return (
+    <div data-provider-diagnostics="ready">
+      {probe.data.providers.map((item) => (
+        <ProviderDiagnosticRow key={item.provider} item={item} />
+      ))}
+    </div>
+  );
+}
 
 function RuntimeInfo({ data }: { readonly data: Diagnostics }) {
   return (
@@ -103,6 +167,7 @@ export function SettingsDiagnostics({
 }) {
   const { snapshot, refresh, failed } = diagnostics;
   const [revision, setRevision] = useState(0);
+  const [providerRev, setProviderRev] = useState(0);
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -115,14 +180,22 @@ export function SettingsDiagnostics({
           onClick={() => {
             void refresh();
             setRevision((v) => v + 1);
+            setProviderRev((v) => v + 1);
           }}
         >
           刷新诊断
         </button>
       </h2>
-      <HealthAndJobs key={revision} baseUrl={baseUrl} />
+      <HealthAndJobs key={`health-${revision}`} baseUrl={baseUrl} />
       {failed && <p role="alert">诊断读取失败，已有数据可能已过期。</p>}
       {snapshot && <RuntimeInfo data={snapshot} />}
+      <h2>
+        Provider 能力矩阵{" "}
+        <button type="button" onClick={() => setProviderRev((v) => v + 1)}>
+          重新探测 Provider
+        </button>
+      </h2>
+      <ProviderDiagnosticsBlock key={`providers-${providerRev}`} baseUrl={baseUrl} />
       <h2>鉴权与配置边界</h2>
       <div className="setting-row">
         <div>
