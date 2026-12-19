@@ -5,7 +5,7 @@ use daemon_bootstrap::{
     wait_for_probe, OwnershipProof, DEFAULT_DAEMON_PORT,
 };
 #[rustfmt::skip]
-use std::{sync::{atomic::{AtomicBool, Ordering}, Arc, LazyLock, Mutex, MutexGuard}, thread, time::{Duration, Instant}};
+use std::{sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard}, time::Duration};
 #[rustfmt::skip]
 use tauri::{async_runtime::Receiver, menu::{MenuBuilder, MenuItemBuilder}, tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}, AppHandle, Emitter, Listener, Manager, RunEvent};
 #[rustfmt::skip]
@@ -18,7 +18,7 @@ const QUIT_EVENT: &str = "lockbay://request-close";
 struct ShellState {
     child: Option<CommandChild>, token: Option<String>, proof: Option<OwnershipProof>,
     parent_pid: Option<u32>, managed: bool, failure: Option<String>, terminated: bool,
-    generation: u64, bootstrapping: bool, exited: Arc<AtomicBool>,
+    generation: u64, bootstrapping: bool, exited: Arc<(Mutex<bool>, Condvar)>,
 }
 /// 生产态初始即视为受管壳托管，未拿到已验证令牌前绝不覆盖 managedByShell。
 #[rustfmt::skip]
@@ -87,7 +87,7 @@ fn run_bootstrap(app: AppHandle) {
     let parent = current_pid();
     let (child, rx, previous) = match spawn_managed(&app, parent) { Ok(value) => value, Err(err) => { record_issue(&app, err, true); return; } };
     let child_pid = child.pid();
-    let exited = Arc::new(AtomicBool::new(false));
+    let exited = Arc::new((Mutex::new(false), Condvar::new()));
     { let mut state = lock_state(); state.child = Some(child); state.managed = true; state.parent_pid = Some(parent); state.exited = Arc::clone(&exited); }
     attach_sidecar_logs(app.clone(), rx, exited, record_issue);
     let mut result = None;
@@ -147,14 +147,14 @@ fn spawn_managed(app: &AppHandle, parent_pid: u32) -> Result<(CommandChild, Rece
     Ok((child, rx, previous))
 }
 #[rustfmt::skip]
-fn attach_sidecar_logs(app_handle: AppHandle, mut rx: Receiver<CommandEvent>, exited: Arc<AtomicBool>, on_issue: fn(&AppHandle, String, bool)) {
+fn attach_sidecar_logs(app_handle: AppHandle, mut rx: Receiver<CommandEvent>, exited: Arc<(Mutex<bool>, Condvar)>, on_issue: fn(&AppHandle, String, bool)) {
     tauri::async_runtime::spawn(async move {
         while let Some(event) = rx.recv().await {
             match event {
                 CommandEvent::Stderr(line) => eprintln!("[sidecar stderr] {}", String::from_utf8_lossy(&line)),
                 CommandEvent::Error(err) => { eprintln!("[sidecar error] {err}"); on_issue(&app_handle, format!("本地后端输出通道异常：{err}"), false); }
                 CommandEvent::Terminated(payload) => {
-                    eprintln!("[sidecar terminated] {:?}", payload); exited.store(true, Ordering::SeqCst);
+                    eprintln!("[sidecar terminated] {:?}", payload); { let (lock, cv) = &*exited; *lock.lock().unwrap_or_else(|p| p.into_inner()) = true; cv.notify_all(); }
                     on_issue(&app_handle, format!("本地后端引擎意外退出（code={:?}），可能已有另一个 Lockbay 实例占用 18420 端口", payload.code), true);
                     break;
                 }
@@ -180,15 +180,15 @@ fn shutdown_on_exit() {
     let Some(child) = child else { return; };
     let child_pid = child.pid();
     let accepted = proof.is_some_and(|proof| request_managed_shutdown(DEFAULT_DAEMON_PORT, &proof, parent, child_pid, Duration::from_millis(400)));
-    if accepted {
-        let deadline = Instant::now() + SHUTDOWN_GRACE;
-        while !exited.load(Ordering::SeqCst) && Instant::now() < deadline { thread::sleep(Duration::from_millis(25)); }
-    }
-    if !exited.load(Ordering::SeqCst) { let _ = child.kill(); }
+    let done = if accepted {
+        let (lock, cv) = &*exited; let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        *cv.wait_timeout_while(guard, SHUTDOWN_GRACE, |done| !*done).unwrap_or_else(|p| p.into_inner()).0
+    } else { false };
+    if !done { let _ = child.kill(); }
 }
 #[rustfmt::skip]
 fn show_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") { let _ = window.show(); let _ = window.unminimize(); let _ = window.set_focus(); }
+    if let Some(window) = app.get_webview_window("main") { if !window.is_visible().unwrap_or(true) { let _ = window.hide(); } let _ = window.show(); let _ = window.unminimize(); let _ = window.set_focus(); }
 }
 #[rustfmt::skip]
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {

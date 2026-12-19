@@ -1,7 +1,7 @@
 # PHASE5_RUNTIME_DESKTOP_PLAN.md — Lockbay Phase 5 运行时与桌面端真机闭环定稿方案
 
-> **状态**：✅ Phase 5 定稿方案（已 100% 吸收 `pi Astra(high)` 独立审核全部 **6 P0 / 10 P1 / 4 P2** 与 4 项锁定默认架构裁决；待按 5A → 5B → 5C 顺序开工实施）
-> **基线**：`E:/item/myAgent`（分支 `main`，洁净 `HEAD 590c86b9aaf01dffc7ae67dcc716dfed130d3919`，Rust `1.100.0`、Tauri `2.12.7` / `tauri-plugin-shell 2.6.0`、React `19` / TypeScript `5.8+`）
+> **状态**：✅ Phase 5 已落地（已 100% 吸收 `pi Astra(high)` 独立审核全部 **6 P0 / 10 P1 / 4 P2** 与 4 项锁定默认架构裁决）：Batch 5A-1 / 5A-2 / 5B / 5C 已于历史基线 `430aa032` 通过离线门禁与双路复验；本轮收尾改动（Codex resume 参数校准、Tauri 受管退出等待、烟测脚本 S1–S3 收紧与文档口径校正）已完成实测，未提前宣称通过双路复验，实测记录见本轮收尾报告。Windows 实测实况：`tauri build --no-bundle` 产出 release 可执行文件且 `scripts/smoke_desktop_bundle.py --mode no-bundle` 5/5 通过（lifecycle / natural / tray / external / rapid；S1–S3 收紧后的复跑记录见本轮报告），离线 `tauri build` 已产出 MSI 与 NSIS 安装包，但本机非管理员会话静默安装尝试失败（无残留），`--mode installed` 烟测未运行。本机三家真实 CLI 实测实况：Claude Code `2.1.348` 参数/流式/续接/用量解析全匹配；Codex CLI `0.178.0` 已实测修复 `resume -s` → `-c sandbox_mode=...`（替代模型通过，本机 ChatGPT 账号默认模型 `gpt-5.3-codex` 受限）；Gemini CLI 本机未安装，保持 D3 `provider_cli_unverified` fail-closed。
+> **基线**：`E:/item/myAgent`（分支 `main`，`HEAD 430aa032ff8dd91796f1ebf5bef373c7c532be99`，Rust `1.100.0`、Tauri `2.12.7` / `tauri-plugin-shell 2.6.0`、React `19` / TypeScript `5.8+`）
 > **上游总纲**：[README.md](../../README.md) · [CHAT_DUALMODE_UI_SPEC.md](./agent-os-ui/CHAT_DUALMODE_UI_SPEC.md) · [SECONDARY_PAGES_UI_SPEC.md](./agent-os-ui/SECONDARY_PAGES_UI_SPEC.md) · [API.md](../specs/API.md) · [CONFIGURATION.md](../operations/CONFIGURATION.md)
 > **北极星与硬红线**：单入口多进程 Agent OS（多进程而非多工种）、前后端严格分离（低耦合高内聚）、**Backend-First**、个人独立项目；Rust 依赖方向 `store -> core`、`runtime -> core/store`、`daemon/cli -> core/runtime`（二者禁止直读 `store`），`src-tauri` 独立于 workspace 且保持薄壳白名单；前端四层单向依赖 `components -> hooks -> services -> types`；生产文件 ≤ 250 行（`src-tauri/src/*.rs` 含单测总物理行 ≤ 250）、每函数 ≤ 5 参数（Rust 含 `self`）、每模块/impl 公开函数 ≤ 5、前端认知复杂度 ≤ 12、零显式 `any`、`knip = 0`；全量通过 `cargo xtask arch` 与 `python scripts/verify.py`。
 
@@ -20,7 +20,7 @@
 
 ## 一、Phase 1–4 实测现状与缺口审计（绑定基线源码）
 
-> **实测口径说明（对齐 P2-3）**：本节源码引用基于基线 `590c86b9` 静态核验；外部 Claude / Codex / Gemini CLI 的实装版本、flags、退出行为与 Windows 真机打包表现为实施期必验项，未实测前不宣称已通过。文中缩写：`K`=`crates/lockbay-runtime/src/kernel`、`R`=`crates/lockbay-runtime/src`、`S`=`crates/lockbay-store/src`、`D`=`crates/lockbay-daemon/src`、`F`=`frontend/src`、`T`=`src-tauri/src`。
+> **实测口径说明（对齐 P2-3）**：本节源码引用基于实施前基线 `590c86b9` 静态核验（历史审计记录，Phase 5 当前落地基线为顶部 `430aa032`）；本机三家真实 CLI 实测实况：Claude Code `2.1.348` 参数/流式/续接/用量解析全匹配，Codex CLI `0.178.0` 协议/续接/用量实测通过并将 resume 不接受的 `-s` 校准为 `-c sandbox_mode=...`（替代模型通过，本机 ChatGPT 账号默认模型 `gpt-5.3-codex` 受限），Gemini CLI 本机未安装故保持 D3 `provider_cli_unverified` fail-closed；Windows 打包与实包烟测实况以顶部状态说明为准。文中缩写：`K`=`crates/lockbay-runtime/src/kernel`、`R`=`crates/lockbay-runtime/src`、`S`=`crates/lockbay-store/src`、`D`=`crates/lockbay-daemon/src`、`F`=`frontend/src`、`T`=`src-tauri/src`。
 
 ### 1.1 多 CLI Provider 运行时、权限边界与结构化 Transcript 缺口
 
@@ -182,7 +182,7 @@
 
 **Batch 5B 验收门槛**：
 - 离线门禁：`cargo xtask arch`、`cargo test --manifest-path src-tauri/Cargo.toml --locked`（前置备齐真实或占位 externalBin）、`python scripts/verify.py`、`pnpm --dir frontend run check:unused` 全绿；假服务同指纹/错 PID/旧令牌/拆包/超时/早退/重载测试断言未验证服务**从未收到 Bearer**；
-- 真机打包验收：Windows 下执行 `cargo xtask stage-binaries --release` + `tauri build` + `python scripts/smoke_desktop_bundle.py` 全项绿灯。
+- 真机打包验收：Windows 下执行 `cargo xtask stage-binaries --release` + `tauri build` + `python scripts/smoke_desktop_bundle.py` 全项绿灯（当前实况：因独立构建目录下 `stage-binaries` 固定读取 `target/<profile>`，本轮以等价 `cargo build --release --bin lockbayd --bin lockbay` + 复制至 `src-tauri/binaries/` 完成 staging；`--mode no-bundle` 5/5 通过，已离线产出 MSI/NSIS 安装包，本机非管理员会话静默安装尝试失败（无残留），`--mode installed` 未运行）。
 
 ---
 

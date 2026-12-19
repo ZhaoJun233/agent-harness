@@ -6,7 +6,7 @@ pub(crate) fn default_model() -> &'static str {
     "gpt-5.3-codex"
 }
 
-/// Verified against codex-cli 0.178.0 `codex exec --help` sandbox flags.
+/// Verified against codex-cli 0.178.0 `exec` and `exec resume` flags.
 pub(crate) fn min_version() -> (u16, u16) {
     (0, 178)
 }
@@ -30,14 +30,17 @@ pub(crate) fn args(
     }
     match permission {
         // No provider approval channel is wired: fail-closed to the CLI read-only sandbox.
-        PermissionMode::Ask => args.extend(["-s".to_owned(), "read-only".to_owned()]),
-        PermissionMode::Auto => args.extend(["-s".to_owned(), "workspace-write".to_owned()]),
+        // `-c sandbox_mode` is accepted by both `codex exec` and `codex exec resume`; resume rejects `-s`.
+        PermissionMode::Ask => args.extend(["-c".to_owned(), "sandbox_mode=read-only".to_owned()]),
+        PermissionMode::Auto => {
+            args.extend(["-c".to_owned(), "sandbox_mode=workspace-write".to_owned()])
+        }
         PermissionMode::FullAccess => {
             args.push("--dangerously-bypass-approvals-and-sandbox".to_owned());
         }
         PermissionMode::AcceptEdits => {
             // Rejected by the capability gate; keep a non-escalating fallback.
-            args.extend(["-s".to_owned(), "read-only".to_owned()]);
+            args.extend(["-c".to_owned(), "sandbox_mode=read-only".to_owned()]);
         }
     }
     Ok(args)
