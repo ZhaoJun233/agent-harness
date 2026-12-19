@@ -12,13 +12,41 @@
 
 **本地优先的 AI 编码工作台。给出一个目标，让多个 Agent 在独立工作树里并行改代码，再交给独立的 Agent 审查。**
 
-[![CI](https://github.com/ZhaoJun233/lockbay/actions/workflows/ci.yml/badge.svg)](https://github.com/ZhaoJun233/lockbay/actions/workflows/ci.yml)
-![技术栈](https://img.shields.io/badge/Rust-Tauri%20v2%20%C2%B7%20React%2019-374151)
-![平台](https://img.shields.io/badge/Windows-Linux-246B64)
+![Rust](https://img.shields.io/badge/Rust-262320?style=flat&logo=rust&logoColor=DEA584)
+![Tauri v2](https://img.shields.io/badge/Tauri_v2-262320?style=flat&logo=tauri&logoColor=24C8DB)
+![React 19](https://img.shields.io/badge/React_19-262320?style=flat&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-262320?style=flat&logo=typescript&logoColor=3178C6)
 
 [为什么是 Lockbay](#为什么是-lockbay) · [核心能力](#核心能力) · [快速开始](#快速开始) · [工作原理](#工作原理) · [开发与验证](#开发与验证)
 
 </div>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/preview_dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/preview_light.png" />
+    <img src="./assets/preview_dark.png" alt="Lockbay 工作台主界面：工作区与会话导航、多进程对话编排、进程树与实时检视器" width="100%" />
+  </picture>
+</p>
+
+<details>
+<summary>查看暗色 / 浅色双主题对比</summary>
+<br />
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./assets/preview_dark.png" alt="Lockbay 暗色主题工作台" width="100%" />
+      <br />
+      <sub>暗色主题（Dark）</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./assets/preview_light.png" alt="Lockbay 浅色主题工作台" width="100%" />
+      <br />
+      <sub>浅色主题（Light）</sub>
+    </td>
+  </tr>
+</table>
+</details>
 
 ## 为什么是 Lockbay
 

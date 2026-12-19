@@ -1,7 +1,9 @@
 #[cfg(any(windows, test))]
 use super::slug::is_safe_ascii_token;
+#[cfg(windows)]
+use super::win_cmd::LaunchSpec;
 #[cfg(any(windows, test))]
-use super::win_cmd::{LaunchSpec, reject_nonlocal_path_str};
+use super::win_cmd::reject_nonlocal_path_str;
 #[cfg(any(windows, test))]
 use crate::artifacts::{ArtifactError as E, Result};
 #[cfg(any(windows, test))]

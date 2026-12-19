@@ -265,8 +265,10 @@ mod tests {
         #[cfg(unix)]
         let script = format!("sleep 30 & printf '%s' \"$!\" > '{}'; wait", pid_path);
 
+        // Allow for PowerShell startup on busy runners, well below the 30s fixture lifetime.
+        let timeout = Duration::from_secs(if cfg!(windows) { 10 } else { 2 });
         let mut cmd = shell_cmd(&script);
-        let err = run(&mut cmd, policy(Duration::from_secs(2), 64 * 1024, false));
+        let err = run(&mut cmd, policy(timeout, 64 * 1024, false));
         assert!(matches!(err, Err(GitExecError::Timeout(_))));
         let raw_pid = fs::read_to_string(&pid_file).ok();
         let pid = raw_pid
