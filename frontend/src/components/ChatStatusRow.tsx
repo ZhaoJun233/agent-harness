@@ -83,10 +83,7 @@ function ProcessStderrStrip({ rec }: { readonly rec: TranscriptRecord }) {
   const truncated = rec.truncated === true;
 
   return (
-    <div
-      data-chat-stderr="true"
-      className="my-1.5 rounded-lg border border-amber-500/30 bg-amber-500/8 px-2.5 py-1.5 text-2xs"
-    >
+    <div data-chat-stderr="true" className="my-1.5 rounded-xl bg-amber-500/10 px-3 py-1.5 text-2xs">
       <button
         type="button"
         aria-expanded={open}

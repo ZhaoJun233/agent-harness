@@ -1,4 +1,5 @@
 import type { CliPresetId, CliPresetStatus } from "../types/protocol";
+import { BorderlessSelect } from "./BorderlessSelect";
 import { StatusDot } from "./StatusDot";
 
 export interface RunControlGroupProps {
@@ -66,32 +67,29 @@ export function RunControlGroup(props: RunControlGroupProps) {
           value={customCmd}
           disabled={props.orchestratorRunning}
           onChange={(e) => props.onCustomCmdChange(e.target.value)}
-          className="w-28 shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] xl:w-36"
+          className="w-28 shrink-0 rounded-lg bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] xl:w-36"
         />
       )}
 
-      <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--border-hairline)]" />
-
-      <div className="flex shrink-0 items-center gap-2">
-        <select
-          aria-label="并发槽位数"
-          data-testid="pane-count-select"
+      <div className="flex shrink-0 items-center gap-1.5">
+        <BorderlessSelect
+          ariaLabel="并发槽位数"
+          testId="pane-count-select"
           title="同步分屏数与自动编排并发槽位"
-          value={paneCount}
+          value={String(paneCount)}
           disabled={props.orchestratorRunning}
-          onChange={(e) => props.onPaneCountChange(Number(e.target.value))}
-          className="ui-transition rounded-md bg-[var(--bg-canvas)]/75 px-2 py-1 text-2xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:cursor-not-allowed disabled:opacity-45"
-        >
-          {[1, 2, 3, 4].map((num) => (
-            <option key={num} value={num} disabled={num < props.minPaneCount}>
-              {`${num} 槽`}
-            </option>
-          ))}
-        </select>
+          options={[1, 2, 3, 4].map((num) => ({
+            value: String(num),
+            label: `${num} 槽`,
+            disabled: num < props.minPaneCount,
+          }))}
+          onChange={(val) => props.onPaneCountChange(Number(val))}
+          className="bg-[var(--bg-canvas)]/75 px-2.5 py-1 text-2xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+        />
 
         <label
           title="当验收命令失败时自动重新分配空闲工位重试一次"
-          className="ui-transition flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-[var(--bg-canvas)]/75 px-2 py-1 text-2xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+          className="ui-transition flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--bg-canvas)]/75 px-2.5 py-1 text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           <input
             type="checkbox"
@@ -103,8 +101,6 @@ export function RunControlGroup(props: RunControlGroupProps) {
           回炉
         </label>
       </div>
-
-      <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--border-hairline)]" />
 
       {props.orchestratorRunning ? (
         <button

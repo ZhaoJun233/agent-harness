@@ -41,10 +41,9 @@ export interface RightInspectorPanelProps {
 
 const LOG_WARN_RE = /\b(?:ERROR|Traceback|401)\b/i;
 
-function resolvePanelAsideClass(fullWidth?: boolean, hasExternalSash?: boolean): string {
-  if (fullWidth) return "flex h-full min-w-0 flex-1 flex-col bg-[var(--bg-card)]";
-  const borderCls = hasExternalSash ? "" : "border-l border-[var(--border-hairline)]";
-  return `flex h-full max-w-full shrink-0 flex-col bg-[var(--bg-card)] ${borderCls}`;
+function resolvePanelAsideClass(fullWidth?: boolean): string {
+  if (fullWidth) return "flex h-full min-w-0 flex-1 flex-col bg-[var(--bg-sidebar)]";
+  return "flex h-full max-w-full shrink-0 flex-col bg-[var(--bg-sidebar)]";
 }
 
 function InspectorBody(opts: {
@@ -126,7 +125,7 @@ function InspectorWorktreeFooter(opts: {
   const totalAdd = opts.parsedFiles.reduce((acc, f) => acc + f.additions, 0);
   const totalDel = opts.parsedFiles.reduce((acc, f) => acc + f.deletions, 0);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-4 py-2.5">
+    <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-chrome)] px-4 py-2.5">
       <span className="text-2xs text-[var(--text-secondary)] tabular-nums">
         {`将合并至当前分支：${opts.targetBranch ?? "HEAD"}（${opts.parsedFiles.length} 文件，+${totalAdd} -${totalDel}）`}
       </span>
@@ -135,7 +134,7 @@ function InspectorWorktreeFooter(opts: {
           type="button"
           disabled={opts.disabled}
           onClick={opts.onRemove}
-          className="rounded-lg border border-rose-500/40 bg-[var(--cta-danger-bg)] px-3 py-1 text-2xs font-medium text-[var(--state-danger)] hover:opacity-90 disabled:opacity-45"
+          className="ui-transition rounded-lg bg-[var(--cta-danger-bg)] px-3 py-1 text-2xs font-medium text-[var(--state-danger)] hover:opacity-90 disabled:opacity-45"
         >
           清理隔离区
         </button>
@@ -181,7 +180,7 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
     <aside
       data-right-inspector="true"
       style={props.fullWidth ? undefined : { width: `${width}px` }}
-      className={resolvePanelAsideClass(props.fullWidth, props.hasExternalSash)}
+      className={resolvePanelAsideClass(props.fullWidth)}
     >
       <InspectorHeader
         openTabs={props.openTabs}
@@ -205,10 +204,10 @@ export function RightInspectorPanel(props: RightInspectorPanelProps) {
       />
       {diff.feedback && (
         <div
-          className={`border-b px-4 py-1.5 text-2xs ${
+          className={`px-4 py-1.5 text-2xs ${
             diff.feedback.ok
-              ? "border-emerald-500/30 bg-emerald-500/10 text-[var(--state-completed)]"
-              : "border-rose-500/30 bg-[var(--cta-danger-bg)] text-[var(--state-danger)]"
+              ? "bg-emerald-500/12 text-[var(--state-completed)]"
+              : "bg-[var(--cta-danger-bg)] text-[var(--state-danger)]"
           }`}
         >
           {diff.feedback.text}

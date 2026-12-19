@@ -827,7 +827,9 @@ describe("Phase 5 Batch 5C UX regressions", () => {
       "alpha",
     );
     expect(
-      host.querySelector('select[aria-label="并发槽位数"]')?.closest(".hidden"),
+      host
+        .querySelector('[data-borderless-select="true"][aria-label="并发槽位数"]')
+        ?.closest(".hidden"),
     ).not.toBeNull();
     expect(host.querySelector('[data-legacy-run-controls-toggle="true"]')).not.toBeNull();
 
@@ -837,7 +839,11 @@ describe("Phase 5 Batch 5C UX regressions", () => {
     expect(
       host.querySelector('[data-legacy-slots-section="true"]')?.getAttribute("data-expanded"),
     ).toBe("true");
-    expect(host.querySelector('select[aria-label="并发槽位数"]')?.closest(".hidden")).toBeNull();
+    expect(
+      host
+        .querySelector('[data-borderless-select="true"][aria-label="并发槽位数"]')
+        ?.closest(".hidden"),
+    ).toBeNull();
     expect(host.querySelector('[data-legacy-run-controls-toggle="true"]')).toBeNull();
 
     const capture: CliHarnessRef = { focused: "agent-1" };

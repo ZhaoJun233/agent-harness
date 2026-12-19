@@ -10,6 +10,7 @@ import type {
 } from "../types/agentOs";
 import type { CreateGoalPayload, ProcessUsage } from "../types/agentOsPayloads";
 import type { SettingsDefaults } from "../types/settingsDefaults";
+import { BorderlessSelect } from "./BorderlessSelect";
 import { BudgetRing, ComposerModelControls } from "./ComposerModelControls";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { GoalLimitControls } from "./GoalLimitControls";
@@ -60,22 +61,20 @@ function ComposerFooterStrip(props: {
         {props.branch ? ` · ${props.branch}` : ""}
         {props.refDirCount > 0 ? ` · ${props.refDirCount} 只读参考` : ""}
       </span>
-      <select
-        aria-label="切换直达进程或槽位"
-        defaultValue=""
-        onChange={(e) => {
-          if (e.target.value) props.onOpenCli(e.target.value);
-          e.target.value = "";
+      <BorderlessSelect
+        ariaLabel="切换直达进程或槽位"
+        value=""
+        placeholder="↪ 进程 / 槽位"
+        menuAlign="right"
+        options={props.processes.map((proc) => ({
+          value: proc.process_id,
+          label: `${proc.kind} · ${proc.process_id}`,
+        }))}
+        onChange={(next) => {
+          if (next) props.onOpenCli(next);
         }}
-        className="shrink-0 bg-transparent text-3xs text-[var(--text-muted)] hover:text-[var(--text-primary)] focus:outline-none"
-      >
-        <option value="">↪ 进程 / 槽位</option>
-        {props.processes.map((proc) => (
-          <option key={proc.process_id} value={proc.process_id}>
-            {proc.kind} · {proc.process_id}
-          </option>
-        ))}
-      </select>
+        className="shrink-0 px-1.5 py-0.5 text-3xs text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+      />
     </div>
   );
 }
@@ -115,7 +114,7 @@ export function ChatComposer(props: ChatComposerProps) {
 
   return (
     <div data-chat-composer="true">
-      <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-card)] px-3.5 py-2.5 shadow-sm">
+      <div className="rounded-2xl bg-[var(--bg-card)] px-3.5 py-2.5 [box-shadow:var(--shadow-popover)]">
         <textarea
           rows={2}
           aria-label="输入目标或续聊消息"

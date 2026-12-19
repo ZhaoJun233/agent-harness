@@ -34,10 +34,7 @@ export function GoalSidebarSection(props: GoalSidebarSectionProps) {
     : props.goals;
 
   return (
-    <section
-      data-goal-sidebar-section="true"
-      className="border-b border-[var(--border-hairline)] px-2.5 py-2"
-    >
+    <section data-goal-sidebar-section="true" className="px-2.5 py-2">
       <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
         <span className="text-2xs font-medium tracking-wide text-[var(--text-muted)]">
           会话 ({props.goals.length})

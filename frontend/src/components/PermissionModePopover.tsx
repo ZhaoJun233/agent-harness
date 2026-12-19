@@ -80,7 +80,7 @@ export function PermissionModePopover(props: PermissionModePopoverProps) {
         <div
           role="menu"
           data-permission-popover="true"
-          className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl"
+          className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-2xl bg-[var(--bg-elevated)] p-1.5 [box-shadow:var(--shadow-popover)]"
         >
           <div className="px-2 py-1 text-3xs font-medium text-[var(--text-muted)]">
             安全策略与权限档位

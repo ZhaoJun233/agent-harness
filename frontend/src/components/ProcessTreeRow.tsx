@@ -185,7 +185,7 @@ export function ProcessTreeRow(props: {
                 void sendIntervention();
               }
             }}
-            className="min-w-0 flex-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-2xs text-[var(--text-primary)] focus:outline-none"
+            className="min-w-0 flex-1 rounded-lg bg-[var(--bg-canvas)] px-2.5 py-1 text-2xs text-[var(--text-primary)] focus:outline-none"
           />
           <button
             type="button"

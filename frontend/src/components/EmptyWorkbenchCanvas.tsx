@@ -23,11 +23,11 @@ export function EmptyWorkbenchCanvas(props: EmptyWorkbenchCanvasProps) {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
           <button
             type="button"
             onClick={props.onOpenTerminal}
-            className="flex flex-col items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated)]"
+            className="ui-transition flex flex-col items-center gap-1.5 rounded-xl bg-[var(--bg-card)] px-3 py-3.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
           >
             <TerminalIcon className="h-4 w-4 text-[var(--state-running)]" />
             <span>打开终端画布</span>
@@ -37,7 +37,7 @@ export function EmptyWorkbenchCanvas(props: EmptyWorkbenchCanvasProps) {
           <button
             type="button"
             onClick={props.onOpenCodeEditor}
-            className="flex flex-col items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated)]"
+            className="ui-transition flex flex-col items-center gap-1.5 rounded-xl bg-[var(--bg-card)] px-3 py-3.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
           >
             <FileIcon className="h-4 w-4 text-[var(--state-completed)]" />
             <span>打开代码编辑</span>
@@ -47,7 +47,7 @@ export function EmptyWorkbenchCanvas(props: EmptyWorkbenchCanvasProps) {
           <button
             type="button"
             onClick={props.onOpenPreview}
-            className="flex flex-col items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated)]"
+            className="ui-transition flex flex-col items-center gap-1.5 rounded-xl bg-[var(--bg-card)] px-3 py-3.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
           >
             <MonitorIcon className="h-4 w-4 text-[var(--state-verifying)]" />
             <span>打开页面预览</span>
@@ -60,7 +60,7 @@ export function EmptyWorkbenchCanvas(props: EmptyWorkbenchCanvasProps) {
             <button
               type="button"
               onClick={props.onOpenSidebar}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] px-2.5 py-1 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              className="ui-transition inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-card)] px-2.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
             >
               <PanelIcon className="h-3.5 w-3.5" />
               <span>展开左侧栏</span>
@@ -70,7 +70,7 @@ export function EmptyWorkbenchCanvas(props: EmptyWorkbenchCanvasProps) {
           <button
             type="button"
             onClick={props.onResetLayout}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-hairline)] px-2.5 py-1 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            className="ui-transition inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-card)] px-2.5 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >
             <RefreshIcon className="h-3.5 w-3.5" />
             <span>恢复默认布局</span>

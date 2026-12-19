@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { AgentOsGoal, AgentOsProcess, ReviewVerdict } from "../types/agentOs";
 import type { ProcessLog, ProcessReview, ProcessUsage } from "../types/agentOsPayloads";
+import { BorderlessSelect } from "./BorderlessSelect";
 import { VerdictViewCard } from "./ChatVerdictCard";
 import { RefreshIcon } from "./Icons";
 
@@ -46,8 +47,8 @@ function UsageTabBody(props: {
   const costEntries = Object.entries(usage.costs);
   return (
     <div data-process-usage-view="true" className="space-y-3 p-3.5 text-xs">
-      <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
+      <div className="grid grid-cols-2 gap-2.5">
+        <div className="rounded-xl bg-[var(--bg-card)] p-3">
           <div className="text-3xs text-[var(--text-muted)]">累计 Token</div>
           <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
             {usage.tokens !== null ? usage.tokens.toLocaleString() : "未上报"}
@@ -58,7 +59,7 @@ function UsageTabBody(props: {
             </div>
           )}
         </div>
-        <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
+        <div className="rounded-xl bg-[var(--bg-card)] p-3">
           <div className="text-3xs text-[var(--text-muted)]">请求次数</div>
           <div className="mt-0.5 font-mono text-sm font-semibold text-[var(--text-primary)] tabular-nums">
             {usage.requests}
@@ -69,7 +70,7 @@ function UsageTabBody(props: {
         </div>
       </div>
 
-      <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5">
+      <div className="rounded-xl bg-[var(--bg-card)] p-3">
         <div className="text-3xs font-medium text-[var(--text-muted)]">多币种费用明细</div>
         {costEntries.length === 0 ? (
           <p className="mt-1 text-2xs text-[var(--text-muted)]">暂无费用产生</p>
@@ -99,7 +100,7 @@ function ReviewTabBody(props: {
   return (
     <div data-process-review-view="true" className="flex flex-1 flex-col overflow-auto p-3 text-xs">
       {review?.exit_summary && (
-        <div className="mb-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-2xs text-[var(--text-secondary)]">
+        <div className="mb-2.5 rounded-xl bg-[var(--bg-card)] px-3 py-2 text-2xs text-[var(--text-secondary)]">
           <span className="font-medium text-[var(--text-primary)]">退出摘要：</span>
           {review.exit_summary}
         </div>
@@ -123,7 +124,7 @@ function ProcessLogBody({ log }: { readonly log: ProcessLog | null }) {
   return (
     <div data-process-log-view="true" className="flex flex-1 flex-col overflow-hidden">
       {log?.truncated && (
-        <div className="border-b border-[var(--border-hairline)] bg-amber-500/10 px-3 py-1 text-3xs text-[var(--state-warning)]">
+        <div className="bg-amber-500/12 px-3 py-1 text-3xs text-[var(--state-warning)]">
           日志已截断，仅保留最新尾部输出。
         </div>
       )}
@@ -162,7 +163,7 @@ export function ManualReviewSheet(props: ManualReviewSheetProps) {
 
   return (
     <div data-manual-review-sheet="true" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--bg-chrome)] px-3 py-1.5">
         <div className="flex items-center gap-1">
           {SHEET_TABS.map((item) => (
             <button
@@ -171,7 +172,7 @@ export function ManualReviewSheet(props: ManualReviewSheetProps) {
               aria-pressed={tab === item.id}
               data-sheet-tab={item.id}
               onClick={() => setTab(item.id)}
-              className={`ui-transition rounded-md px-2 py-0.5 text-2xs font-medium ${
+              className={`ui-transition rounded-lg px-2.5 py-0.5 text-2xs font-medium ${
                 tab === item.id
                   ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -184,25 +185,24 @@ export function ManualReviewSheet(props: ManualReviewSheetProps) {
 
         <div className="flex items-center gap-1.5">
           {processes.length > 0 && (
-            <select
-              aria-label="选择检视进程"
+            <BorderlessSelect
+              ariaLabel="选择检视进程"
               value={selectedProcessId ?? ""}
-              onChange={(e) => props.onSelectProcess(e.target.value)}
-              className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-3xs text-[var(--text-primary)]"
-            >
-              {processes.map((proc) => (
-                <option key={proc.process_id} value={proc.process_id}>
-                  {proc.kind} · {proc.process_id} ({proc.state})
-                </option>
-              ))}
-            </select>
+              menuAlign="right"
+              options={processes.map((proc) => ({
+                value: proc.process_id,
+                label: `${proc.kind} · ${proc.process_id} (${proc.state})`,
+              }))}
+              onChange={props.onSelectProcess}
+              className="bg-[var(--bg-canvas)] px-2 py-0.5 font-mono text-3xs text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+            />
           )}
           <button
             type="button"
             aria-label="刷新进程检视"
             disabled={props.loading}
             onClick={props.onReload}
-            className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
+            className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
           >
             <RefreshIcon className="h-3.5 w-3.5" />
           </button>
@@ -210,7 +210,7 @@ export function ManualReviewSheet(props: ManualReviewSheetProps) {
       </div>
 
       {props.error && (
-        <div className="border-b border-rose-500/30 bg-[var(--cta-danger-bg)] px-3 py-1.5 text-2xs text-[var(--state-danger)]">
+        <div className="bg-[var(--cta-danger-bg)] px-3 py-1.5 text-2xs text-[var(--state-danger)]">
           {props.error}
         </div>
       )}

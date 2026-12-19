@@ -84,7 +84,7 @@ export function AppRail(props: AppRailProps) {
           title="展开导航轨"
           aria-label="展开导航轨"
           onClick={props.onToggleRail}
-          className="ui-transition -ml-1 flex h-12 w-5 items-center justify-center rounded-r-md border border-l-0 border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs text-[var(--text-secondary)] opacity-0 shadow-md group-hover:ml-0 group-hover:opacity-100 focus:ml-0 focus:opacity-100"
+          className="ui-transition -ml-1 flex h-12 w-5 items-center justify-center rounded-r-lg bg-[var(--bg-elevated)] text-xs text-[var(--text-secondary)] opacity-0 [box-shadow:var(--shadow-popover)] group-hover:ml-0 group-hover:opacity-100 focus:ml-0 focus:opacity-100"
         >
           »
         </button>
@@ -96,7 +96,7 @@ export function AppRail(props: AppRailProps) {
     <nav
       aria-label="主导航轨"
       data-app-rail="true"
-      className="flex h-full w-10 shrink-0 flex-col items-center justify-between border-r border-[var(--border-hairline)] bg-[var(--bg-sidebar)] py-2"
+      className="flex h-full w-10 shrink-0 flex-col items-center justify-between bg-[var(--bg-chrome)] py-2"
     >
       <div className="flex flex-col items-center gap-1.5">
         <RailButton

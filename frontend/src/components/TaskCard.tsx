@@ -26,7 +26,7 @@ function TaskSummaryBlock({ summary }: { readonly summary: ClassifiedTaskSummary
   if (!summary) return null;
   if (summary.kind === "stderr_warning") {
     return (
-      <div className="mt-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-2xs text-[var(--state-warning)]">
+      <div className="mt-2 rounded-lg bg-amber-500/12 px-2 py-1 text-2xs text-[var(--state-warning)]">
         <div className="flex items-center justify-between gap-2">
           <span className="truncate font-medium">包含非致命 stderr/鉴权日志警告</span>
           <button
@@ -73,10 +73,8 @@ export function TaskCard({
 
   return (
     <div
-      className={`rounded-xl border bg-[var(--bg-card)] p-2.5 transition ${
-        isLinkedFocus
-          ? "border-[var(--state-running)]"
-          : "border-[var(--border-hairline)] hover:border-[var(--border-subtle)]"
+      className={`ui-transition rounded-xl bg-[var(--bg-card)] p-2.5 ${
+        isLinkedFocus ? "ring-1 ring-[var(--state-running)]/60" : "hover:bg-[var(--bg-elevated)]/65"
       }`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -130,7 +128,7 @@ export function TaskCard({
           <button
             type="button"
             onClick={() => onInspect(task)}
-            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-2xs text-[var(--text-primary)] hover:opacity-90"
+            className="ui-transition rounded-lg bg-[var(--bg-elevated)] px-2 py-0.5 text-2xs text-[var(--text-primary)] hover:opacity-90"
           >
             {task.worktree_id ? "审查 Diff / 日志" : "查看日志"}
           </button>
@@ -140,7 +138,7 @@ export function TaskCard({
             type="button"
             disabled={busy}
             onClick={() => onRetry(task)}
-            className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-2xs text-[var(--state-warning)] hover:opacity-90 disabled:opacity-50"
+            className="ui-transition rounded-lg bg-amber-500/15 px-2 py-0.5 text-2xs text-[var(--state-warning)] hover:opacity-90 disabled:opacity-50"
           >
             改词重试
           </button>
@@ -150,7 +148,7 @@ export function TaskCard({
             type="button"
             disabled={busy}
             onClick={() => onDelete(task.task_id)}
-            className="rounded border border-rose-500/30 bg-[var(--cta-danger-bg)] px-2 py-0.5 text-2xs text-[var(--state-danger)] hover:opacity-90 disabled:opacity-50"
+            className="ui-transition rounded-lg bg-[var(--cta-danger-bg)] px-2 py-0.5 text-2xs text-[var(--state-danger)] hover:opacity-90 disabled:opacity-50"
           >
             删除
           </button>

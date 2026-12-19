@@ -25,7 +25,7 @@ export function TerminalClosePopover(props: TerminalClosePopoverProps) {
       data-close-slot-popover={props.agentId}
       role="dialog"
       aria-label="关闭运行中终端选项"
-      className="absolute top-10 right-2 z-30 w-64 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2.5 shadow-lg"
+      className="absolute top-10 right-2 z-30 w-64 rounded-xl bg-[var(--bg-elevated)] p-3 [box-shadow:var(--shadow-popover)]"
     >
       <p className="text-xs font-semibold text-[var(--text-primary)]">
         「{props.displayName}」正在运行
@@ -37,7 +37,7 @@ export function TerminalClosePopover(props: TerminalClosePopoverProps) {
         <button
           type="button"
           onClick={props.onHide}
-          className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-left text-2xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--state-running)] hover:bg-[var(--bg-chrome)]"
+          className="ui-transition rounded-lg bg-[var(--bg-card)] px-2.5 py-1.5 text-left text-2xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-chrome)]"
         >
           仅隐藏到后台保活（左侧树可点回）
         </button>

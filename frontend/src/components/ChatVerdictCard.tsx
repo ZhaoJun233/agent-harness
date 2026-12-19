@@ -5,7 +5,7 @@ export function VerdictViewCard({ verdict }: { readonly verdict: ReviewVerdict }
   return (
     <div
       data-chat-verdict={verdict.status}
-      className="my-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)]/70 px-3.5 py-2.5 text-xs"
+      className="my-2 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-xs"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-2 font-medium text-[var(--text-primary)]">
@@ -28,7 +28,7 @@ export function VerdictViewCard({ verdict }: { readonly verdict: ReviewVerdict }
       </div>
       <p className="mt-1.5 leading-relaxed text-[var(--text-secondary)]">{verdict.summary}</p>
       {verdict.findings.length > 0 && (
-        <ul className="mt-2 space-y-1 border-t border-[var(--border-hairline)] pt-2">
+        <ul className="mt-2 space-y-1 rounded-lg bg-[var(--bg-chrome)]/80 p-2">
           {verdict.findings.map((finding) => (
             <li
               key={`${verdict.verdict_id}:${finding.severity}:${finding.location ?? ""}:${finding.message}`}

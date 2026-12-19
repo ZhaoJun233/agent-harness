@@ -14,7 +14,7 @@ export function GoalLimitControls(props: {
     <label className="flex min-w-0 flex-1 flex-col gap-1">
       {label}
       <input
-        className="min-w-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-[var(--text-primary)]"
+        className="min-w-0 rounded-lg bg-[var(--bg-chrome)] px-2.5 py-1 text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
         aria-label={label}
         placeholder={placeholder}
         inputMode={name === "currency" ? "text" : "numeric"}

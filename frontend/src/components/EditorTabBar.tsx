@@ -111,7 +111,7 @@ export function EditorTabBar({
   const anchorForMenu = menuState?.anchorKey ?? activeTabKey ?? tabs[0]?.key ?? null;
 
   return (
-    <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)]">
+    <div className="bg-[var(--bg-chrome)]">
       <div className="flex items-center justify-between gap-1 px-2 pt-1">
         <div
           role="tablist"

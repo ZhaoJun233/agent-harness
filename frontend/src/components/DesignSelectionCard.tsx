@@ -143,7 +143,7 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
       <section
         aria-label="Design Mode 选中元素检视卡片"
         data-design-card-collapsed="true"
-        className="flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2 text-xs"
+        className="flex shrink-0 flex-col bg-[var(--bg-card)] px-3 py-2 text-xs"
       >
         <DesignSelectionHeader
           selection={selection}
@@ -206,7 +206,7 @@ export function DesignSelectionCard(props: DesignSelectionCardProps) {
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="描述想如何调整该元素样式或交互..."
-            className="w-full shrink-0 resize-none rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            className="w-full shrink-0 resize-none rounded-xl bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
           />
           <DesignCardFeedback noteFeedback={props.noteFeedback} reflowNotice={reflowNotice} />
         </div>

@@ -29,13 +29,13 @@ export function DesignSelectionHeader(opts: {
         <code className="max-w-[220px] truncate rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-2xs text-[var(--state-running)]">
           {selection.selector}
         </code>
-        <span className="rounded border border-[var(--border-hairline)] px-1.5 py-0.5 font-mono text-3xs text-[var(--text-secondary)] tabular-nums">
+        <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-3xs text-[var(--text-secondary)] tabular-nums">
           {sizeLabel}
         </span>
         {sourceLabel && (
           <span
             title={sourceLabel}
-            className="max-w-[200px] truncate rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-3xs text-[var(--text-secondary)]"
+            className="max-w-[200px] truncate rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-3xs text-[var(--text-secondary)]"
           >
             {sourceLabel}
           </span>
@@ -48,7 +48,7 @@ export function DesignSelectionHeader(opts: {
               type="button"
               disabled={savingNote || !selection.hasParent}
               onClick={() => onNavigate("parent")}
-              className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
+              className="ui-transition rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
             >
               父级 ↑
             </button>
@@ -56,7 +56,7 @@ export function DesignSelectionHeader(opts: {
               type="button"
               disabled={savingNote || !selection.hasChild}
               onClick={() => onNavigate("child")}
-              className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
+              className="ui-transition rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
             >
               子级 ↓
             </button>
@@ -68,7 +68,7 @@ export function DesignSelectionHeader(opts: {
           aria-label={collapsed ? "展开批注卡片" : "折叠批注卡片"}
           aria-expanded={!collapsed}
           onClick={onToggleCollapse}
-          className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="ui-transition rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           {collapsed ? "展开" : "收起"}
         </button>
@@ -76,7 +76,7 @@ export function DesignSelectionHeader(opts: {
           type="button"
           disabled={savingNote}
           onClick={onClear}
-          className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
+          className="ui-transition rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
         >
           清除选区
         </button>
@@ -136,7 +136,7 @@ export function DesignCardFooter({
         type="button"
         disabled={!canSubmit}
         onClick={onCreateTask}
-        className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1 text-2xs font-medium text-[var(--text-primary)] transition hover:opacity-90 disabled:opacity-45"
+        className="ui-transition rounded-lg bg-[var(--bg-elevated)] px-3 py-1 text-2xs font-medium text-[var(--text-primary)] hover:opacity-90 disabled:opacity-45"
       >
         转为新建任务
       </button>
@@ -146,7 +146,7 @@ export function DesignCardFooter({
           data-design-send-goal-draft="true"
           disabled={!canSubmit}
           onClick={onSendToGoalDraft}
-          className="rounded-lg border border-sky-500/40 bg-sky-500/12 px-3 py-1 text-2xs font-medium text-[var(--state-running)] transition hover:bg-sky-500/20 disabled:opacity-45"
+          className="ui-transition rounded-lg bg-sky-500/15 px-3 py-1 text-2xs font-medium text-[var(--state-running)] hover:bg-sky-500/22 disabled:opacity-45"
         >
           发送到新 Goal 草稿
         </button>

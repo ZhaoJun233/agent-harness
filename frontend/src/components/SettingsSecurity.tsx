@@ -4,6 +4,7 @@ import type { SettingsEditor } from "../hooks/useSettingsDefaults";
 import { usePolicySimulation } from "../hooks/useSettingsDetails";
 import { type PermissionMode, PermissionModeSchema } from "../types/agentOs";
 import { ReferenceDir } from "../types/settingsDefaults";
+import { BorderlessSelect } from "./BorderlessSelect";
 import { MODE_OPTIONS } from "./PermissionModePopover";
 
 const rules = [
@@ -141,17 +142,14 @@ function PolicySimulation({
           value={sim.command}
           onChange={(e) => sim.changeCommand(e.target.value)}
         />
-        <select
-          aria-label="模拟权限模式"
+        <BorderlessSelect
+          ariaLabel="模拟权限模式"
           value={sim.mode}
-          onChange={(e) => sim.changeMode(PermissionModeSchema.parse(e.target.value))}
-        >
-          {MODE_OPTIONS.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+          menuAlign="right"
+          options={MODE_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
+          onChange={(next) => sim.changeMode(PermissionModeSchema.parse(next))}
+          className="bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+        />
         <button
           type="button"
           className="primary"

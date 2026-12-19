@@ -73,7 +73,7 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
   );
 
   return (
-    <section className="border-b border-[var(--border-hairline)] px-2.5 py-2">
+    <section className="px-2.5 py-2">
       <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
         <span className="text-2xs font-semibold tracking-wide text-[var(--text-secondary)]">
           工作区 ({workspaceOrder.length})
@@ -82,7 +82,7 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
           type="button"
           disabled={props.openingWorkspace}
           onClick={props.onOpenPicker}
-          className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-3xs font-medium text-[var(--text-primary)] transition hover:border-[var(--state-running)] disabled:opacity-45"
+          className="ui-transition rounded-lg bg-[var(--bg-card)] px-2 py-0.5 text-3xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-45"
         >
           + 打开仓库
         </button>
@@ -144,7 +144,7 @@ export function WorkspaceTree(props: WorkspaceTreeProps) {
       </div>
 
       {recentOthers.length > 0 && (
-        <div className="mt-2 border-t border-[var(--border-hairline)] pt-1.5">
+        <div className="mt-2.5 pt-1">
           <button
             type="button"
             aria-expanded={props.expandedRecent}

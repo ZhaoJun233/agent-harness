@@ -170,11 +170,16 @@ const open = async (page: string) => {
 const switchWorkspace = async (id: string) => {
   const selector = `${overlay} [aria-label="切换当前工作区"]`;
   await act(async () => {
-    const select = find<HTMLSelectElement>(selector);
-    select.value = id;
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+    find<HTMLButtonElement>(selector).click();
   });
-  expect(find<HTMLSelectElement>(selector).value).toBe(id);
+  await act(async () => {
+    const opt = document.body.querySelector<HTMLButtonElement>(
+      `[role="listbox"][aria-label="切换当前工作区"] [role="option"][data-option-value="${id}"]`,
+    );
+    if (!opt) throw new Error(`Missing workspace option ${id}`);
+    opt.click();
+  });
+  expect(find<HTMLButtonElement>(selector).dataset.value).toBe(id);
 };
 function baseline() {
   const workbench = find("[data-workbench-surface]");
@@ -301,13 +306,19 @@ const fill = (element: HTMLInputElement | HTMLTextAreaElement, value: string) =>
     );
     element.dispatchEvent(new Event("input", { bubbles: true }));
   });
-const select = (label: string) => find<HTMLSelectElement>(`[aria-label="${label}"]`);
-const choose = (label: string, value: string) =>
-  act(async () => {
-    const el = select(label);
-    el.value = value;
-    el.dispatchEvent(new Event("change", { bubbles: true }));
+const select = (label: string) => find<HTMLButtonElement>(`[aria-label="${label}"]`);
+const choose = async (label: string, value: string) => {
+  await act(async () => {
+    select(label).click();
   });
+  await act(async () => {
+    const opt = document.body.querySelector<HTMLButtonElement>(
+      `[role="listbox"][aria-label="${label}"] [role="option"][data-option-value="${value}"]`,
+    );
+    if (!opt) throw new Error(`Missing option ${label}=${value}`);
+    opt.click();
+  });
+};
 
 async function mountGoalState(active: boolean) {
   setup();
@@ -376,9 +387,9 @@ describe("new Goal and settings state", () => {
         await key("1", { altKey: true });
       }
       expect(composer().value).toBe("unsent");
-      expect(select("选择模型预设").value).toBe("codex");
-      expect(select("选择模型预设").selectedOptions[0]?.textContent).toBe("codex-model");
-      expect(select("推理强度").value).toBe("low");
+      expect(select("选择模型预设").dataset.value).toBe("codex");
+      expect(select("选择模型预设").textContent?.trim()).toBe("codex-model");
+      expect(select("推理强度").dataset.value).toBe("low");
       expect(find("[data-permission-shield]").getAttribute("aria-label")).toContain("每次询问");
       await click('[aria-label="新建 Goal 硬限额"]');
       expect(find<HTMLInputElement>('[aria-label="Token 上限"]').value).toBe("125");

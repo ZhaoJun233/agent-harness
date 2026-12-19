@@ -433,15 +433,14 @@ describe("Phase 3B ProcessTreePill, ApprovalDockBar, ChatComposer, CommandPalett
     await act(async () => skillBtn?.click());
 
     // 选择 Codex + XHigh 并发送创建 Goal
-    const presetSel = container.querySelector<HTMLSelectElement>(
-      'select[aria-label="选择模型预设"]',
+    const presetTrigger = container.querySelector<HTMLButtonElement>(
+      '[data-borderless-select="true"][aria-label="选择模型预设"]',
     );
-    await act(async () => {
-      if (presetSel) {
-        presetSel.value = "codex";
-        presetSel.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-    });
+    await act(async () => presetTrigger?.click());
+    const codexOpt = document.body.querySelector<HTMLButtonElement>(
+      '[role="option"][data-option-value="codex"]',
+    );
+    await act(async () => codexOpt?.click());
     const textarea = container.querySelector<HTMLTextAreaElement>("textarea");
     await act(async () => {
       if (textarea) setNativeInputValue(textarea, `${textarea.value}执行离线验收`);

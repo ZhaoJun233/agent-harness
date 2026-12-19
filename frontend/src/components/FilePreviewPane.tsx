@@ -50,7 +50,7 @@ function PreviewBody({
           key={`${preview.rel_path}:${row.lineNo}`}
           className="flex whitespace-pre hover:bg-[var(--bg-elevated)]/40"
         >
-          <span className="w-10 shrink-0 select-none border-r border-[var(--border-hairline)] pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
+          <span className="w-10 shrink-0 select-none pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
             {row.lineNo}
           </span>
           <span className="flex-1 px-3 text-[var(--text-primary)]">{row.text}</span>
@@ -93,12 +93,12 @@ export function FilePreviewPane({ preview, loading, onInsertToTerminal }: FilePr
 
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-chrome)] px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate font-mono text-2xs font-medium text-[var(--text-primary)]">
             {preview.rel_path}
           </span>
-          <span className="shrink-0 rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-3xs text-[var(--text-muted)]">
+          <span className="shrink-0 rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-3xs text-[var(--text-muted)]">
             {preview.language_hint} · {preview.line_count} 行
           </span>
         </div>
@@ -108,7 +108,7 @@ export function FilePreviewPane({ preview, loading, onInsertToTerminal }: FilePr
             <button
               type="button"
               onClick={() => setMdRendered((prev) => !prev)}
-              className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
+              className="ui-transition rounded-md bg-[var(--bg-card)] px-2 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
             >
               {mdRendered ? "原文" : "排版"}
             </button>
@@ -116,7 +116,7 @@ export function FilePreviewPane({ preview, loading, onInsertToTerminal }: FilePr
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
+            className="ui-transition inline-flex items-center gap-1 rounded-md bg-[var(--bg-card)] px-2 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >
             <CopyIcon className="h-3 w-3" />
             {copied ? "已复制" : "复制路径"}

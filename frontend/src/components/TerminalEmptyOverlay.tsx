@@ -25,13 +25,13 @@ export function TerminalResidualBanner({
 }: TerminalResidualBannerProps) {
   if (!visible) return null;
   return (
-    <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2.5 py-1 text-2xs text-[var(--text-secondary)]">
+    <div className="flex shrink-0 items-center justify-between gap-2 bg-[var(--bg-elevated)] px-2.5 py-1 text-2xs text-[var(--text-secondary)]">
       <span className="truncate">上轮运行输出残留</span>
       <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           onClick={onClear}
-          className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-[var(--text-primary)] hover:bg-[var(--bg-card)]"
+          className="ui-transition rounded-md bg-[var(--bg-card)] px-2 py-0.5 text-[var(--text-primary)] hover:bg-[var(--bg-chrome)]"
         >
           清屏
         </button>

@@ -20,7 +20,7 @@ export function StageModeSwitch({ mode, onChange }: StageModeSwitchProps) {
     <fieldset
       aria-label="主舞台视图模式"
       data-stage-mode-switch="true"
-      className="m-0 inline-flex shrink-0 items-center gap-0.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)]/80 p-0.5"
+      className="m-0 inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--bg-canvas)]/85 p-0.5"
     >
       {ITEMS.map((item) => {
         const active = mode === item.id;

@@ -88,7 +88,7 @@ export function LegacySlotsSection(props: LegacySlotsSectionProps) {
           data-legacy-slots-toggle="true"
           aria-expanded={expanded}
           onClick={props.onToggleExpanded}
-          className="ui-transition flex shrink-0 items-center justify-between border-y border-[var(--border-hairline)] px-3 py-1.5 text-left text-2xs font-medium text-[var(--text-muted)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]"
+          className="ui-transition mx-2 my-1 flex shrink-0 items-center justify-between rounded-lg bg-[var(--bg-chrome)]/80 px-2.5 py-1.5 text-left text-2xs font-medium text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           <span className="flex items-center gap-1.5">
             <ChevronIcon

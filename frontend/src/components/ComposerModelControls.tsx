@@ -1,6 +1,7 @@
 import type { AgentOsGoal, AgentOsPreset } from "../types/agentOs";
 import type { ProcessUsage } from "../types/agentOsPayloads";
 import { AgentBrandIcon } from "./AgentBrandIcon";
+import { BorderlessSelect } from "./BorderlessSelect";
 
 export function formatReasoningEffort(effort: string | null | undefined): string {
   if (!effort) return "High";
@@ -71,6 +72,16 @@ export function ComposerModelControls(props: {
       ? currentPreset.supported_reasoning_efforts
       : ["low", "medium", "high", "xhigh"];
 
+  const presetOptions = presets.map((p) => ({
+    value: p.preset_id,
+    label: p.model_name ?? p.label,
+    disabled: !p.available,
+  }));
+  const effortOptions = efforts.map((opt) => ({
+    value: opt,
+    label: formatReasoningEffort(opt),
+  }));
+
   return (
     <div className="inline-flex items-center gap-1.5 text-2xs text-[var(--text-secondary)]">
       <AgentBrandIcon
@@ -79,33 +90,25 @@ export function ComposerModelControls(props: {
         size={15}
       />
       {presets.length > 0 && !activeGoal ? (
-        <select
-          aria-label="选择模型预设"
+        <BorderlessSelect
+          ariaLabel="选择模型预设"
           value={props.selectedPresetId}
-          onChange={(e) => props.onSelectPreset(e.target.value)}
-          className="bg-transparent text-2xs font-medium text-[var(--text-primary)] focus:outline-none"
-        >
-          {presets.map((p) => (
-            <option key={p.preset_id} value={p.preset_id} disabled={!p.available}>
-              {p.model_name ?? p.label}
-            </option>
-          ))}
-        </select>
+          options={presetOptions}
+          onChange={props.onSelectPreset}
+          menuAlign="right"
+          className="px-1.5 py-0.5 text-2xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+        />
       ) : (
         <span className="font-medium text-[var(--text-primary)]">{model}</span>
       )}
-      <select
-        aria-label="推理强度"
+      <BorderlessSelect
+        ariaLabel="推理强度"
         value={activeGoal?.reasoning_effort ?? props.effort}
-        onChange={(e) => props.onSelectEffort(e.target.value)}
-        className="bg-transparent text-2xs text-[var(--text-muted)] hover:text-[var(--text-primary)] focus:outline-none"
-      >
-        {efforts.map((opt) => (
-          <option key={opt} value={opt}>
-            {formatReasoningEffort(opt)}
-          </option>
-        ))}
-      </select>
+        options={effortOptions}
+        onChange={props.onSelectEffort}
+        menuAlign="right"
+        className="px-1.5 py-0.5 text-2xs text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+      />
     </div>
   );
 }

@@ -63,7 +63,7 @@ export function AppearanceMenu({ theme, onResetLayout }: AppearanceMenuProps) {
         <div
           role="menu"
           data-appearance-menu="true"
-          className="absolute right-0 top-full z-50 mt-1.5 w-64 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2 shadow-2xl"
+          className="absolute right-0 top-full z-50 mt-1.5 w-64 rounded-2xl bg-[var(--bg-elevated)] p-2 [box-shadow:var(--shadow-popover)]"
         >
           <div className="px-1.5 pb-1 text-2xs font-medium text-[var(--text-muted)]">主题外观</div>
           <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--bg-canvas)]/80 p-1">
@@ -112,7 +112,7 @@ export function AppearanceMenu({ theme, onResetLayout }: AppearanceMenuProps) {
           </button>
 
           {onResetLayout && (
-            <div className="mt-1.5 border-t border-[var(--border-hairline)] pt-1.5">
+            <div className="mt-2 pt-1">
               <button
                 type="button"
                 role="menuitem"

@@ -93,7 +93,7 @@ function InspectorAddMenu({
         <div
           role="menu"
           data-inspector-add-menu="true"
-          className="absolute right-0 top-7 z-30 min-w-32 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1 shadow-xl"
+          className="absolute right-0 top-7 z-30 min-w-32 rounded-xl bg-[var(--bg-elevated)] p-1 [box-shadow:var(--shadow-popover)]"
         >
           {closedTabs.map((tab) => (
             <button

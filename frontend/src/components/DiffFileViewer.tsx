@@ -60,10 +60,10 @@ function DiffLineRow({
       style={visual.bg ? { backgroundColor: visual.bg } : undefined}
       className={`group flex items-center whitespace-pre ${visual.cls}`}
     >
-      <span className="w-10 shrink-0 select-none border-r border-[var(--border-hairline)] pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
+      <span className="w-10 shrink-0 select-none pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
         {line.oldLine ?? ""}
       </span>
-      <span className="w-10 shrink-0 select-none border-r border-[var(--border-hairline)] pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
+      <span className="w-10 shrink-0 select-none pr-2 text-right text-2xs text-[var(--text-muted)] tabular-nums">
         {line.newLine ?? ""}
       </span>
       <span className="w-4 shrink-0 select-none text-center">{LINE_PREFIX[line.kind]}</span>
@@ -74,7 +74,7 @@ function DiffLineRow({
           aria-label={`发送 ${filePath}${lineLabel} 到终端`}
           title="发送该行到聚焦终端"
           onClick={() => onSendLineToTerminal(filePath, lineNo, line.kind, line.content)}
-          className="sticky right-2 ml-auto shrink-0 rounded border border-[var(--border-subtle)] bg-[var(--bg-chrome)] p-0.5 text-[var(--text-muted)] opacity-0 shadow-sm transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+          className="sticky right-2 ml-auto shrink-0 rounded-md bg-[var(--bg-chrome)] p-0.5 text-[var(--text-muted)] opacity-0 shadow-sm transition hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] focus-visible:opacity-100 group-hover:opacity-100"
         >
           <TerminalIcon className="h-2.5 w-2.5" />
         </button>
@@ -105,11 +105,8 @@ function SingleDiffCard({
   };
 
   return (
-    <div
-      id={fileAnchorId(file.id)}
-      className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)]"
-    >
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5">
+    <div id={fileAnchorId(file.id)} className="overflow-hidden rounded-xl bg-[var(--bg-card)]">
+      <div className="flex items-center justify-between gap-2 bg-[var(--bg-chrome)] px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
@@ -157,7 +154,7 @@ function SingleDiffCard({
             <div className="w-max min-w-full">
               {file.hunks.map((hunk) => (
                 <div key={hunk.id}>
-                  <div className="border-y border-[var(--border-hairline)] bg-[var(--bg-elevated)] py-1 pl-24 pr-3 text-2xs text-[var(--state-running)]">
+                  <div className="bg-[var(--bg-elevated)] py-1 pl-24 pr-3 text-2xs text-[var(--state-running)]">
                     {hunk.header}
                   </div>
                   {hunk.lines.map((line) => (

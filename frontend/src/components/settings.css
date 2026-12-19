@@ -1,5 +1,5 @@
 .settings-page {
-  --text-muted: #9a938c;
+  --text-muted: #a69f97;
   --ok-ink: #6ee7b7;
   --info-ink: #7dd3fc;
   --warning-ink: #fcd34d;
@@ -13,7 +13,7 @@
   font-variant-numeric: tabular-nums;
 }
 [data-theme="light"] .settings-page {
-  --text-muted: #57524c;
+  --text-muted: #5c564f;
   --ok-ink: #047857;
   --info-ink: #0369a1;
   --warning-ink: #92400e;
@@ -25,7 +25,7 @@
   width: 210px;
   flex-shrink: 0;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   padding: 16px 10px 10px 8px;
   overflow: auto;
 }
@@ -33,8 +33,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px;
-  border-radius: 7px;
+  padding: 8px 11px;
+  border-radius: 10px;
   text-align: left;
   color: var(--text-secondary);
 }
@@ -42,10 +42,10 @@
   flex: 1;
   min-width: 0;
   overflow: auto;
-  border: 1px solid var(--border-hairline);
-  border-radius: 10px;
+  border: none;
+  border-radius: 14px;
   background: var(--bg-canvas);
-  padding: 18px clamp(12px, 3vw, 28px) 24px;
+  padding: 20px clamp(14px, 3vw, 32px) 28px;
   overflow-wrap: anywhere;
 }
 .settings-page p,
@@ -64,18 +64,23 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--border-hairline);
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 10px;
+}
+.setting-row {
+  margin-top: 4px;
+  background: var(--bg-card);
 }
 .settings-head {
   align-items: flex-start;
-  padding: 0 0 12px;
+  padding: 0 2px 14px;
 }
 .settings-stage h2 {
-  margin-top: 12px;
+  margin-top: 16px;
   font-weight: 600;
-  padding-bottom: 6px;
+  padding: 6px 2px;
+  color: var(--text-secondary);
 }
 .settings-stage h1:focus {
   outline: none;
@@ -96,15 +101,18 @@
 .settings-stage :is(button, input, select),
 .settings-page kbd,
 .segments {
-  padding: 4px 9px;
-  min-height: 28px;
+  padding: 5px 10px;
+  min-height: 29px;
   min-width: 0;
   max-width: 100%;
-  border-radius: 7px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-card);
+  border-radius: 9px;
+  border: none;
+  background: var(--bg-elevated);
   color: var(--text-primary);
   font-size: 12px;
+}
+.settings-stage input {
+  background: var(--bg-chrome);
 }
 .settings-stage input::placeholder {
   color: var(--text-muted);
@@ -117,6 +125,7 @@
 .settings-page kbd {
   min-height: 0;
   padding: 2px 6px;
+  border-radius: 6px;
 }
 .settings-stage button {
   white-space: nowrap;
@@ -138,16 +147,16 @@
 }
 .settings-stage .segments {
   gap: 2px;
-  padding: 2px;
+  padding: 3px;
   background: var(--bg-chrome);
-  border-color: var(--border-hairline);
   flex-shrink: 0;
 }
 .settings-stage .segments button {
   background: transparent;
   border: none;
   min-height: 23px;
-  padding: 2px 8px;
+  padding: 2px 9px;
+  border-radius: 7px;
   color: var(--text-muted);
 }
 .settings-nav button:is([aria-current], :hover),
@@ -180,7 +189,7 @@
   transform: translateX(16px);
 }
 .settings-stage .badge {
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   color: var(--text-secondary);
   background: var(--bg-elevated);
@@ -193,7 +202,7 @@
 }
 .settings-stage .badge.info {
   color: var(--info-ink);
-  background: color-mix(in srgb, var(--info-ink) 6%, var(--bg-card));
+  background: color-mix(in srgb, var(--info-ink) 10%, var(--bg-card));
 }
 .settings-page .warning,
 .settings-stage p.warning,

@@ -71,10 +71,10 @@ function TreeNodeRow(opts: {
         onClick={() =>
           entry.is_dir ? props.onToggleDir(entry.rel_path) : props.onSelectFile(entry.rel_path)
         }
-        className={`flex w-full items-center gap-1.5 rounded-md border py-1 pr-2 text-left text-2xs transition ${
+        className={`flex w-full items-center gap-1.5 rounded-lg py-1 pr-2 text-left text-2xs transition ${
           selected
-            ? "border-[var(--state-running)] bg-[var(--bg-elevated)]"
-            : "border-transparent hover:bg-[var(--bg-elevated)]"
+            ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+            : "hover:bg-[var(--bg-elevated)]/70"
         } ${tone}`}
       >
         <EntryGlyph isDir={entry.is_dir} expanded={expanded} isSensitive={entry.is_sensitive} />
@@ -119,26 +119,22 @@ function TreeBranch(opts: {
 export function WorkspaceFileTree(props: WorkspaceFileTreeProps) {
   const [filter, setFilter] = useState("");
   const rootEntries = props.entriesByDir[""] ?? [];
-  const borderCls = props.compact
-    ? "max-h-44 w-full border-b border-[var(--border-hairline)]"
-    : props.hasExternalSash
-      ? ""
-      : "border-r border-[var(--border-hairline)]";
+  const layoutCls = props.compact ? "max-h-44 w-full" : "";
 
   return (
     <aside
       data-workspace-file-tree="true"
       style={props.compact ? undefined : { width: `${props.width ?? 208}px` }}
-      className={`flex shrink-0 flex-col bg-[var(--bg-sidebar)] ${borderCls}`}
+      className={`flex shrink-0 flex-col bg-[var(--bg-sidebar)] ${layoutCls}`}
     >
-      <div className="border-b border-[var(--border-hairline)] p-2">
+      <div className="p-2">
         <input
           type="search"
           aria-label="筛选工作区文件"
           placeholder="筛选文件名..."
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-2xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          className="w-full rounded-lg bg-[var(--bg-canvas)] px-2.5 py-1 text-2xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
         />
       </div>
 

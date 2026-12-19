@@ -9,26 +9,24 @@
   min-width: 0;
   flex: 1;
   overflow: auto;
-  padding: 18px clamp(12px, 3vw, 28px) 24px;
+  padding: 20px clamp(14px, 3vw, 32px) 28px;
 }
 .secondary-stage .settings-head {
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
 .secondary-drawer {
-  width: min(100%, 332px);
-  padding: 14px;
-  border-left: 1px solid var(--border-hairline);
+  width: min(100%, 336px);
+  padding: 16px;
   background: var(--bg-card);
   overflow: auto;
   font-size: 12px;
 }
 .secondary-drawer pre {
   margin-top: 12px;
-  padding: 10px;
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-canvas);
-  border-radius: 8px;
+  padding: 12px;
+  background: var(--bg-chrome);
+  border-radius: 10px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--text-secondary);
@@ -43,17 +41,27 @@
 }
 .secondary-table {
   overflow-x: auto;
+  border-radius: 12px;
+  background: var(--bg-card);
+  padding: 4px 6px;
 }
 .secondary-table table {
   width: 100%;
   text-align: left;
   font-size: 12px;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0 3px;
 }
 .secondary-table :is(td, th) {
-  padding: 8px 6px;
-  border-bottom: 1px solid var(--border-hairline);
+  padding: 8px 8px;
   overflow-wrap: anywhere;
+}
+.secondary-table tbody tr {
+  border-radius: 8px;
+  transition: background-color 140ms ease;
+}
+.secondary-table tbody tr:hover {
+  background: var(--bg-chrome);
 }
 .secondary-table th {
   font-weight: 500;
@@ -81,14 +89,13 @@
 .secondary-stage .summary-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-block: 1px solid var(--border-hairline);
+  gap: 8px;
   margin-block: 14px;
 }
 .summary-strip > div {
-  padding: 10px 12px;
-}
-.summary-strip > div + div {
-  border-left: 1px solid var(--border-hairline);
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-card);
 }
 .secondary-stage .settings-head > div:first-child {
   flex: 1 1 300px;
@@ -137,6 +144,7 @@
   .secondary-drawer {
     position: absolute;
     inset: 0 0 0 auto;
+    box-shadow: var(--shadow-popover);
   }
   .secondary-stage .summary-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));

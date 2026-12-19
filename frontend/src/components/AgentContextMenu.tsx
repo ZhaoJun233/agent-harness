@@ -67,9 +67,9 @@ export function AgentContextMenu(props: AgentContextMenuProps) {
       ref={menuRef}
       role="menu"
       style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
-      className="fixed z-50 w-48 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl"
+      className="fixed z-50 w-48 rounded-2xl bg-[var(--bg-elevated)] p-1.5 [box-shadow:var(--shadow-popover)]"
     >
-      <div className="mb-1 truncate border-b border-[var(--border-hairline)] px-2.5 py-1 text-3xs font-semibold text-[var(--text-muted)]">
+      <div className="mb-1 truncate px-2.5 py-1 text-3xs font-semibold text-[var(--text-muted)]">
         {displayName} · {slot.agent_id}
       </div>
       <button
@@ -131,7 +131,7 @@ export function AgentContextMenu(props: AgentContextMenuProps) {
       >
         审查 Diff / 日志
       </button>
-      <div className="my-1 border-t border-[var(--border-hairline)]" />
+      <div className="my-1" />
       {busy ? (
         <button
           type="button"

@@ -15,6 +15,7 @@ import { LockbayIcon } from "./LockbayIcon";
 import { RunControlGroup } from "./RunControlGroup";
 import { StageModeSwitch } from "./StageModeSwitch";
 import { StatusDot } from "./StatusDot";
+import { WindowControls } from "./WindowControls";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 
 interface ToolbarProps {
@@ -78,8 +79,11 @@ export function Toolbar(props: ToolbarProps) {
     (props.stageMode !== "chat" && (props.legacySlotsExpanded ?? true));
 
   return (
-    <div className="shrink-0 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)]">
-      <header className="flex flex-nowrap items-center justify-between gap-2 overflow-visible px-2.5 py-1.5">
+    <div className="shrink-0 bg-[var(--bg-chrome)]">
+      <header
+        data-tauri-drag-region=""
+        className="flex flex-nowrap items-center justify-between gap-2 overflow-visible px-2.5 py-1.5 select-none"
+      >
         <div className="flex min-w-0 shrink-0 items-center gap-2">
           <LockbayIcon size={22} resolvedTheme={theme.resolvedTheme} />
           <WorkspaceSwitcher
@@ -93,7 +97,10 @@ export function Toolbar(props: ToolbarProps) {
           />
         </div>
 
-        <div className="flex min-w-0 flex-1 items-center justify-center gap-2.5">
+        <div
+          data-tauri-drag-region=""
+          className="flex min-w-0 flex-1 items-center justify-center gap-2.5"
+        >
           {props.stageMode && props.onSelectStageMode && (
             <StageModeSwitch mode={props.stageMode} onChange={props.onSelectStageMode} />
           )}
@@ -105,7 +112,7 @@ export function Toolbar(props: ToolbarProps) {
                 type="button"
                 data-legacy-run-controls-toggle="true"
                 onClick={props.onToggleLegacyControls}
-                className="ui-transition rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-2xs text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                className="ui-transition rounded-lg bg-[var(--bg-canvas)]/75 px-2.5 py-0.5 text-2xs text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
               >
                 旧版槽位控制
               </button>
@@ -138,7 +145,7 @@ export function Toolbar(props: ToolbarProps) {
         <div className="flex shrink-0 items-center gap-1.5">
           <fieldset
             aria-label="主工作区面板开关"
-            className="m-0 flex items-center gap-0.5 rounded-md bg-[var(--bg-canvas)]/75 p-0.5"
+            className="m-0 flex items-center gap-0.5 rounded-lg bg-[var(--bg-canvas)]/75 p-0.5"
           >
             <button
               type="button"
@@ -146,7 +153,7 @@ export function Toolbar(props: ToolbarProps) {
               title="切换左侧栏 (Ctrl+B)"
               aria-pressed={props.sidebarOpen}
               onClick={props.onToggleSidebar}
-              className={`ui-transition rounded p-1 ${
+              className={`ui-transition rounded-md p-1 ${
                 props.sidebarOpen
                   ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                   : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]"
@@ -162,7 +169,7 @@ export function Toolbar(props: ToolbarProps) {
                 title="切换终端画布 (Ctrl+`)"
                 aria-pressed={props.terminalOpen ?? true}
                 onClick={props.onToggleTerminal}
-                className={`ui-transition rounded p-1 ${
+                className={`ui-transition rounded-md p-1 ${
                   (props.terminalOpen ?? true)
                     ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                     : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]"
@@ -178,7 +185,7 @@ export function Toolbar(props: ToolbarProps) {
               title="切换右侧检视面板 (Ctrl+J)"
               aria-pressed={props.rightPanelOpen}
               onClick={props.onToggleRightPanel}
-              className={`ui-transition rounded p-1 ${
+              className={`ui-transition rounded-md p-1 ${
                 props.rightPanelOpen
                   ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                   : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/60 hover:text-[var(--text-primary)]"
@@ -188,19 +195,17 @@ export function Toolbar(props: ToolbarProps) {
             </button>
           </fieldset>
 
-          <span aria-hidden="true" className="h-4 w-px bg-[var(--border-hairline)]" />
-
           <AppearanceMenu theme={theme} onResetLayout={props.onResetLayout} />
-
-          <span aria-hidden="true" className="h-4 w-px bg-[var(--border-hairline)]" />
 
           <div
             title={`事件通道：${wsBadge.label}`}
-            className="flex items-center gap-1.5 pl-0.5 text-2xs text-[var(--text-secondary)]"
+            className="flex items-center gap-1.5 pl-1 text-2xs text-[var(--text-secondary)]"
           >
             <StatusDot tone={wsBadge.tone} pulse={wsBadge.pulse} label={wsBadge.label} />
             <span className="hidden xl:inline">{wsBadge.label}</span>
           </div>
+
+          <WindowControls />
         </div>
       </header>
 

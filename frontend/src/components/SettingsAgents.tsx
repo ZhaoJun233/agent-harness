@@ -3,6 +3,7 @@ import { useSettingsDetails } from "../hooks/useSettingsDetails";
 import type { AgentOsPreset } from "../types/agentOs";
 import { OfficialPreset, ReasoningEffort } from "../types/settingsDefaults";
 import { AgentBrandIcon } from "./AgentBrandIcon";
+import { BorderlessSelect } from "./BorderlessSelect";
 import { PolicyBaseline } from "./SettingsSecurity";
 
 const labels = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
@@ -45,22 +46,23 @@ function AgentRow({
           placeholder={preset.model_name ?? "使用预设默认"}
           onChange={(e) => update({ model_name: e.target.value || null })}
         />
-        <select
-          aria-label={`${preset.label} 默认推理强度`}
+        <BorderlessSelect
+          ariaLabel={`${preset.label} 默认推理强度`}
           value={current.reasoning_effort ?? ""}
-          onChange={(e) =>
+          menuAlign="right"
+          options={[
+            { value: "", label: `默认 (${preset.reasoning_effort ?? "—"})` },
+            ...preset.supported_reasoning_efforts
+              .filter((value) => ReasoningEffort.safeParse(value).success)
+              .map((value) => ({ value, label: value })),
+          ]}
+          onChange={(next) =>
             update({
-              reasoning_effort: e.target.value ? ReasoningEffort.parse(e.target.value) : null,
+              reasoning_effort: next ? ReasoningEffort.parse(next) : null,
             })
           }
-        >
-          <option value="">默认 ({preset.reasoning_effort ?? "—"})</option>
-          {preset.supported_reasoning_efforts
-            .filter((value) => ReasoningEffort.safeParse(value).success)
-            .map((value) => (
-              <option key={value}>{value}</option>
-            ))}
-        </select>
+          className="bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+        />
       </div>
     </div>
   );

@@ -38,7 +38,7 @@ function AgentExpandedDetail(opts: {
   const running = isSlotBusy(slot);
 
   return (
-    <div className="space-y-1.5 border-t border-[var(--border-hairline)] px-2.5 py-2 text-2xs">
+    <div className="space-y-1.5 rounded-b-lg bg-[var(--bg-chrome)]/60 px-2.5 py-2 text-2xs">
       <div className="flex items-center justify-between gap-2 text-[var(--text-secondary)]">
         <span className="truncate font-mono">
           {slot.worktree_id ? `隔离区 ${slot.worktree_id}` : "主工作区直连"}
@@ -54,7 +54,7 @@ function AgentExpandedDetail(opts: {
         <button
           type="button"
           onClick={() => props.onBrowseFiles(slot)}
-          className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]"
+          className="ui-transition rounded-md bg-[var(--bg-card)] px-2 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           文件
         </button>
@@ -62,7 +62,7 @@ function AgentExpandedDetail(opts: {
           <button
             type="button"
             onClick={() => props.onInspectDiff(slot)}
-            className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-card)] hover:text-[var(--text-primary)]"
+            className="ui-transition rounded-md bg-[var(--bg-card)] px-2 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >
             Diff
           </button>
@@ -72,7 +72,7 @@ function AgentExpandedDetail(opts: {
             type="button"
             disabled={props.busy}
             onClick={() => props.onKill(slot.agent_id)}
-            className="ml-auto rounded border border-rose-500/40 bg-[var(--cta-danger-bg)] px-1.5 py-0.5 text-3xs font-medium text-[var(--state-danger)] disabled:opacity-45"
+            className="ml-auto rounded-md bg-[var(--cta-danger-bg)] px-2 py-0.5 text-3xs font-medium text-[var(--state-danger)] disabled:opacity-45"
           >
             强杀
           </button>
@@ -81,7 +81,7 @@ function AgentExpandedDetail(opts: {
             type="button"
             disabled={props.busy || !props.canStart}
             onClick={() => props.onStart(slot.agent_id)}
-            className="ml-auto rounded border border-[var(--border-subtle)] px-1.5 py-0.5 text-3xs text-[var(--text-primary)] hover:bg-[var(--bg-card)] disabled:opacity-45"
+            className="ui-transition ml-auto rounded-md bg-[var(--bg-card)] px-2 py-0.5 text-3xs text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-45"
           >
             启动
           </button>
@@ -99,10 +99,10 @@ export function AgentTreeRow(props: AgentTreeRowProps) {
 
   return (
     <div
-      className={`rounded-lg border transition ${
+      className={`ui-transition rounded-lg ${
         focused
-          ? "border-[var(--state-running)] bg-[var(--bg-elevated)]"
-          : "border-transparent hover:bg-[var(--bg-elevated)]/70"
+          ? "bg-[var(--bg-elevated)] ring-1 ring-[var(--state-running)]/55"
+          : "hover:bg-[var(--bg-elevated)]/70"
       }`}
     >
       <div

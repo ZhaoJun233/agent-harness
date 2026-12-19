@@ -137,12 +137,20 @@ function findButton(text: string, parent: ParentNode = host) {
   if (!el) throw new Error(`Missing button: ${text}`);
   return el;
 }
-function selectPaneCount(count: number) {
-  const select = host.querySelector<HTMLSelectElement>('select[aria-label="并发槽位数"]');
-  if (!select) throw new Error("Missing pane-count select");
-  return act(async () => {
-    select.value = String(count);
-    select.dispatchEvent(new Event("change", { bubbles: true }));
+async function selectPaneCount(count: number) {
+  const trigger = host.querySelector<HTMLButtonElement>(
+    '[data-borderless-select="true"][aria-label="并发槽位数"]',
+  );
+  if (!trigger) throw new Error("Missing pane-count select");
+  await act(async () => {
+    trigger.click();
+  });
+  const option = document.body.querySelector<HTMLButtonElement>(
+    `[role="listbox"][aria-label="并发槽位数"] [role="option"][data-option-value="${count}"]`,
+  );
+  if (!option) throw new Error(`Missing pane-count option ${count}`);
+  await act(async () => {
+    option.click();
   });
 }
 
@@ -457,7 +465,9 @@ it.each([true, false])(
     }
     expect(visible()).toEqual([accepted ? "agent-4" : "agent-1"]);
     expect(
-      host.querySelector<HTMLSelectElement>('select[aria-label="切换文件预览源"]')?.value,
+      host.querySelector<HTMLButtonElement>(
+        '[data-borderless-select="true"][aria-label="切换文件预览源"]',
+      )?.dataset.value,
     ).toBe(accepted ? "agent-4" : "");
   },
 );

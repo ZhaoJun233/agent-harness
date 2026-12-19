@@ -36,9 +36,7 @@ function CollapsedDiffStrip({
   return (
     <div
       className={`flex shrink-0 items-center justify-center bg-[var(--bg-sidebar)] ${
-        compact
-          ? "border-b border-[var(--border-hairline)] px-2 py-1"
-          : "w-7 flex-col border-r border-[var(--border-hairline)] pt-2"
+        compact ? "px-2 py-1" : "w-7 flex-col pt-2"
       }`}
     >
       <button

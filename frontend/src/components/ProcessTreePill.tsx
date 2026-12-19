@@ -28,15 +28,12 @@ export function ProcessTreePill(props: ProcessTreePillProps) {
   ).length;
 
   return (
-    <div
-      data-process-tree-pill="true"
-      className="mb-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)]/90 text-xs"
-    >
+    <div data-process-tree-pill="true" className="mb-2 rounded-xl bg-[var(--bg-card)] text-xs">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
-        className="ui-transition flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-[var(--bg-elevated)]/50"
+        className="ui-transition flex w-full items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-left hover:bg-[var(--bg-elevated)]/55"
       >
         <span className="flex items-center gap-2 text-2xs font-medium text-[var(--text-secondary)]">
           <StatusDot
@@ -60,7 +57,7 @@ export function ProcessTreePill(props: ProcessTreePillProps) {
       </button>
 
       {expanded && (
-        <ul className="max-h-52 space-y-0.5 overflow-y-auto border-t border-[var(--border-hairline)] p-1.5">
+        <ul className="max-h-52 space-y-0.5 overflow-y-auto px-1.5 pb-1.5 pt-0.5">
           {props.processes.map((proc) => (
             <ProcessTreeRow
               key={proc.process_id}

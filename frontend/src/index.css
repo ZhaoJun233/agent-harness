@@ -6,7 +6,7 @@
 }
 
 @utility ui-transition {
-  transition-property: background-color, border-color, color, opacity;
+  transition-property: background-color, border-color, color, opacity, box-shadow, transform;
   transition-duration: var(--dur-ui);
   transition-timing-function: var(--ease-snappy);
 }
@@ -16,38 +16,41 @@
   --dur-ui: 160ms;
 }
 
+/* D9 Borderless Tonal Surface Hierarchy (5 tiers: canvas / sidebar / chrome / card / elevated) */
 :root,
 [data-theme="dark"] {
-  --bg-canvas: #0c0a09;
-  --bg-sidebar: #11100f;
-  --bg-chrome: #141210;
-  --bg-card: #181614;
-  --bg-elevated: #23201d;
+  --bg-canvas: #141210;
+  --bg-sidebar: #191714;
+  --bg-chrome: #1c1a17;
+  --bg-card: #23201c;
+  --bg-elevated: #2c2824;
   --bg-terminal: #090807;
-  --border-hairline: #272320;
-  --border-subtle: #38332e;
-  --text-primary: #fafaf9;
-  --text-secondary: #b5afa9;
-  --text-muted: #9a938c;
-  --cta-primary-bg: #fafaf9;
-  --cta-primary-fg: #0c0a09;
-  --state-running: #38bdf8;
+  --border-hairline: #282420;
+  --border-subtle: #38332d;
+  --text-primary: #f5f3ef;
+  --text-secondary: #c4beb6;
+  --text-muted: #a69f97;
+  --cta-primary-bg: #f5f3ef;
+  --cta-primary-fg: #141210;
+  --state-running: #56bdf4;
   --state-completed: #34d399;
   --state-warning: #f59e0b;
   --state-verifying: #818cf8;
   --state-danger: #fca5a5;
-  --cta-danger-bg: #2e1414;
+  --cta-danger-bg: #321818;
   --diff-add-bg: rgba(52, 211, 153, 0.12);
   --diff-del-bg: rgba(239, 68, 68, 0.12);
-  --overlay-scrim: rgba(0, 0, 0, 0.72);
-  --scrollbar-thumb: #38332e;
-  --scrollbar-track: #11100f;
-  --selection-bg: rgba(56, 189, 248, 0.28);
-  --selection-fg: #fafaf9;
+  --overlay-scrim: rgba(10, 9, 8, 0.68);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.58), 0 4px 16px rgba(0, 0, 0, 0.34);
+  --scrollbar-thumb: #3a352f;
+  --scrollbar-track: transparent;
+  --selection-bg: rgba(86, 189, 244, 0.28);
+  --selection-fg: #f5f3ef;
   --syntax-keyword: #c084fc;
   --syntax-string: #86efac;
   --syntax-number: #fdba74;
-  --syntax-comment: #8a837c;
+  --syntax-comment: #8e8780;
   --syntax-type: #7dd3fc;
   --syntax-func: #93c5fd;
   --syntax-operator: #cbd5e1;
@@ -56,32 +59,34 @@
 }
 
 [data-theme="light"] {
-  --bg-canvas: #faf9f7;
-  --bg-sidebar: #f3f2ef;
-  --bg-chrome: #f6f5f2;
+  --bg-canvas: #faf9f6;
+  --bg-sidebar: #f2f0ec;
+  --bg-chrome: #f5f3ef;
   --bg-card: #ffffff;
-  --bg-elevated: #eae8e3;
-  --bg-terminal: #ffffff;
-  --border-hairline: #e4e1dc;
-  --border-subtle: #cfc9c0;
-  --text-primary: #1c1917;
-  --text-secondary: #524d48;
-  --text-muted: #6b655e;
-  --cta-primary-bg: #1c1917;
-  --cta-primary-fg: #faf9f7;
-  --state-running: #0284c7;
-  --state-completed: #059669;
-  --state-warning: #d97706;
+  --bg-elevated: #e7e4de;
+  --bg-terminal: #fcfbf9;
+  --border-hairline: #e5e1da;
+  --border-subtle: #d3cec6;
+  --text-primary: #1c1a17;
+  --text-secondary: #4b4640;
+  --text-muted: #5c564f;
+  --cta-primary-bg: #1c1a17;
+  --cta-primary-fg: #faf9f6;
+  --state-running: #035f94;
+  --state-completed: #046c4e;
+  --state-warning: #924c00;
   --state-verifying: #4f46e5;
   --state-danger: #b21b1b;
   --cta-danger-bg: #fef2f2;
   --diff-add-bg: rgba(5, 150, 105, 0.1);
   --diff-del-bg: rgba(220, 38, 38, 0.1);
-  --overlay-scrim: rgba(28, 25, 23, 0.36);
-  --scrollbar-thumb: #cfc9c0;
-  --scrollbar-track: #f3f2ef;
+  --overlay-scrim: rgba(28, 25, 23, 0.32);
+  --shadow-popover: 0 12px 30px rgba(24, 21, 18, 0.12), 0 2px 6px rgba(24, 21, 18, 0.06);
+  --shadow-modal: 0 24px 56px rgba(24, 21, 18, 0.16), 0 4px 12px rgba(24, 21, 18, 0.08);
+  --scrollbar-thumb: #d3cec6;
+  --scrollbar-track: transparent;
   --selection-bg: rgba(2, 132, 199, 0.22);
-  --selection-fg: #1c1917;
+  --selection-fg: #1c1a17;
   --syntax-keyword: #7e22ce;
   --syntax-string: #15803d;
   --syntax-number: #c2410c;
@@ -117,6 +122,16 @@
     outline: 2px solid var(--state-running);
     outline-offset: 1px;
   }
+}
+
+@keyframes lockbay-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.lockbay-spinner {
+  animation: lockbay-spin 0.9s linear infinite;
 }
 
 :root[data-resizing="col"],

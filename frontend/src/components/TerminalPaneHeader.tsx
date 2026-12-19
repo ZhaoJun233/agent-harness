@@ -125,8 +125,8 @@ export function TerminalPaneHeader(props: TerminalPaneHeaderProps) {
 
   return (
     <div
-      className={`ui-transition @container flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 overflow-hidden border-b border-[var(--border-hairline)] px-2.5 py-1.5 ${
-        isFocused ? "bg-[var(--bg-elevated)]/70" : "bg-[var(--bg-chrome)]"
+      className={`ui-transition @container flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 overflow-hidden px-2.5 py-1.5 ${
+        isFocused ? "bg-[var(--bg-elevated)]/75" : "bg-[var(--bg-chrome)]"
       }`}
     >
       <div className="flex min-w-[8rem] flex-1 items-center gap-1.5 overflow-hidden">

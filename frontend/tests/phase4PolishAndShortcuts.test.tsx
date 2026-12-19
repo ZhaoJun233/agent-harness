@@ -315,14 +315,15 @@ describe("phase4PolishAndShortcuts", () => {
     expect(buttonTexts).not.toContain("1屏");
     expect(buttonTexts).not.toContain("4屏");
 
-    const select = container.querySelector<HTMLSelectElement>('select[aria-label="并发槽位数"]');
+    const select = container.querySelector<HTMLButtonElement>(
+      '[data-borderless-select="true"][aria-label="并发槽位数"]',
+    );
     expect(select).not.toBeNull();
-    await act(async () => {
-      if (select) {
-        select.value = "3";
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-    });
+    await act(async () => select?.click());
+    const opt3 = document.body.querySelector<HTMLButtonElement>(
+      '[role="option"][data-option-value="3"]',
+    );
+    await act(async () => opt3?.click());
     expect(onPaneCountChange).toHaveBeenCalledWith(3);
     expect(container.querySelector('button[aria-label="外观与布局"]')).not.toBeNull();
     expect(container.querySelector('button[aria-label="切换终端画布 (Ctrl+`)"]')).not.toBeNull();
@@ -419,7 +420,9 @@ describe("phase4PolishAndShortcuts", () => {
 
     const editorBar = container.querySelector('[data-editor-toolbar="true"]');
     expect(editorBar?.querySelector('[data-testid="toggle-file-tree"]')).not.toBeNull();
-    expect(editorBar?.querySelector('select[aria-label="切换文件预览源"]')).not.toBeNull();
+    expect(
+      editorBar?.querySelector('[data-borderless-select="true"][aria-label="切换文件预览源"]'),
+    ).not.toBeNull();
     expect(editorBar?.textContent).toContain("src/index.ts");
     expect(editorBar?.textContent).toContain("保存 (Ctrl+S)");
   });
@@ -523,7 +526,7 @@ describe("phase4PolishAndShortcuts", () => {
     ) as {
       readonly app: { readonly windows: ReadonlyArray<{ readonly backgroundColor?: string }> };
     };
-    expect(tauriConf.app.windows[0]?.backgroundColor).toBe("#0c0a09");
+    expect(tauriConf.app.windows[0]?.backgroundColor).toBe("#141210");
 
     const css = readFileSync(resolve(process.cwd(), "src", "index.css"), "utf8");
     expect(css).toContain("--dur-ui: 160ms;");

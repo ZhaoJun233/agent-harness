@@ -107,20 +107,20 @@ export function WorkspacePickerModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
       style={{ backgroundColor: "var(--overlay-scrim)" }}
     >
-      <div className="flex max-h-[82vh] w-full max-w-2xl flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
+      <div className="flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-[var(--bg-card)] [box-shadow:var(--shadow-modal)]">
+        <div className="flex items-center justify-between bg-[var(--bg-chrome)] px-5 py-3.5">
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">选择工作区目录</h2>
           <button
             type="button"
             disabled={switching}
             onClick={onClose}
-            className="rounded-md px-2 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
+            className="rounded-lg px-2 py-1 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-40"
           >
             关闭
           </button>
         </div>
 
-        <div className="space-y-3 border-b border-[var(--border-hairline)] px-5 py-3">
+        <div className="space-y-3 bg-[var(--bg-chrome)]/60 px-5 py-3">
           {data && data.drives.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs text-[var(--text-secondary)]">磁盘：</span>
@@ -130,7 +130,7 @@ export function WorkspacePickerModal({
                   type="button"
                   disabled={loading || switching}
                   onClick={() => void loadPath(drive)}
-                  className="rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-xs text-[var(--text-primary)] hover:border-[var(--state-running)] disabled:opacity-40"
+                  className="ui-transition rounded-lg bg-[var(--bg-elevated)] px-2.5 py-0.5 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-card)] disabled:opacity-40"
                 >
                   {drive}
                 </button>
@@ -152,7 +152,7 @@ export function WorkspacePickerModal({
               onClick={() => {
                 if (data?.parent_path) void loadPath(data.parent_path);
               }}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40"
+              className="ui-transition rounded-lg bg-[var(--bg-elevated)] px-3 py-1.5 text-xs text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40"
             >
               上级
             </button>
@@ -165,12 +165,12 @@ export function WorkspacePickerModal({
                 setPathInput(e.target.value);
                 if (localError) setLocalError(null);
               }}
-              className="flex-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] disabled:opacity-50"
+              className="flex-1 rounded-lg bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-primary)] disabled:opacity-50"
             />
             <button
               type="submit"
               disabled={loading || switching}
-              className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40"
+              className="ui-transition rounded-lg bg-[var(--bg-elevated)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:opacity-90 disabled:opacity-40"
             >
               跳转
             </button>
@@ -208,7 +208,7 @@ export function WorkspacePickerModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--border-hairline)] px-5 py-3">
+        <div className="flex items-center justify-between bg-[var(--bg-chrome)] px-5 py-3">
           <span className="truncate text-xs text-[var(--text-secondary)]">
             {data?.current_path ?? ""}
           </span>

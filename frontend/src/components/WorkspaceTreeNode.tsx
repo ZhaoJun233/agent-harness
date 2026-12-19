@@ -189,8 +189,8 @@ export function WorkspaceTreeNode(props: WorkspaceTreeNodeProps) {
   return (
     <div
       data-workspace-node={wsId}
-      className={`rounded-lg border transition ${
-        isActive ? "border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45" : "border-transparent"
+      className={`ui-transition rounded-xl ${
+        isActive ? "bg-[var(--bg-card)]/90" : "bg-transparent"
       }`}
     >
       <WorkspaceNodeHeader

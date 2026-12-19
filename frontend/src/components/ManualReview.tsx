@@ -33,7 +33,7 @@ function ReviewDialog(props: {
       ref={dialog}
       onClose={props.close}
       aria-label="手动验证回看"
-      className="m-auto w-3/4 rounded border border-[var(--border-hairline)] bg-[var(--bg-chrome)] p-3 text-xs text-[var(--text-primary)] backdrop:bg-black/40"
+      className="m-auto w-3/4 rounded-2xl bg-[var(--bg-card)] p-4 text-xs text-[var(--text-primary)] [box-shadow:var(--shadow-modal)] backdrop:bg-black/45"
     >
       <div className="mb-2 flex items-center justify-between">
         手动验证回看 · {props.agentId} · 只读快照

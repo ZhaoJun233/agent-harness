@@ -35,7 +35,7 @@ export function GoalHeaderStrip(props: {
   return (
     <div
       data-chat-goal-header="true"
-      className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-5 py-2"
+      className="flex shrink-0 items-center justify-between gap-3 bg-[var(--bg-chrome)]/60 px-5 py-2"
     >
       <div className="flex min-w-0 items-center gap-2">
         <AgentBrandIcon presetId={rootPresetId} modelName={goal.model_name} size={15} />
@@ -94,7 +94,7 @@ export function ResumeGoalBanner(props: {
   return (
     <div
       data-goal-resume-banner="true"
-      className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-2xs"
+      className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-500/12 px-3 py-2 text-2xs"
     >
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="font-medium text-[var(--text-primary)]">
@@ -134,7 +134,7 @@ export function HistoryPaginationBar(props: {
           data-load-older-history="true"
           disabled={props.loadingHistory}
           onClick={props.onLoadOlder}
-          className="ui-transition rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-1 text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+          className="ui-transition rounded-full bg-[var(--bg-elevated)]/80 px-3 py-1 text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
         >
           {props.loadingHistory ? "正在加载更早历史…" : "加载更早历史"}
         </button>
@@ -150,7 +150,7 @@ export function HistoryPaginationBar(props: {
           data-retry-history="true"
           disabled={props.loadingHistory}
           onClick={props.onRetryHistory}
-          className="ui-transition rounded-full border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-2.5 py-0.5 text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+          className="ui-transition rounded-full bg-[var(--bg-elevated)]/80 px-2.5 py-0.5 text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
         >
           立即重试
         </button>
@@ -168,7 +168,7 @@ export function JumpToLatestBar(props: {
   return (
     <div
       data-jump-to-latest-bar="true"
-      className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 text-2xs"
+      className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-sky-500/12 px-3 py-1.5 text-2xs"
     >
       <span className="text-[var(--text-secondary)]">
         {count > 0

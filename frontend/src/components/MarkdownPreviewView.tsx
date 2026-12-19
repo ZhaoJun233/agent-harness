@@ -59,7 +59,7 @@ function renderMarkdownBlock(block: MarkdownBlock, blockKey: string) {
     return (
       <pre
         key={blockKey}
-        className="overflow-x-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-terminal)] p-2.5 font-mono text-2xs text-[var(--text-primary)]"
+        className="overflow-x-auto rounded-xl bg-[var(--bg-terminal)] p-3 font-mono text-2xs text-[var(--text-primary)]"
       >
         {block.content}
       </pre>

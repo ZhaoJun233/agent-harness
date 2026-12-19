@@ -77,7 +77,7 @@ export function InspectorHeader(opts: InspectorHeaderProps) {
   return (
     <div
       data-inspector-header="true"
-      className="@container flex min-h-9 flex-nowrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-2.5 py-1"
+      className="@container flex min-h-9 flex-nowrap items-center justify-between gap-2 bg-[var(--bg-chrome)] px-2.5 py-1.5"
     >
       <InspectorTabBar
         openTabs={opts.openTabs}

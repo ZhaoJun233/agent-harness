@@ -32,7 +32,7 @@ export function DesignCdpToggle(props: DesignCdpToggleProps) {
         <span>附带元素像素截图与深度日志 (CDP)</span>
       </label>
       {cdpStatus?.available && (
-        <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[var(--state-completed)]">
+        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[var(--state-completed)]">
           <span
             aria-hidden="true"
             className="h-1.5 w-1.5 rounded-full bg-[var(--state-completed)]"
@@ -41,7 +41,7 @@ export function DesignCdpToggle(props: DesignCdpToggleProps) {
         </span>
       )}
       {cdpStatus && !cdpStatus.available && (
-        <span className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[var(--text-muted)]">
+        <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[var(--text-muted)]">
           未检测到本机 Edge/Chrome（自动降级纯文本）
         </span>
       )}

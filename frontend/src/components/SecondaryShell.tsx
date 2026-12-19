@@ -6,11 +6,13 @@ import type { useWorkbenchControllers } from "../hooks/useWorkbenchControllers";
 import { repoDisplayName } from "../types/workspaces";
 import { AppearanceMenu } from "./AppearanceMenu";
 import { AppRail } from "./AppRail";
+import { BorderlessSelect } from "./BorderlessSelect";
 import { LockbayIcon } from "./LockbayIcon";
 import { SettingsPage } from "./SettingsPage";
 import { SkillsMcpPage } from "./SkillsMcpPage";
 import { StageModeSwitch } from "./StageModeSwitch";
 import { UsageBudgetsPage } from "./UsageBudgetsPage";
+import { WindowControls } from "./WindowControls";
 import { WorktreesAuditPage } from "./WorktreesAuditPage";
 import "./settings.css";
 import "./secondary.css";
@@ -32,50 +34,63 @@ export function SecondaryShell(props: SecondaryShellProps) {
   const workspaceId = state.activeWorkspaceId;
   const context = { baseUrl: state.apiBaseUrl, workspaceId, onPickWorkspace };
   const label = secondaryPages.find((item) => item.id === route.page)?.label ?? "设置";
+  const workspaceOptions = ctrl.workspaceSummaries.map((ws) => ({
+    value: ws.workspace_id,
+    label: `${repoDisplayName(ws.repo_root)} ${ws.branch}`,
+  }));
   return (
     <div className="settings-page" data-secondary-page={route.page} inert={inert}>
-      <header className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hairline)] px-2.5 text-xs">
+      <header
+        data-tauri-drag-region=""
+        className="flex h-10 shrink-0 items-center justify-between gap-3 bg-[var(--bg-chrome)] px-2.5 text-xs select-none"
+      >
         <div className="flex min-w-0 items-center gap-2">
           <LockbayIcon size={22} resolvedTheme={theme.resolvedTheme} />
           {ctrl.workspaceSummaries.length ? (
-            <select
-              aria-label="切换当前工作区"
-              className="min-w-0 max-w-52 truncate bg-[var(--bg-sidebar)]"
+            <BorderlessSelect
+              ariaLabel="切换当前工作区"
               value={workspaceId ?? ""}
-              onChange={(e) => onWorkspace(e.target.value)}
-            >
-              {!workspaceId && (
-                <option value="" disabled>
-                  选择工作区
-                </option>
-              )}
-              {ctrl.workspaceSummaries.map((ws) => (
-                <option key={ws.workspace_id} value={ws.workspace_id}>
-                  {repoDisplayName(ws.repo_root)} {ws.branch}
-                </option>
-              ))}
-            </select>
+              placeholder="选择工作区"
+              options={workspaceOptions}
+              onChange={(next) => {
+                if (next) onWorkspace(next);
+              }}
+              className="max-w-52 bg-[var(--bg-sidebar)] px-2.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+            />
           ) : (
-            <button type="button" onClick={onPickWorkspace}>
+            <button
+              type="button"
+              onClick={onPickWorkspace}
+              className="ui-transition rounded-lg bg-[var(--bg-sidebar)] px-2.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+            >
               打开工作区
             </button>
           )}
-          <span>/</span>
-          <span className="truncate">{label}</span>
+          <span className="text-[var(--text-muted)]">/</span>
+          <span className="truncate font-medium text-[var(--text-primary)]">{label}</span>
         </div>
-        <div className="hidden md:flex">
+        <div data-tauri-drag-region="" className="hidden md:flex">
           <StageModeSwitch onChange={route.selectStageMode} />
         </div>
-        <div className="flex shrink-0 items-center gap-3">
+        <div className="flex shrink-0 items-center gap-2">
           {route.pending && (
-            <button type="button" className="warning" onClick={route.focusApproval}>
+            <button
+              type="button"
+              className="warning ui-transition rounded-lg px-2 py-1 hover:bg-[var(--bg-elevated)]"
+              onClick={route.focusApproval}
+            >
               待审批 / 提问 <kbd>Alt+A</kbd>
             </button>
           )}
-          <button type="button" onClick={route.back}>
+          <button
+            type="button"
+            className="ui-transition rounded-lg px-2 py-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            onClick={route.back}
+          >
             ← 返回工作台 <kbd>Esc</kbd>
           </button>
           <AppearanceMenu theme={theme} />
+          <WindowControls />
         </div>
       </header>
       <div className="relative flex min-h-0 flex-1 pb-1.5 pr-1.5">

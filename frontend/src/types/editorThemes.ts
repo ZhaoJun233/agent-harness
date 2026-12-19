@@ -35,7 +35,7 @@ export function createLockbayEditorTheme(): Extension {
     ".cm-gutters": {
       backgroundColor: "var(--bg-chrome)",
       color: "var(--text-muted)",
-      borderRight: "1px solid var(--border-hairline)",
+      borderRight: "none",
       minWidth: "2.5rem",
     },
     ".cm-activeLineGutter": {
@@ -45,13 +45,13 @@ export function createLockbayEditorTheme(): Extension {
     ".cm-panels": {
       backgroundColor: "var(--bg-chrome)",
       color: "var(--text-primary)",
-      borderColor: "var(--border-hairline)",
+      borderColor: "transparent",
     },
     ".cm-panels.cm-panels-top": {
-      borderBottom: "1px solid var(--border-hairline)",
+      borderBottom: "none",
     },
     ".cm-panels.cm-panels-bottom": {
-      borderTop: "1px solid var(--border-hairline)",
+      borderTop: "none",
     },
     ".cm-searchMatch": {
       backgroundColor: "color-mix(in srgb, var(--state-warning) 28%, transparent)",
@@ -63,20 +63,21 @@ export function createLockbayEditorTheme(): Extension {
     ".cm-textfield": {
       backgroundColor: "var(--bg-canvas)",
       color: "var(--text-primary)",
-      border: "1px solid var(--border-subtle)",
-      borderRadius: "4px",
+      border: "none",
+      borderRadius: "6px",
     },
     ".cm-button": {
       backgroundImage: "none",
       backgroundColor: "var(--bg-elevated)",
       color: "var(--text-primary)",
-      border: "1px solid var(--border-subtle)",
-      borderRadius: "4px",
+      border: "none",
+      borderRadius: "6px",
     },
     ".cm-foldPlaceholder": {
       backgroundColor: "var(--bg-elevated)",
       color: "var(--text-secondary)",
-      border: "1px solid var(--border-subtle)",
+      border: "none",
+      borderRadius: "4px",
     },
   });
 }

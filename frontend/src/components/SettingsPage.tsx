@@ -109,7 +109,7 @@ export function SettingsPage({
             <span>{entry[1]}</span>
           </button>
         ))}
-        <p className="mt-auto border-t border-[var(--border-hairline)] px-2 pt-3 text-xs">
+        <p className="mt-auto px-2 pt-3 text-xs text-[var(--text-muted)]">
           {settings.dirty ? "默认值尚未保存" : "本机偏好"}
         </p>
       </nav>

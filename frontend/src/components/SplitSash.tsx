@@ -48,7 +48,7 @@ export function SplitSash(props: SplitSashProps) {
         onPointerDown={props.onPointerDown}
         onDoubleClick={props.onDoubleClick}
         onKeyDown={props.onKeyDown}
-        className={`relative m-0 border-0 bg-[var(--border-hairline)] focus-visible:outline-none after:absolute after:content-[''] ${hitCls}`}
+        className={`relative m-0 border-0 bg-transparent focus-visible:outline-none after:absolute after:content-[''] ${hitCls}`}
       />
       <span
         aria-hidden="true"
@@ -57,7 +57,7 @@ export function SplitSash(props: SplitSashProps) {
       {props.dragging && props.badgeText && (
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute z-30 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-2xs whitespace-nowrap text-[var(--text-primary)] shadow-sm tabular-nums ${badgePosCls}`}
+          className={`pointer-events-none absolute z-30 rounded-lg bg-[var(--bg-elevated)] px-2 py-0.5 font-mono text-2xs whitespace-nowrap text-[var(--text-primary)] [box-shadow:var(--shadow-popover)] tabular-nums ${badgePosCls}`}
         >
           {props.badgeText}
         </span>

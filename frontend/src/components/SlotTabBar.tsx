@@ -128,7 +128,7 @@ export function SlotTabBar(props: SlotTabBarProps) {
   const canAdd = (props.closedSlotIds?.length ?? 0) > 0;
 
   return (
-    <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-2.5 py-1">
+    <div className="flex items-center justify-between gap-2 bg-[var(--bg-chrome)] px-2.5 py-1.5">
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         <div role="tablist" aria-label="终端槽位" className="flex items-center gap-0.5">
           {slots.map((slot) => (

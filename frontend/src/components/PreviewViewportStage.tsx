@@ -41,7 +41,7 @@ function EmptyPreviewPrompt(opts: {
               type="button"
               disabled={!hasWorkspace || preview.connecting}
               onClick={() => void preview.connect(item.url)}
-              className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 py-1 font-mono text-2xs text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-45"
+              className="ui-transition rounded-lg bg-[var(--bg-card)] px-2.5 py-1 font-mono text-2xs text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-45"
             >
               {`${item.label} :${item.port}`}
             </button>
@@ -52,7 +52,7 @@ function EmptyPreviewPrompt(opts: {
           type="button"
           disabled={!hasWorkspace || preview.probingPorts}
           onClick={() => void preview.probePorts()}
-          className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 text-2xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-45"
+          className="ui-transition rounded-lg bg-[var(--bg-card)] px-3 py-1.5 text-2xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-45"
         >
           {preview.probingPorts ? "探测中..." : "探测本机端口"}
         </button>
@@ -92,8 +92,7 @@ function buildViewportLayout(
       width: `${Math.round(preset.width * scale)}px`,
       height: `${Math.round(preset.height * scale)}px`,
     },
-    shellClass:
-      "shrink-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-white shadow-lg",
+    shellClass: "shrink-0 overflow-hidden rounded-xl bg-white [box-shadow:var(--shadow-modal)]",
     innerStyle: {
       width: `${preset.width}px`,
       height: `${preset.height}px`,

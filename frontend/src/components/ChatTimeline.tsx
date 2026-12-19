@@ -79,7 +79,7 @@ function ChatTimelineFooter(props: ChatTimelineProps) {
           />
         )}
         {props.error && (
-          <div className="mb-2 flex items-center justify-between rounded-xl border border-rose-500/35 bg-[var(--cta-danger-bg)] px-3 py-1.5 text-2xs text-[var(--state-danger)]">
+          <div className="mb-2 flex items-center justify-between rounded-xl bg-[var(--cta-danger-bg)] px-3 py-1.5 text-2xs text-[var(--state-danger)]">
             <span className="truncate">{props.error}</span>
             {props.onDismissError && (
               <button type="button" onClick={props.onDismissError} className="ml-2 shrink-0">

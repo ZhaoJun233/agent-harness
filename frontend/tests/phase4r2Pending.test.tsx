@@ -137,9 +137,14 @@ const key = (key: string, target: EventTarget = window) =>
 async function switchTo(id: string) {
   await act(async () => find('[data-workbench-surface] [data-route="settings"]').click());
   await act(async () => {
-    const picker = find<HTMLSelectElement>('[aria-label="切换当前工作区"]');
-    picker.value = id;
-    picker.dispatchEvent(new Event("change", { bubbles: true }));
+    find<HTMLButtonElement>('[aria-label="切换当前工作区"]').click();
+  });
+  await act(async () => {
+    const opt = document.body.querySelector<HTMLButtonElement>(
+      `[role="listbox"][aria-label="切换当前工作区"] [role="option"][data-option-value="${id}"]`,
+    );
+    if (!opt) throw new Error(`Missing workspace option ${id}`);
+    opt.click();
   });
   await key("Escape");
 }

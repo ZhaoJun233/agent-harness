@@ -290,7 +290,7 @@ it("routes bare Mod+Comma from xterm, guards composition and shows committed def
   expect(host.querySelector(settings)).toBeNull();
   expect(tracker.tickets).toHaveBeenCalledTimes(count);
   await key("1", { altKey: true });
-  const select = find<HTMLSelectElement>('[aria-label="选择模型预设"]');
+  const select = find<HTMLButtonElement>('[aria-label="选择模型预设"]');
   await click('[aria-label="设置"]');
   await type(`${settings} input`, "server/group/gpt-6.3-astra");
   expect(select.textContent).toBe("GPT-5.3-Codex");
@@ -301,6 +301,6 @@ it("routes bare Mod+Comma from xterm, guards composition and shows committed def
   });
   await key(",", mod);
   expect(select.textContent).toBe("server/group/gpt-6.3-astra");
-  expect(find<HTMLSelectElement>('[aria-label="推理强度"]').value).toBe("low");
+  expect(find<HTMLButtonElement>('[aria-label="推理强度"]').dataset.value).toBe("low");
   expect(find('[data-chat-composer] [data-agent-brand="codex"]')).toBeTruthy();
 });

@@ -18,7 +18,7 @@ export function BackgroundApprovalBanner({
       role="status"
       aria-live="polite"
       data-background-approval-banner="true"
-      className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/35 bg-amber-500/12 px-3 py-1.5 text-xs text-[var(--state-warning)]"
+      className="flex flex-wrap items-center justify-between gap-2 bg-amber-500/12 px-3 py-1.5 text-xs text-[var(--state-warning)]"
     >
       <div className="flex items-center gap-2 font-medium">
         <StatusDot tone="warning" pulse label="后台仓库待审批" />
@@ -35,7 +35,7 @@ export function BackgroundApprovalBanner({
                 : `切换至 ${item.repoName} 审批`
             }
             onClick={() => onFocusWorkspace(item.workspaceId, item.firstApproval?.agent_id)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/45 bg-[var(--bg-card)] px-2 py-0.5 text-2xs font-semibold text-[var(--text-primary)] transition hover:border-amber-400 hover:bg-[var(--bg-elevated)]"
+            className="ui-transition inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-card)] px-2 py-0.5 text-2xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
           >
             <span className="max-w-36 truncate">{item.repoName}</span>
             <span className="rounded-full bg-rose-600 px-1.5 py-0 text-3xs font-bold text-white tabular-nums">

@@ -77,7 +77,7 @@ export function PreviewHeaderControls(opts: {
   };
 
   return (
-    <div className="flex flex-col gap-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-3 py-1.5">
+    <div className="flex flex-col gap-1.5 bg-[var(--bg-chrome)] px-3 py-1.5">
       <form
         onKeyDown={guardFormEnter}
         onSubmit={handleSubmit}
@@ -90,7 +90,7 @@ export function PreviewHeaderControls(opts: {
           value={preview.urlInput}
           onChange={(e) => preview.setUrlInput(e.target.value)}
           placeholder="http://127.0.0.1:5173"
-          className="min-w-0 flex-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-2xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+          className="min-w-0 flex-1 rounded-lg bg-[var(--bg-canvas)] px-2.5 py-1 font-mono text-2xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
         />
         <datalist id={RECENT_DATALIST_ID}>
           {preview.recentUrls.map((url) => (
@@ -100,7 +100,7 @@ export function PreviewHeaderControls(opts: {
         <button
           type="submit"
           disabled={!hasWorkspace || preview.connecting}
-          className="shrink-0 rounded-md bg-[var(--cta-primary-bg)] px-2.5 py-1 text-2xs font-semibold text-[var(--cta-primary-fg)] hover:opacity-90 disabled:opacity-45"
+          className="shrink-0 rounded-lg bg-[var(--cta-primary-bg)] px-2.5 py-1 text-2xs font-semibold text-[var(--cta-primary-fg)] hover:opacity-90 disabled:opacity-45"
         >
           {preview.connecting ? "连接中..." : "连接"}
         </button>
@@ -109,14 +109,14 @@ export function PreviewHeaderControls(opts: {
             <button
               type="button"
               onClick={preview.reload}
-              className="shrink-0 rounded-md border border-[var(--border-subtle)] px-2 py-1 text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              className="ui-transition shrink-0 rounded-lg bg-[var(--bg-canvas)]/80 px-2 py-1 text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
             >
               刷新
             </button>
             <button
               type="button"
               onClick={() => void preview.disconnect()}
-              className="shrink-0 rounded-md border border-rose-500/40 bg-[var(--cta-danger-bg)] px-2 py-1 text-2xs text-[var(--state-danger)] hover:opacity-90"
+              className="ui-transition shrink-0 rounded-lg bg-[var(--cta-danger-bg)] px-2 py-1 text-2xs text-[var(--state-danger)] hover:opacity-90"
             >
               断开
             </button>
@@ -127,10 +127,10 @@ export function PreviewHeaderControls(opts: {
           aria-pressed={preview.designMode}
           disabled={!preview.session}
           onClick={preview.toggleDesignMode}
-          className={`ui-transition inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-2xs font-medium disabled:opacity-45 ${
+          className={`ui-transition inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-2xs font-medium disabled:opacity-45 ${
             preview.designMode
-              ? "border-[var(--state-running)] bg-[var(--state-running)]/15 text-[var(--state-running)]"
-              : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              ? "bg-[var(--state-running)]/18 text-[var(--state-running)]"
+              : "bg-[var(--bg-canvas)]/80 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           }`}
         >
           <StatusDot
@@ -147,7 +147,7 @@ export function PreviewHeaderControls(opts: {
           aria-label="切换端口与视口工具条"
           title={secondaryOpen ? "收起端口与视口选项" : "展开端口与视口选项"}
           onClick={onToggleSecondary}
-          className="shrink-0 rounded-md border border-[var(--border-subtle)] p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+          className="ui-transition shrink-0 rounded-lg bg-[var(--bg-canvas)]/80 p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
         >
           <ChevronIcon
             className={`h-3 w-3 transition-transform ${secondaryOpen ? "rotate-90" : ""}`}

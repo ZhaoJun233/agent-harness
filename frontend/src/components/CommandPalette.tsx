@@ -59,9 +59,9 @@ export function CommandPalette(props: CommandPaletteProps) {
         role="dialog"
         aria-modal="true"
         aria-label="全局命令面板"
-        className="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] shadow-2xl"
+        className="relative z-10 w-full max-w-lg overflow-hidden rounded-2xl bg-[var(--bg-card)] [box-shadow:var(--shadow-modal)]"
       >
-        <div className="border-b border-[var(--border-hairline)] px-3.5 py-2.5">
+        <div className="bg-[var(--bg-chrome)]/60 px-4 py-3">
           <input
             ref={inputRef}
             type="text"
@@ -122,7 +122,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                     )}
                   </span>
                   {item.shortcut && (
-                    <kbd className="shrink-0 rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-3xs text-[var(--text-muted)]">
+                    <kbd className="shrink-0 rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-3xs text-[var(--text-muted)]">
                       {item.shortcut}
                     </kbd>
                   )}

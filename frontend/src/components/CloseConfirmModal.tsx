@@ -20,7 +20,7 @@ function ShutdownFailurePanel({ failure }: { readonly failure: ShutdownFailureSt
     <div
       role="alert"
       data-close-shutdown-failure="true"
-      className="mt-3 space-y-1.5 rounded-xl border border-rose-500/45 bg-rose-500/10 p-2.5 text-2xs text-[var(--state-danger)]"
+      className="mt-3 space-y-1.5 rounded-xl bg-rose-500/12 p-3 text-2xs text-[var(--state-danger)]"
     >
       <div className="flex items-center justify-between gap-2 font-medium">
         <span>{failure.message}</span>
@@ -130,14 +130,14 @@ export function CloseConfirmModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
       style={{ backgroundColor: "var(--overlay-scrim)" }}
     >
-      <div className="w-full max-w-lg rounded-2xl border border-rose-500/45 bg-[var(--bg-card)] p-5 shadow-2xl">
+      <div className="w-full max-w-lg rounded-2xl bg-[var(--bg-card)] p-5 [box-shadow:var(--shadow-modal)]">
         <h2 className="text-sm font-semibold text-[var(--text-primary)]">{heading}</h2>
         <p className="mt-2 text-xs leading-relaxed text-[var(--text-secondary)]">{description}</p>
 
         {hasDirtyTabs && (
           <div
             data-close-dirty-summary="true"
-            className="mt-3 flex items-center justify-between rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-2xs text-[var(--state-warning)]"
+            className="mt-3 flex items-center justify-between rounded-xl bg-amber-500/12 px-3 py-2 text-2xs text-[var(--state-warning)]"
           >
             <span>未保存代码编辑标签（关闭窗口将放弃未保存更改）</span>
             <span className="font-mono font-semibold tabular-nums">{dirtyTabCount} 个文件</span>
@@ -147,7 +147,7 @@ export function CloseConfirmModal({
         {hasActiveWork && (
           <div
             data-close-workspace-summary="true"
-            className="mt-3 space-y-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2.5"
+            className="mt-3 space-y-1.5 rounded-xl bg-[var(--bg-chrome)] p-3"
           >
             <div className="flex items-center justify-between text-2xs font-medium text-[var(--text-muted)]">
               <span>受影响的常驻仓库 ({activeWorkspaces.length})</span>

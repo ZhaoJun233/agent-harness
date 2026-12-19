@@ -68,7 +68,7 @@ export function TaskFormModal({
   const isRetry = mode.kind === "retry";
   const canSubmit = !submitting && prompt.trim().length > 0 && (isRetry || title.trim().length > 0);
   const inputCls =
-    "mt-1 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]";
+    "mt-1 w-full rounded-xl bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)]";
 
   const toggleDep = (taskId: string): void => {
     setDependsOn((prev) =>
@@ -105,7 +105,7 @@ export function TaskFormModal({
       <form
         onKeyDown={guardFormEnter}
         onSubmit={handleSubmit}
-        className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 shadow-2xl"
+        className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl bg-[var(--bg-card)] p-5 [box-shadow:var(--shadow-modal)]"
       >
         <h2 className="shrink-0 text-sm font-semibold text-[var(--text-primary)]">
           {isRetry ? `修改并重试任务：${mode.task.title}` : "新建任务"}
@@ -163,7 +163,7 @@ export function TaskFormModal({
               <span className="block text-xs text-[var(--text-secondary)]">
                 前置依赖任务（可选）
               </span>
-              <div className="mt-1.5 max-h-28 space-y-1 overflow-y-auto rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2">
+              <div className="mt-1.5 max-h-28 space-y-1 overflow-y-auto rounded-xl bg-[var(--bg-canvas)] p-2.5">
                 {existingTasks.map((item) => (
                   <label
                     key={item.task_id}

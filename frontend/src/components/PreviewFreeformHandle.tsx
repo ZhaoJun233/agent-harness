@@ -48,7 +48,7 @@ export function PreviewFreeformHandle({
     <div
       data-preview-freeform="true"
       style={{ width: `${liveW}px`, height: `${liveH}px` }}
-      className="relative shrink-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-white shadow-lg"
+      className="relative shrink-0 overflow-hidden rounded-xl bg-white [box-shadow:var(--shadow-modal)]"
     >
       {children}
       <hr

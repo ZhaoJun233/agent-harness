@@ -53,7 +53,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps) {
         <div
           role="menu"
           data-composer-plus-menu="true"
-          className="absolute bottom-full left-0 z-40 mb-2 w-76 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-2 shadow-2xl"
+          className="absolute bottom-full left-0 z-40 mb-2 w-76 rounded-2xl bg-[var(--bg-elevated)] p-2 [box-shadow:var(--shadow-popover)]"
         >
           <button
             type="button"
@@ -68,7 +68,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps) {
             <span className="font-mono text-3xs text-[var(--text-muted)]">@path</span>
           </button>
 
-          <div className="mt-1.5 border-t border-[var(--border-hairline)] pt-1.5">
+          <div className="mt-2 pt-1">
             <div className="px-1.5 pb-1 text-3xs font-medium text-[var(--text-muted)]">
               只读参考目录（最多 8 个）
             </div>
@@ -85,7 +85,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps) {
                     addDir();
                   }
                 }}
-                className="min-w-0 flex-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-2xs text-[var(--text-primary)] focus:outline-none"
+                className="min-w-0 flex-1 rounded-lg bg-[var(--bg-chrome)] px-2.5 py-1 text-2xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
               />
               <button
                 type="button"
@@ -118,7 +118,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps) {
             )}
           </div>
 
-          <div className="mt-1.5 border-t border-[var(--border-hairline)] pt-1.5">
+          <div className="mt-2 pt-1">
             <div className="px-1.5 pb-1 text-3xs font-medium text-[var(--text-muted)]">
               共享 Skills（渐进式披露 · {props.skills.length}）
             </div>

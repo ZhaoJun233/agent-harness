@@ -428,7 +428,9 @@ describe("Phase 3A ChatTimeline, Brand Icons, Zero-Disconnect Stage, and Legacy 
     );
     expect(container.querySelector('[data-chat-empty-state="true"]')).not.toBeNull();
     expect(container.querySelector('[data-lockbay-icon="true"]')).not.toBeNull();
-    expect(container.querySelector('select[aria-label="推理强度"]')).not.toBeNull();
+    expect(
+      container.querySelector('[data-borderless-select="true"][aria-label="推理强度"]'),
+    ).not.toBeNull();
 
     await act(async () =>
       root.render(

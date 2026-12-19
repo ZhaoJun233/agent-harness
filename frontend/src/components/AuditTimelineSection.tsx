@@ -1,5 +1,6 @@
 import { useAuditTimeline, type useWorktreesAudit } from "../hooks/useWorktreesAudit";
 import { AuditAction, type AuditEvent, AuditResult } from "../types/worktreesAudit";
+import { BorderlessSelect } from "./BorderlessSelect";
 
 const messages = {
   missing: "尚无审计库（missing）。",
@@ -91,18 +92,16 @@ export function AuditTimelineSection({ api }: Pick<ReturnType<typeof useWorktree
             </button>
           ))}
         </div>
-        <select
-          aria-label="按审计动作筛选"
+        <BorderlessSelect
+          ariaLabel="按审计动作筛选"
           value={filter.action ?? ""}
-          onChange={(e) =>
-            change({ action: e.target.value ? AuditAction.parse(e.target.value) : undefined })
-          }
-        >
-          <option value="">全部动作</option>
-          {AuditAction.options.map((action) => (
-            <option key={action}>{action}</option>
-          ))}
-        </select>
+          options={[
+            { value: "", label: "全部动作" },
+            ...AuditAction.options.map((action) => ({ value: action, label: action })),
+          ]}
+          onChange={(next) => change({ action: next ? AuditAction.parse(next) : undefined })}
+          className="bg-[var(--bg-elevated)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+        />
         <button type="button" onClick={reload}>
           刷新审计
         </button>

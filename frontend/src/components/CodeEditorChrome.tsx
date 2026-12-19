@@ -1,4 +1,5 @@
 import type { EditorTab } from "../hooks/editorTabsState";
+import { BorderlessSelect } from "./BorderlessSelect";
 import type { EditorSelectionInfo } from "./CodeMirrorSurface";
 import { CopyIcon, PanelIcon, RefreshIcon, TerminalIcon } from "./Icons";
 
@@ -37,19 +38,16 @@ function EditorScopeSegment({ scope }: { readonly scope: EditorScopeControl }) {
       >
         <PanelIcon className="h-3.5 w-3.5" />
       </button>
-      <select
-        aria-label="切换文件预览源"
+      <BorderlessSelect
+        ariaLabel="切换文件预览源"
         value={scope.sourceWorktreeId ?? ""}
-        onChange={(e) => scope.onChangeSourceWorktreeId(e.target.value || null)}
-        className="ui-transition w-28 shrink-0 truncate rounded bg-[var(--bg-canvas)]/80 px-2 py-0.5 font-mono text-2xs text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] @[520px]:w-36"
-      >
-        <option value="">主仓库（{scope.rootLabel || "HEAD"}）</option>
-        {scope.worktreeOptions.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.label}
-          </option>
-        ))}
-      </select>
+        options={[
+          { value: "", label: `主仓库（${scope.rootLabel || "HEAD"}）` },
+          ...scope.worktreeOptions.map((item) => ({ value: item.id, label: item.label })),
+        ]}
+        onChange={(next) => scope.onChangeSourceWorktreeId(next || null)}
+        className="w-28 shrink-0 bg-[var(--bg-canvas)]/80 px-2 py-0.5 font-mono text-2xs text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] @[520px]:w-36"
+      />
       <button
         type="button"
         title="刷新文件树"
@@ -142,7 +140,7 @@ export function EditorHeaderBar(opts: {
   return (
     <div
       data-editor-toolbar="true"
-      className="@container flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-2.5 py-1"
+      className="@container flex flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-[var(--bg-chrome)] px-2.5 py-1.5"
     >
       <div className="flex min-w-56 flex-1 items-center gap-1.5 overflow-hidden">
         {scopeControl && <EditorScopeSegment scope={scopeControl} />}

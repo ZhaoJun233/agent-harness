@@ -67,7 +67,7 @@ export function WorkspaceSwitcher({
       </button>
 
       {open && (
-        <div className="absolute top-full left-0 z-40 mt-1.5 w-76 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl">
+        <div className="absolute top-full left-0 z-40 mt-1.5 w-76 rounded-2xl bg-[var(--bg-elevated)] p-1.5 [box-shadow:var(--shadow-popover)]">
           {workspaces.length > 0 && (
             <>
               <div className="px-2 py-1 text-3xs font-medium tracking-wide text-[var(--text-muted)] uppercase">
@@ -116,7 +116,7 @@ export function WorkspaceSwitcher({
           )}
 
           {unopenedRecents.length > 0 && (
-            <div className="mt-1 border-t border-[var(--border-hairline)] pt-1">
+            <div className="mt-2 pt-1">
               <div className="px-2 py-1 text-3xs font-medium tracking-wide text-[var(--text-muted)] uppercase">
                 最近工作区
               </div>
@@ -143,7 +143,7 @@ export function WorkspaceSwitcher({
             </div>
           )}
 
-          <div className="mt-1 border-t border-[var(--border-hairline)] pt-1">
+          <div className="mt-2 pt-1">
             <button
               type="button"
               disabled={disabled}

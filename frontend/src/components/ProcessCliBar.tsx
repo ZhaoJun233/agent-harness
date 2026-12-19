@@ -77,7 +77,7 @@ export function ProcessCliBar({ processId, process, onSendMessage }: ProcessCliB
     <div
       data-process-cli-bar="true"
       data-deliverable={status.canMessage ? "true" : "false"}
-      className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-chrome)] px-2.5 py-1.5 text-2xs"
+      className="shrink-0 bg-[var(--bg-chrome)] px-2.5 py-1.5 text-2xs"
     >
       <div className="mb-1 flex items-center justify-between gap-2 text-3xs text-[var(--text-muted)]">
         <span>只读终端（支持选中复制）· 单进程纠偏</span>
@@ -108,7 +108,7 @@ export function ProcessCliBar({ processId, process, onSendMessage }: ProcessCliB
           placeholder={
             status.canMessage ? `向 ${processId} 发送纠偏指令...` : "当前进程不可接受纠偏消息"
           }
-          className="min-w-0 flex-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 text-2xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:opacity-50"
+          className="min-w-0 flex-1 rounded-lg bg-[var(--bg-canvas)] px-2.5 py-1 text-2xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none disabled:opacity-50"
         />
         <button
           type="button"

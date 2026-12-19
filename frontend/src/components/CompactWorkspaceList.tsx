@@ -36,10 +36,7 @@ export function CompactWorkspaceHeaderList(props: {
   });
 
   return (
-    <div
-      data-workspace-compact-list="true"
-      className="shrink-0 border-b border-[var(--border-hairline)] px-2 py-1.5"
-    >
+    <div data-workspace-compact-list="true" className="shrink-0 px-2 py-1.5">
       <div className="mb-1 flex items-center justify-between px-1">
         <span className="text-3xs font-medium tracking-wide text-[var(--text-muted)]">
           工作区 ({props.workspaceOrder.length})

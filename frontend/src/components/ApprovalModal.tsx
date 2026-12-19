@@ -55,9 +55,9 @@ export function ApprovalModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xs"
       style={{ backgroundColor: "var(--overlay-scrim)" }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl border border-amber-500/45 bg-[var(--bg-card)] p-5 shadow-2xl">
+      <div className="flex max-h-[85vh] w-full max-w-xl flex-col rounded-2xl bg-[var(--bg-card)] p-5 [box-shadow:var(--shadow-modal)]">
         <div className="flex shrink-0 items-center justify-between gap-2">
-          <span className="rounded bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-[var(--state-warning)]">
+          <span className="rounded-lg bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-[var(--state-warning)]">
             高风险操作审批（待审 {queue.length} 项）
           </span>
           <span className="truncate font-mono text-xs text-[var(--text-secondary)]">
@@ -68,7 +68,7 @@ export function ApprovalModal({
         <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-0.5">
           <p className="text-sm font-medium text-[var(--text-primary)]">{current.reason}</p>
 
-          <div className="mt-3 space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 text-xs">
+          <div className="mt-3 space-y-2 rounded-xl bg-[var(--bg-chrome)] p-3 text-xs">
             <div className="flex justify-between text-[var(--text-secondary)]">
               <span>动作类型：{current.action_type}</span>
               <span>
@@ -120,7 +120,7 @@ export function ApprovalModal({
             type="button"
             disabled={busy}
             onClick={() => triggerResolve(false, false)}
-            className="rounded-lg border border-rose-500/40 bg-[var(--cta-danger-bg)] px-4 py-1.5 text-xs font-medium text-[var(--state-danger)] hover:opacity-90 disabled:opacity-50"
+            className="ui-transition rounded-lg bg-[var(--cta-danger-bg)] px-4 py-1.5 text-xs font-medium text-[var(--state-danger)] hover:opacity-90 disabled:opacity-50"
           >
             拒绝执行
           </button>

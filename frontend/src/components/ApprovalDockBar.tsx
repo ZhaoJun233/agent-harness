@@ -46,7 +46,7 @@ function CommandApprovalDock(props: {
   return (
     <div
       data-approval-dock="command"
-      className="mb-2 min-h-16 rounded-xl border border-amber-500/35 bg-[var(--bg-card)] px-3 py-2 text-xs shadow-xs"
+      className="mb-2 min-h-16 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-xs ring-1 ring-amber-500/30 [box-shadow:var(--shadow-popover)]"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -102,7 +102,7 @@ function CommandApprovalDock(props: {
             type="button"
             disabled={busy}
             onClick={() => void props.onResolve(item.request_id, true, true)}
-            className="rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-2xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-45"
+            className="ui-transition rounded-lg bg-[var(--bg-elevated)] px-2.5 py-0.5 text-2xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-45"
           >
             本任务同类免审
           </button>
@@ -150,7 +150,7 @@ function ProcessAskDock(props: {
   return (
     <div
       data-approval-dock="ask"
-      className="mb-2 min-h-16 rounded-xl border border-sky-500/35 bg-[var(--bg-card)] px-3 py-2 text-xs shadow-xs"
+      className="mb-2 min-h-16 rounded-xl bg-[var(--bg-card)] px-3.5 py-2.5 text-xs ring-1 ring-sky-500/30 [box-shadow:var(--shadow-popover)]"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -191,7 +191,7 @@ function ProcessAskDock(props: {
               void submitAnswer();
             }
           }}
-          className="min-w-0 flex-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-2xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          className="min-w-0 flex-1 rounded-lg bg-[var(--bg-chrome)] px-2.5 py-1 text-2xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
         />
         <button
           type="button"

@@ -46,7 +46,7 @@ export function EditorBatchMenu({
       ref={menuRef}
       role="menu"
       data-editor-batch-menu="true"
-      className="absolute right-0 top-7 z-30 min-w-28 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 shadow-lg"
+      className="absolute right-0 top-7 z-30 min-w-28 rounded-xl bg-[var(--bg-card)] p-1.5 [box-shadow:var(--shadow-popover)]"
     >
       {includeSelf && (
         <button type="button" role="menuitem" onClick={onCloseSelf} className={itemCls}>
@@ -106,7 +106,7 @@ export function EditorDirtyConfirmBar({
         <button
           type="button"
           onClick={onCancel}
-          className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
+          className="rounded-md bg-[var(--bg-canvas)] px-2 py-0.5 text-3xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
         >
           取消
         </button>

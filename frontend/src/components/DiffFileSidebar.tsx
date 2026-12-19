@@ -27,15 +27,10 @@ export function DiffFileSidebar({
   selectedFileId,
   compact = false,
   width = 208,
-  hasExternalSash = false,
   onCollapse,
   onSelectFile,
 }: DiffFileSidebarProps) {
-  const layoutCls = compact
-    ? "max-h-36 w-full border-b border-[var(--border-hairline)]"
-    : hasExternalSash
-      ? ""
-      : "border-r border-[var(--border-hairline)]";
+  const layoutCls = compact ? "max-h-36 w-full" : "";
 
   return (
     <aside
@@ -44,7 +39,7 @@ export function DiffFileSidebar({
       className={`flex shrink-0 flex-col overflow-hidden bg-[var(--bg-sidebar)] ${layoutCls}`}
     >
       {onCollapse && (
-        <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-2.5 py-1 text-2xs text-[var(--text-muted)]">
+        <div className="flex items-center justify-between px-2.5 py-1.5 text-2xs text-[var(--text-muted)]">
           <span>变更文件 ({files.length})</span>
           <button
             type="button"
@@ -68,10 +63,10 @@ export function DiffFileSidebar({
               aria-current={selected ? "true" : undefined}
               title={file.path}
               onClick={() => onSelectFile(file.id)}
-              className={`mb-1 flex w-full items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-left text-xs transition ${
+              className={`mb-1 flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-left text-xs transition ${
                 selected
-                  ? "border-[var(--state-running)] bg-[var(--bg-elevated)] text-[var(--text-primary)]"
-                  : "border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]/70 hover:text-[var(--text-primary)]"
               }`}
             >
               <span

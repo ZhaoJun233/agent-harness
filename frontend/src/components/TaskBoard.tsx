@@ -42,7 +42,7 @@ export function TaskBoard(props: TaskBoardProps) {
 
   return (
     <section className={expanded ? "flex min-h-0 flex-1 flex-col" : "flex shrink-0 flex-col"}>
-      <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3 py-2">
+      <div className="flex items-center justify-between px-3 py-2">
         <button
           type="button"
           onClick={props.onToggleExpand}
@@ -72,7 +72,7 @@ export function TaskBoard(props: TaskBoardProps) {
 
       {expanded && (
         <>
-          <div className="flex gap-1 border-b border-[var(--border-hairline)] px-2.5 py-1.5 text-2xs">
+          <div className="flex gap-1 px-2.5 py-1 text-2xs">
             {(
               [
                 { id: "ALL", label: "全部" },
@@ -118,7 +118,7 @@ export function TaskBoard(props: TaskBoardProps) {
               />
             ))}
             {filtered.length === 0 && (
-              <div className="rounded-xl border border-dashed border-[var(--border-subtle)] p-5 text-center text-xs leading-relaxed text-[var(--text-muted)]">
+              <div className="rounded-xl bg-[var(--bg-card)]/65 p-5 text-center text-xs leading-relaxed text-[var(--text-muted)]">
                 暂无匹配任务，点击右上角
                 <span className="whitespace-nowrap">「+ 新建任务」</span>
                 加入队列。
