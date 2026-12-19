@@ -61,6 +61,7 @@ fn allowed(key: &str) -> bool {
 }
 
 pub(crate) fn inherited() -> BTreeMap<OsString, OsString> {
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut env: BTreeMap<OsString, OsString> = std::env::vars_os()
         .filter(|(k, _)| k.to_str().is_some_and(allowed))
         .collect();

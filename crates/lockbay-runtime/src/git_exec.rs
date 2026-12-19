@@ -170,6 +170,7 @@ pub(crate) fn run(cmd: &mut Command, policy: GitPolicy<'_>) -> Result<Output, Gi
     if status.is_err() {
         tree::kill(&mut child, &mut guard);
     }
+    #[cfg_attr(not(windows), allow(clippy::drop_non_drop))]
     drop(guard);
     let join = |h: thread::JoinHandle<io::Result<Vec<u8>>>| {
         h.join()

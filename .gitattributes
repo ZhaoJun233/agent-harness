@@ -3,3 +3,5 @@ frontend/src/**/*.tsx text eol=lf
 frontend/src/**/*.css text eol=lf
 frontend/tests/**/*.ts text eol=lf
 frontend/tests/**/*.tsx text eol=lf
+frontend/src/**/*.json text eol=lf
+frontend/tests/**/*.json text eol=lf

@@ -45,7 +45,7 @@ pub(crate) fn host() -> io::Result<i32> {
     if !std::io::IsTerminal::is_terminal(&term) {
         return Err(io::Error::other("not a terminal"));
     }
-    fcntl(&io::stdin(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
+    fcntl(io::stdin(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .stdin(Stdio::from(term.try_clone()?))
