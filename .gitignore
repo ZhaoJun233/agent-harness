@@ -41,4 +41,16 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .codegraph/
+
+# 仅本地保留的计划、设计、编码与模型文档（不推送远端）
+/docs/
+/models/
+/tests/loopback/HISTORY_BEHAVIOR.md
+
+# 本机 AI / Agent 规则与私有工具配置
 AGENTS.md
+CLAUDE.md
+.cursor/
+.cursorrules
+.claude/
+.codex/

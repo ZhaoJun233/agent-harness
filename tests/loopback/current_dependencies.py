@@ -18,6 +18,7 @@ from local_daemon import ROOT, daemon, until
 
 TIP = '0e4a14964bd666c77154ac6ff75ef8c4a01cab7c'
 BASE = '44a442417be05f421fec1c07670b6f642bfc1a02'
+MARKER = 'crates/lockbay-runtime/src/personal/mod.rs'
 MODULE = '''
 import hashlib, json, os, subprocess, sys, time
 from pathlib import Path
@@ -30,11 +31,11 @@ def git(*args):
 initial = git('rev-parse', 'HEAD')
 if stage == 'advance-run':
     git('switch', '--quiet', '--detach', 'TIP_SHA')
-spec = Path('docs/specs/API.md')
+marker = Path('MARKER_PATH')
 result = dict(task=os.environ['LOCKBAY_TASK_ID'], agent=os.environ['LOCKBAY_AGENT_ID'],
               pid=os.getpid(), parent=os.getppid(), initial=initial, cwd=str(Path.cwd()),
               tree=git('rev-parse', 'HEAD^{tree}'), head=git('rev-parse', 'HEAD'),
-              digest=hashlib.sha256(spec.read_bytes()).hexdigest() if spec.exists() else None)
+              digest=hashlib.sha256(marker.read_bytes()).hexdigest() if marker.exists() else None)
 git('diff', '--exit-code', 'HEAD', '--')
 temp = home / (stage + '.tmp')
 temp.write_text(json.dumps(result))
@@ -44,7 +45,7 @@ for tick in range(1200):
     time.sleep(0.05)
 else: raise TimeoutError(stage)
 print('OK-' + stage)
-'''.replace('TIP_SHA', TIP)
+'''.replace('TIP_SHA', TIP).replace('MARKER_PATH', MARKER)
 
 
 def git(repo, *args):
@@ -104,7 +105,7 @@ def observe(context, name, phase):
         assert record['initial'] == (BASE if phase == 'run' and name != 'child' else expected[name][0])
         assert (record['head'], record['tree'], record['digest']) == expected[name]
         print(stage, record['agent'], 'slot pid', slot['pid'], 'python pid', proc.pid,
-              'initial', record['initial'], 'final/tree/API.sha256', *expected[name])
+              'initial', record['initial'], 'final/tree/marker.sha256', *expected[name])
         observed[stage] = slot
         return psutil.Process(slot['pid'])
 
@@ -208,13 +209,13 @@ def sequence(context, ids, stream):
         assert item['base_commit'] == (TIP if name == 'child' else BASE)
         assert item['summary_result'] == 'OK-' + name + '-verify'
     assert table['child']['depends_on'] == [ids['stable'], ids['advance']]
-    assert git(repo, 'rev-parse', 'HEAD') == BASE and not (repo / 'docs/specs/API.md').exists()
+    assert git(repo, 'rev-parse', 'HEAD') == BASE and not (repo / MARKER).exists()
     trace(stream, ids, observed)
 
 
 def run():
     with sample() as repo:
-        digest = hashlib.sha256((repo / 'docs/specs/API.md').read_bytes()).hexdigest()
+        digest = hashlib.sha256((repo / MARKER).read_bytes()).hexdigest()
         target = (TIP, git(repo, 'rev-parse', TIP + '^{tree}'), digest)
         git(repo, 'switch', '--quiet', '--detach', BASE)
         expected = dict(stable=(BASE, git(repo, 'rev-parse', 'HEAD^{tree}'), None), advance=target, child=target)

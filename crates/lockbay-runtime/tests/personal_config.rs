@@ -5,7 +5,7 @@ type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 #[test]
 fn handbook_is_executable() -> Result {
     let dir = tempfile::tempdir()?;
-    let manual = include_str!("../../../docs/operations/CONFIGURATION.md").replace("\r\n", "\n");
+    let manual = include_str!("fixtures/personal_config_examples.md").replace("\r\n", "\n");
     let mut examples = manual.split("```toml\n").skip(1);
     fs::create_dir(dir.path().join("agents.d"))?;
     for file in ["config.toml", "policy.toml", "agents.d/reviewer.toml"] {

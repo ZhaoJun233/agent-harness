@@ -1,4 +1,4 @@
-"""Independent, fail-closed replay of lockbay-370e/raw1.jsonl. See HISTORY_BEHAVIOR.md."""
+"""Independent, fail-closed replay of lockbay-370e/raw1.jsonl."""
 
 from argparse import ArgumentParser
 from collections import Counter, defaultdict

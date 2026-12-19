@@ -301,7 +301,7 @@ describe("Phase 1b auth, ws-ticket, storage migration, and close guard", () => {
             {
               workspaceId: "ws-1",
               name: "myAgent",
-              repoRoot: "E:/item/myAgent",
+              repoRoot: "E:/workspaces/demo-repo",
               activeAgents: 2,
               orchestratorRunning: true,
             },

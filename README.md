@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="./docs/plans/agent-os-ui/lockbay_icon_light.svg" alt="Lockbay" width="76" height="76" />
-
 # Lockbay
 
 **Local Single-Entry Multi-Process Agent OS**
@@ -46,24 +44,7 @@
 Lockbay 前端是严格薄客户端（React 19 + TypeScript + xterm.js + CodeMirror 6 + Zod），
 只消费后端冻结的 HTTP / WS 契约；视觉语言为 **Warm Obsidian Dark** 与 **Warm Paper Light** 双主题。
 
-### 主工作台定稿画板
-
-| 浅色主画板（Warm Paper Light） | 暗色主画板（Warm Obsidian Dark） |
-| :---: | :---: |
-| ![浅色主画板](./docs/plans/agent-os-ui/v2_06_chat_page_light.png) | ![暗色主画板](./docs/plans/agent-os-ui/v2_06_chat_page_dualmode.png) |
-
-| 四态交互与全收缩规范 | 组件原语与 Token 总表 |
-| :---: | :---: |
-| ![四态交互](./docs/plans/agent-os-ui/v2_07_chat_states_dualmode.png) | ![组件总表](./docs/plans/agent-os-ui/v2_05_component_system.png) |
-
-### 二级核心页定稿画板
-
-| 设置页（暗色 / 浅色） | 二级核心页总览 |
-| :---: | :---: |
-| ![设置页暗色](./docs/plans/agent-os-ui/v2_08_settings_page_dark.png) | ![二级页总览](./docs/plans/agent-os-ui/v2_09_secondary_pages_overview.png) |
-| ![设置页浅色](./docs/plans/agent-os-ui/v2_08_settings_page_light.png) | [交互原型 secondary_pages_prototype.html](./docs/plans/agent-os-ui/secondary_pages_prototype.html) |
-
-品牌矢量图标：[lockbay_icon_dark.svg](./docs/plans/agent-os-ui/lockbay_icon_dark.svg) · [lockbay_icon_light.svg](./docs/plans/agent-os-ui/lockbay_icon_light.svg)
+界面定稿画板、品牌矢量图标与静态交互原型作为本机设计资产保留，不随远端仓库分发。
 
 ### 主工作台（Chat / CLI / Split）
 
@@ -150,7 +131,7 @@ flowchart TB
 `audit.db`（默认回滚日志，500ms `busy_timeout`）；工作区任务与 Agent OS 数据库默认位于
 `<repo>/.harness/blackboard.db`（仅在已有唯一的 `<repo>/.lockbay/blackboard.db` 时沿用后者，两者并存视为冲突），
 工作区锁始终为 `<repo>/.harness/workspace.lock`；其余运行目录（Worktrees、`env-links`、项目技能、设计批注 / 截图等）
-位于 `<repo>/.lockbay/`。详见[配置手册](./docs/operations/CONFIGURATION.md)。
+位于 `<repo>/.lockbay/`。本机配置手册不随远端仓库分发。
 
 ---
 
@@ -272,22 +253,11 @@ cargo xtask tier2      # 调用 scripts/verify.py
 
 ## 文档导航
 
-完整文档索引见 [docs/README.md](./docs/README.md)。
-
-| 文档 | 内容 |
-| :--- | :--- |
-| [PHASE5_RUNTIME_DESKTOP_PLAN.md](./docs/plans/PHASE5_RUNTIME_DESKTOP_PLAN.md) | 当前活跃计划：Phase 5 多 Provider 运行时、Tauri v2 桌面端闭环与交互收口（Batch 5A / 5B / 5C） |
-| [CHAT_DUALMODE_UI_SPEC.md](./docs/plans/agent-os-ui/CHAT_DUALMODE_UI_SPEC.md) | 主工作台 Chat / CLI 双模式与视觉基线规范 |
-| [SECONDARY_PAGES_UI_SPEC.md](./docs/plans/agent-os-ui/SECONDARY_PAGES_UI_SPEC.md) | 设置页与二级核心页视觉、交互及契约规范 |
-| [ORCA_UI_REFERENCE_DIGEST.md](./docs/plans/agent-os-ui/ORCA_UI_REFERENCE_DIGEST.md) | UI 空间比例与组件原语参考摘要（零第三方代码 / 运行时耦合） |
-| [API.md](./docs/specs/API.md) | 个人中枢 REST 增量契约、终端 / 回看与用量网关契约 |
-| [CONFIGURATION.md](./docs/operations/CONFIGURATION.md) | 本地配置、TOML v1、Skills / MCP、鉴权、备份恢复与排障手册 |
-| [models/CONTRACTS.md](./models/CONTRACTS.md) | 形式化模型（WorkspaceRegistry / TaskDag / PolicyProxy）与可执行契约映射 |
-| [tests/loopback/HISTORY_BEHAVIOR.md](./tests/loopback/HISTORY_BEHAVIOR.md) | 历史协议行为回放、双轨可见语义与因果独立验收说明 |
+计划、设计规范、接口契约、配置手册与形式化模型等开发文档仅在本机保留，不随远端仓库分发；公开信息以本 README 与仓库源码为准。
 
 ### 运维与专项验证
 
-- **双库备份与跨目录中断恢复**：`scripts/lockbay_backup.py` 与 `scripts/lockbay_restore.py` 支持 `hot` / `cold` / `restore` / `recover`（适配 `python -I -B`）；`audit.db` 默认回滚日志并配置 500ms `busy_timeout`，在锁及时释放时可在不停服热备中不丢审计事件，若遇持续写锁或存储故障则快速失败且不补记；详见[配置手册](./docs/operations/CONFIGURATION.md)。
+- **双库备份与跨目录中断恢复**：`scripts/lockbay_backup.py` 与 `scripts/lockbay_restore.py` 支持 `hot` / `cold` / `restore` / `recover`（适配 `python -I -B`）；`audit.db` 默认回滚日志并配置 500ms `busy_timeout`，在锁及时释放时可在不停服热备中不丢审计事件，若遇持续写锁或存储故障则快速失败且不补记。
 - **Windows 受管网关与启动器恢复**：`scripts/lockbay_credentials.py`、`scripts/lockbay_gateway.py` 与 `scripts/lockbay_launcher.py` 提供凭据隔离、状态库完整性阻断与轮换崩溃对账恢复。
-- **双轨验收**：历史快照 `lockbay-370e/raw1.jsonl` 的严格 / 行为差分保留退出 `1` 原结论；现行可见语义、因果时序与对称补采验收见 `python -B tests/loopback/current_visible_semantics.py`，详见[API 文档](./docs/specs/API.md)与 [HISTORY_BEHAVIOR.md](./tests/loopback/HISTORY_BEHAVIOR.md)。
-- **零云费用 Eval 与模型检查**：依赖缓存后运行 `cargo test --locked --offline -p lockbay-runtime --test personal_eval -- --nocapture`；TLA+ 模型运行方式见 [models/README.md](./models/README.md)。
+- **双轨验收**：历史快照 `lockbay-370e/raw1.jsonl` 的严格 / 行为差分保留退出 `1` 原结论；现行可见语义、因果时序与对称补采验收见 `python -B tests/loopback/current_visible_semantics.py`。
+- **零云费用 Eval 与模型检查**：依赖缓存后运行 `cargo test --locked --offline -p lockbay-runtime --test personal_eval -- --nocapture`；TLA+ 模型运行说明仅在本机保留。

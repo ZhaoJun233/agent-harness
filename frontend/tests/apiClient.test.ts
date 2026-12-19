@@ -3,11 +3,11 @@ import { ApiError, createApiClient } from "../src/services/apiClient";
 
 const VALID_WORKSPACE = {
   workspace_id: "ws-main123",
-  repo_root: "E:\\item\\myAgent",
+  repo_root: "E:\\workspaces\\demo-repo",
   is_git_repo: true,
   branch: "main",
   head_commit: "abcdef1",
-  recent_workspaces: ["E:\\item\\myAgent"],
+  recent_workspaces: ["E:\\workspaces\\demo-repo"],
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
