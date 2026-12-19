@@ -24,7 +24,14 @@ fn canonical_file(raw: &str) -> Option<PathBuf> {
 
 fn resolve_arg_token(raw: &str) -> Option<PathBuf> {
     let path = Path::new(raw);
-    if path.exists() {
+    if path.is_absolute() {
+        // A dangling symlink is not a new output file.
+        match path.symlink_metadata() {
+            Ok(_) => return dunce::canonicalize(path).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+    } else if path.exists() {
         return dunce::canonicalize(path).ok();
     }
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
@@ -113,9 +120,10 @@ fn trusted_with_allowed(custom_cmd: &str, allowed: &[PathBuf]) -> bool {
         if token.starts_with('-') && SAFE_FLAGS.contains(&token.as_str()) {
             continue;
         }
-        if token.starts_with('-') || token.starts_with('/') {
+        if token.starts_with('-') || (cfg!(windows) && token.starts_with('/')) {
             return false;
         }
+        // Unix absolute paths are data only when we can verify their location.
         if let Some(resolved) = resolve_arg_token(token) {
             let under_allowed = allowed
                 .iter()
@@ -123,6 +131,8 @@ fn trusted_with_allowed(custom_cmd: &str, allowed: &[PathBuf]) -> bool {
             if !under_allowed && !allowed.contains(&resolved) {
                 return false;
             }
+        } else if Path::new(token).is_absolute() {
+            return false;
         }
     }
     true
@@ -152,6 +162,10 @@ mod tests {
             tmp.path().join("log.jsonl").to_string_lossy()
         );
         assert!(trusted_with_allowed(&cmd, &allowed), "{cmd}");
+        let missing_parent = tmp.path().join("missing/log.jsonl");
+        let unresolved = format!("{cmd} \"{}\"", missing_parent.display());
+        assert!(!trusted_with_allowed(&unresolved, &allowed));
+        assert!(!trusted_with_allowed(&format!("{cmd} /c"), &allowed));
         let other = format!("{py} -u \"{}\"", other_script.to_string_lossy());
         assert!(!trusted_with_allowed(&other, &allowed));
         let eval = format!("{py} -c \"print(1)\"");
